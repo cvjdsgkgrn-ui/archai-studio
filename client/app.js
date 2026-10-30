@@ -1,0 +1,673 @@
+// ArchAI Studio 前端逻辑（零依赖原生 JS）— 向导式阶段工作台
+const API = '';
+const STAGES = [
+  { key: 'brief',  label: '任务书',  icon: '📋' },
+  { key: 'crawl',  label: '案例',    icon: '🕸' },
+  { key: 'debate', label: '辩论',    icon: '⚖️' },
+  { key: 'zoning', label: '分区',    icon: '🗺' },
+  { key: 'style',  label: '风格',    icon: '🎨' },
+  { key: 'chain',  label: '思维链',  icon: '🧩' },
+  { key: 'assets', label: '素材',    icon: '🖼' },
+];
+let state = {
+  projects: [],
+  current: null,
+  cases: [],
+  debate: null,
+  zonings: [],
+  chain: null,
+  assets: [],
+  attachments: [],
+  memos: [],
+  stage: 'brief',
+};
+
+// ---------- 工具 ----------
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `请求失败 ${res.status}`);
+  return data;
+}
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+let toastTimer;
+function toast(msg, isErr = false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.toggle('error', isErr);
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+function $(id) { return document.getElementById(id); }
+
+// ---------- 标签切换（项目 / 工作台） ----------
+document.querySelectorAll('.tab').forEach((t) => {
+  t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach((x) => x.classList.remove('active'));
+    t.classList.add('active');
+    const panel = $('tab-' + t.dataset.tab);
+    panel.classList.add('active');
+    if (t.dataset.tab === 'project') renderProject();
+    if (t.dataset.tab === 'stage') renderStageBar();
+  });
+});
+
+// ---------- 阶段步进渲染 ----------
+function renderStageBar() {
+  const bar = $('stages');
+  bar.innerHTML = STAGES.map((s, i) => `
+    <button class="stage-item ${state.stage === s.key ? 'on' : ''}" data-stage="${s.key}">
+      <span class="stage-idx">${i + 1}</span>
+      <span>${s.icon} ${s.label}</span>
+    </button>`).join('');
+  bar.querySelectorAll('.stage-item').forEach((b) => {
+    b.onclick = () => { state.stage = b.dataset.stage; renderStageBar(); renderStage(); };
+  });
+  renderStage();
+}
+
+function renderStage() {
+  const map = {
+    brief: renderBrief,
+    crawl: renderCrawl,
+    debate: renderDebate,
+    zoning: renderZoning,
+    style: renderStyle,
+    chain: renderChain,
+    assets: renderAssets,
+  };
+  // 只显示当前阶段，其余隐藏
+  STAGES.forEach((s) => {
+    const el = $('s-' + s.key);
+    if (el) el.style.display = s.key === state.stage ? '' : 'none';
+  });
+  (map[state.stage] || (() => {}))();
+}
+
+// 所有会话阶段共用状态刷新
+async function loadProjectData() {
+  if (!state.current) return;
+  state.cases = await api(`/api/projects/${state.current.id}/cases`);
+  state.zonings = await api(`/api/projects/${state.current.id}/zonings`);
+  state.assets = await api(`/api/projects/${state.current.id}/assets`);
+  state.chain = await api(`/api/projects/${state.current.id}/chain`);
+}
+
+// ---------- 项目 ----------
+async function loadProjects() {
+  state.projects = await api('/api/projects');
+  if (!state.current && state.projects.length) {
+    state.current = state.projects[0];
+    await loadProjectData();
+  }
+  const activeTab = $('tab-project');
+  if (activeTab.classList.contains('active') || !state.projects.length) renderProject();
+}
+
+async function renderProject() {
+  const p = $('tab-project');
+  if (!state.projects.length) {
+    p.innerHTML = `
+      <div class="card">
+        <h3>👷 建立新项目</h3>
+        <label>项目名称</label><input id="p-name" placeholder="例：邻里中心竞赛">
+        <label>任务书 / 设计要求</label><textarea id="p-brief" placeholder="粘贴任务书或简写设计目标"></textarea>
+        <label>基地 / 红线描述</label><textarea id="p-site" placeholder="例：城市地块，临河，有绿地，约8000m²"></textarea>
+        <div class="btn-row"><button class="btn primary" id="p-create">创建并进入工作台</button></div>
+      </div>`;
+    $('p-create').onclick = async () => {
+      try {
+        const pr = await api('/api/projects', {
+          method: 'POST',
+          body: JSON.stringify({ name: $('p-name').value, brief: $('p-brief').value, site: $('p-site').value }),
+        });
+        toast('项目已创建');
+        state.current = pr;
+        await loadProjectData();
+        goStage('brief');
+      } catch (e) { toast(e.message, true); }
+    };
+    return;
+  }
+  p.innerHTML = `
+    <div class="card">
+      <h3>📁 选择项目</h3>
+      ${state.projects.map((pr) => `
+        <div class="project-row" data-open="${pr.id}">
+          <div>
+            <div class="proj-name">${esc(pr.name)}</div>
+            <div class="muted mono">${esc(pr.brief || '') || '（无任务书）'}</div>
+          </div>
+          <button class="btn sm primary">打开工作台</button>
+        </div>`).join('')}
+      ${state.projects.length ? '' : ''}
+    </div>
+    <div class="card">
+      <label>新建项目</label>
+      <div class="row"><input id="p-name2" placeholder="新项目名称" style="flex:1"><button class="btn" id="p-create2">创建</button></div>
+    </div>
+  `;
+  p.querySelectorAll('[data-open]').forEach((row) => {
+    row.onclick = async () => {
+      const id = Number(row.dataset.open);
+      state.current = state.projects.find((x) => x.id === id);
+      await loadProjectData();
+      goStage('brief');
+    };
+  });
+  $('p-create2').onclick = async () => {
+    if (!$('p-name2').value.trim()) return toast('请填名称', true);
+    try {
+      const pr = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name: $('p-name2').value }) });
+      state.current = pr;
+      await loadProjectData();
+      goStage('brief');
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+// 进入工作台指定阶段
+function goStage(stage) {
+  state.stage = stage;
+  document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach((x) => x.classList.remove('active'));
+  const st = document.querySelector('.tab[data-tab="stage"]');
+  st.classList.add('active');
+  $('tab-stage').classList.add('active');
+  renderStageBar();
+}
+
+// ---------- 任务书 ----------
+async function renderBrief() {
+  const p = $('s-brief');
+  if (guardProject(p)) return;
+  state.attachments = await api(`/api/projects/${state.current.id}/attachments`).catch(() => []);
+  p.innerHTML = `
+    <div class="card">
+      <h3>📋 任务书与基地 <span class="hint">第 1 步 · 明确设计起点，支持多格式导入</span></h3>
+      <label>项目名称</label><input id="b-name" value="${esc(state.current.name)}">
+      <label>任务书 / 设计要求（文本）</label><textarea id="b-brief" placeholder="粘贴任务书全文或简写设计目标">${esc(state.current.brief || '')}</textarea>
+      <label>基地 / 红线描述</label><textarea id="b-site" placeholder="例：城市地块，临河，有绿地，约8000m²">${esc(state.current.site || '')}</textarea>
+      <div class="btn-row">
+        <button class="btn primary" id="b-save">保存任务书</button>
+        <button class="btn" id="b-next">下一步 → 案例</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>📎 任务书附件 <span class="hint">图片可直接预览；PDF/文档记录留档（文字提取待接入）</span></h3>
+      <div class="row" style="gap:8px;align-items:end">
+        <div style="flex:1">
+          <label>选择附件（图片 / PDF / 文档）</label>
+          <input type="file" id="b-file" accept="image/*,.pdf,.docx,.txt,.md" multiple>
+        </div>
+        <button class="btn primary" id="b-upload">上传</button>
+      </div>
+      <div id="b-attach-list" style="margin-top:12px">${renderAttachList()}</div>
+    </div>
+  `;
+  $('b-save').onclick = async () => {
+    try {
+      const pr = await api(`/api/projects/${state.current.id}`, {
+        method: 'POST',
+        body: JSON.stringify({ name: $('b-name').value, brief: $('b-brief').value, site: $('b-site').value }),
+      });
+      if (pr.name) state.current.name = pr.name;
+      state.current.brief = $('b-brief').value;
+      state.current.site = $('b-site').value;
+      toast('已保存');
+    } catch (e) { toast(e.message, true); }
+  };
+  $('b-next').onclick = () => { $('b-save').click(); goStage('crawl'); };
+  $('b-upload').onclick = uploadBriefFiles;
+}
+function renderAttachList() {
+  if (!state.attachments || !state.attachments.length) return '<div class="empty">还没有附件</div>';
+  return `<div class="attach-grid">${state.attachments.map((a) => `
+    <div class="attach-cell">
+      ${a.kind === 'image'
+        ? `<a href="${esc(a.url)}" target="_blank"><div class="thumb-box"><img loading="lazy" src="${esc(a.url)}" alt="${esc(a.name)}"></div></a>`
+        : `<div class="attach-file">📄 ${esc(a.name)} <span class="muted">(${esc(a.kind)})</span></div>`}
+      <div class="row" style="padding:6px 8px">
+        <span class="small muted">${esc(a.name)}</span>
+        <button class="btn sm" data-delatt="${a.id}">✕</button>
+      </div>
+    </div>`).join('')}</div>`;
+}
+async function uploadBriefFiles() {
+  const input = $('b-file');
+  if (!input.files || !input.files.length) return toast('先选择文件', true);
+  const btn = $('b-upload'); btn.disabled = true; btn.textContent = '上传中…';
+  let ok = 0;
+  for (const file of Array.from(input.files)) {
+    try {
+      const b64 = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.onerror = () => rej(new Error('读取失败'));
+        r.readAsDataURL(file);
+      });
+      const kind = file.type.startsWith('image/') ? 'image' : file.name.toLowerCase().endsWith('.pdf') ? 'pdf'
+        : file.name.toLowerCase().endsWith('.docx') ? 'docx' : /\.(txt|md)$/.test(file.name.toLowerCase()) ? 'text' : 'file';
+      await api(`/api/projects/${state.current.id}/attachments`, { method: 'POST', body: JSON.stringify({ name: file.name, kind, data: b64 }) });
+      ok++;
+    } catch (e) { toast(`上传 ${file.name} 失败：${e.message}`, true); }
+  }
+  toast(`上传完成 ${ok}/${input.files.length}`);
+  input.value = '';
+  btn.disabled = false; btn.textContent = '上传';
+  await renderBrief();
+}
+
+// ---------- 案例采集 ----------
+async function renderCrawl() {
+  const p = $('s-crawl');
+  if (guardProject(p)) return;
+  p.innerHTML = `
+    <div class="card">
+      <h3>🕸 案例采集 <span class="hint">第 2 步 · 找参考：抓取网页 / 手动录入，自动打标 + 抓图</span></h3>
+      <label>网页 URL（抓取 + 自动分类 + 抓正文图）</label>
+      <div class="row"><input id="crawl-url" placeholder="https://archdaily.com/... 或 archdaily.cn / 有方等" style="flex:1;margin:0">
+        <button class="btn primary" id="crawl-btn">抓取</button></div>
+      <div class="muted" style="margin-top:6px">支持建站预设：ArchDaily · 谷德 gooood（SPA 仅正文）· 有方等；ArchDaily 可顺带抓正文图片</div>
+      <label style="margin-top:12px">或手动录入案例</label>
+      <div class="row" style="gap:6px">
+        <input id="craw-title" placeholder="案例标题" style="flex:1;margin:0">
+        <input id="craw-url2" placeholder="来源URL(可选)" style="flex:1;margin:0">
+      </div>
+      <textarea id="craw-content" placeholder="案例介绍 / 设计说明文本" style="margin-top:8px"></textarea>
+      <div class="btn-row"><button class="btn" id="craw-add">手动入库</button></div>
+    </div>
+    <div class="card">
+      <h3>📚 参考案例 <span class="hint">点案例查看其抓取图片与故事板</span></h3>
+      <div id="case-list">${state.cases.length ? renderCaseList() : '<div class="empty">暂无案例，先抓取或录入</div>'}</div>
+    </div>
+  `;
+  $('crawl-btn').onclick = async () => {
+    const url = $('crawl-url').value.trim();
+    if (!url) return toast('请输入 URL', true);
+    try {
+      const btn = $('crawl-btn'); btn.disabled = true; btn.textContent = '抓取中…';
+      const r = await api(`/api/projects/${state.current.id}/cases/fetch`, { method: 'POST', body: JSON.stringify({ url }) });
+      toast(`抓取完成：案例已分类，抓取 ${r.images || 0} 张图`);
+      await loadProjectData();
+      renderCrawl();
+    } catch (e) { toast(e.message, true); $('crawl-btn').disabled = false; $('crawl-btn').textContent = '抓取'; }
+  };
+  $('craw-add').onclick = async () => {
+    const title = $('craw-title').value.trim();
+    if (!title) return toast('请填写案例标题', true);
+    try {
+      await api(`/api/projects/${state.current.id}/cases`, {
+        method: 'POST',
+        body: JSON.stringify({ title, url: $('craw-url2').value.trim(), content: $('craw-content').value }),
+      });
+      toast('案例已入库');
+      $('craw-title').value = ''; $('craw-url2').value = ''; $('craw-content').value = '';
+      await loadProjectData();
+      renderCrawl();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+function renderCaseList() {
+  return `<div class="grid grid-2">${state.cases.map((c) => `
+    <div class="case-item clickable" data-case="${c.id}">
+      <div class="row"><strong>${esc(c.title)}</strong><span class="muted">${esc(c.source || '手动')}</span></div>
+      ${c.url ? `<div class="mono">${esc(c.url)}</div>` : ''}
+      <div style="margin-top:8px">
+        <span class="pill shape">外形：${esc(c.category_shape || '待定')}</span>
+        <span class="pill fn">功能：${esc(c.category_function || '待定')}</span>
+      </div>
+      ${c.content ? `<div class="muted" style="margin-top:6px">${esc(c.content.slice(0, 80))}${c.content.length > 80 ? '…' : ''}</div>` : ''}
+    </div>`).join('')}</div>`;
+}
+// 查看案例故事板（图片）— 在案例阶段的覆盖层
+async function openStoryboard(caseId) {
+  const sb = await api(`/api/cases/${caseId}/storyboard`);
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-mask';
+  wrap.innerHTML = `
+    <div class="modal">
+      <div class="modal-head"><h3>故事板</h3><button class="btn sm" id="sb-close">✕ 关闭</button></div>
+      ${sb.total ? sb.groups.map((g) => `
+        <h4 style="margin:14px 0 8px">${esc(g.label)}（${g.images.length}）</h4>
+        <div class="imgrow">
+          ${g.images.map((im) => `
+            <div class="imgcell">
+              <div class="thumb-box"><img loading="lazy" src="${esc(im.url)}" alt="${esc(im.alt)}" onerror="this.style.display='none'"></div>
+              ${im.auto_tags && im.auto_tags.length ? `<div class="muted small">${im.auto_tags.map((t) => `<span class="pill shape">${esc(t)}</span>`).join(' ')}</div>` : ''}
+            </div>`).join('')}
+        </div>`).join('')
+      : '<div class="empty">该案例未抓到图（可能来源为 SPA 或纯文本录入）</div>'}
+    </div>`;
+  document.body.appendChild(wrap);
+  $('sb-close').onclick = () => wrap.remove();
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) wrap.remove(); });
+}
+
+// ---------- 辩论 ----------
+async function renderDebate() {
+  const p = $('s-debate');
+  if (guardProject(p)) return;
+  if (!state.cases.length) {
+    p.innerHTML = `<div class="card"><div class="empty">先到「案例」阶段添加参考案例，再从案例出发辩论收敛方向。</div></div>`;
+    return;
+  }
+  p.innerHTML = `
+    <div class="card">
+      <h3>⚖️ 人机辩论 <span class="hint">第 3 步 · 基于任务书 + 案例，收敛发展方向</span></h3>
+      <label>拟探索的发展方向</label>
+      <input id="deb-direction" placeholder="例：以公共性为主 / 虚实结合 / 向河开放">
+      <div class="btn-row">
+        <button class="btn primary" id="deb-go">发起辩论</button>
+        <button class="btn" id="deb-copy">复制结论</button>
+      </div>
+    </div>
+    <div id="debate-result"></div>
+  `;
+  $('deb-go').onclick = async () => {
+    const direction = $('deb-direction').value.trim();
+    if (!direction) return toast('请填写方向', true);
+    try {
+      const deb = await api(`/api/projects/${state.current.id}/debate`, { method: 'POST', body: JSON.stringify({ direction }) });
+      state.debate = deb;
+      renderDebateResult();
+    } catch (e) { toast(e.message, true); }
+  };
+  $('deb-copy').onclick = () => {
+    const text = state.debate ? `${state.debate.direction} → ${state.debate.resolution}\n${state.debate.draft.map((d) => `· ${d.point}: 正[${d.pro}]\n  反[${d.con}]`).join('\n')}` : '暂无';
+    navigator.clipboard?.writeText(text).then(() => toast('已复制')).catch(() => toast('复制失败', true));
+  };
+}
+function renderDebateResult() {
+  if (!state.debate) return;
+  const d = state.debate;
+  $('debate-result').innerHTML = `
+    <div class="card debate-card">
+      <h3>方向：${esc(d.direction)}</h3>
+      <p style="background:#f3efe5;padding:10px 14px;border-radius:8px"><strong>收敛</strong>：${esc(d.resolution)}</p>
+      <div class="grid grid-2" style="margin-top:12px">
+        ${d.draft.map((x) => `
+          <div class="card" style="margin:0">
+            <div class="point">${esc(x.point)}</div>
+            <div class="prow pro"><strong>正方</strong> ${esc(x.pro)}</div>
+            <div class="crow"><strong>反方</strong> ${esc(x.con)}</div>
+          </div>`).join('')}
+      </div>
+    </div>
+    <div class="btn-row"><button class="btn" id="deb-next">下一步 → 分区</button></div>
+  `;
+  $('deb-next').onclick = () => goStage('zoning');
+}
+
+// ---------- 分区草图 ----------
+async function renderZoning() {
+  const p = $('s-zoning');
+  if (guardProject(p)) return;
+  p.innerHTML = `
+    <div class="card">
+      <h3>🗺 区位 / 红线分析 → 功能分区草图 <span class="hint">第 4 步 · 基于基地生成分区</span></h3>
+      <p class="muted">当前基地描述：${esc(state.current.site || '（未填写，将用默认布局）')}</p>
+      <div class="btn-row">
+        <button class="btn primary" id="zone-gen">生成功能分区草图</button>
+      </div>
+    </div>
+    <div id="zone-result"></div>
+    <div class="card"><h3>📜 历史分区</h3><div id="zone-history">${state.zonings.length ? '' : '<div class="empty">暂无</div>'}</div></div>
+  `;
+  $('zone-gen').onclick = async () => {
+    try {
+      const z = await api(`/api/projects/${state.current.id}/zoning`, { method: 'POST' });
+      state.zonings.unshift(z);
+      renderZoneResult(z);
+    } catch (e) { toast(e.message, true); }
+  };
+  const hist = $('zone-history');
+  if (state.zonings.length) {
+    hist.innerHTML = state.zonings.map((z) => `
+      <div class="row" style="padding:6px 0">
+        <span class="muted">${esc(z.name)} · ${esc(z.created_at)}</span>
+        <button class="btn sm" data-zone="${z.id}">查看</button>
+      </div>`).join('');
+    hist.querySelectorAll('[data-zone]').forEach((b) => b.onclick = () => {
+      const z = state.zonings.find((x) => String(x.id) === b.dataset.zone);
+      renderZoneResult(z);
+    });
+  }
+}
+function renderZoneResult(z) {
+  $('zone-result').innerHTML = `
+    <div class="card">
+      <h3>📐 功能分区草图</h3>
+      <p>${esc(z.analysis)}</p>
+      <div class="svg-holder">${z.svg}</div>
+    </div>
+    <div class="btn-row">
+      <button class="btn" id="zone-add-chain">采纳并写入思维链</button>
+      <button class="btn primary" id="zone-next">下一步 → 思维链</button>
+    </div>
+  `;
+  $('zone-add-chain').onclick = async () => {
+    try {
+      await api(`/api/projects/${state.current.id}/chain`, { method: 'POST', body: JSON.stringify({ type: 'sketch', content: `采纳分区：${z.zones.map((x) => x.label).join('、')}（${z.analysis}）` }) });
+      toast('已写入思维链');
+      await loadProjectData();
+    } catch (e) { toast(e.message, true); }
+  };
+  $('zone-next').onclick = () => goStage('chain');
+}
+
+// ---------- 思维链 ----------
+async function renderChain() {
+  const p = $('s-chain');
+  if (guardProject(p)) return;
+  await loadProjectData();
+  const entries = (state.chain && state.chain.entry) || [];
+  p.innerHTML = `
+    <div class="card">
+      <h3>🧩 思维链 <span class="hint">第 5 步 · 沉淀并复盘推导过程</span></h3>
+      <label>追加一条思维笔记</label>
+      <textarea id="chain-input" placeholder="记录此刻的设计思考 / 结论 …"></textarea>
+      <div class="btn-row">
+        <button class="btn primary" id="chain-add">追加笔记</button>
+        <button class="btn" id="chain-export">导出 Markdown</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>📜 推导记录</h3>
+      <div id="chain-list">${entries.length ? entries.map((e) => `
+        <div class="chain-item">
+          <span class="chain-type">${esc(e.type)}</span><span class="chain-time">${esc(e.step)} · ${esc((e.ts || '').slice(0, 16))}</span>
+          <div>${esc(e.content)}</div>
+        </div>`).join('') : '<div class="empty">思维链还是空的，去走一遍「案例→辩论→分区」吧</div>'}
+      </div>
+    </div>
+  `;
+  $('chain-add').onclick = async () => {
+    const content = $('chain-input').value.trim();
+    if (!content) return toast('请填写笔记内容', true);
+    try {
+      await api(`/api/projects/${state.current.id}/chain`, { method: 'POST', body: JSON.stringify({ type: 'note', content }) });
+      toast('已追加');
+      await renderChain();
+    } catch (e) { toast(e.message, true); }
+  };
+  $('chain-export').onclick = async () => {
+    const cid = state.chain.id;
+    const data = await (await fetch(`/api/chain/${cid}/markdown`)).text();
+    const blob = new Blob([data], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `思维链-${state.current.name}.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('已导出');
+  };
+}
+
+// ---------- 素材库 ----------
+async function renderAssets() {
+  const p = $('s-assets');
+  if (guardProject(p)) return;
+  p.innerHTML = `
+    <div class="card">
+      <h3>🖼 素材 / 出图积累库 <span class="hint">沉淀建模与出图素材，供深化复用</span></h3>
+      <label>素材名称</label><input id="a-name" placeholder="例：入口广场参考图">
+      <div class="row" style="gap:6px;align-items:end">
+        <div style="flex:1"><label>类型</label>
+          <select id="a-kind"><option value="image">图片</option><option value="model">模型</option><option value="reference">参考文献</option></select>
+        </div>
+        <div style="flex:2"><label>路径 / 链接</label><input id="a-path" placeholder="素材存储位置或URL"></div>
+      </div>
+      <label>备注</label><textarea id="a-note" placeholder="用途、风格、取用要点…"></textarea>
+      <div class="btn-row"><button class="btn primary" id="a-add">登记素材</button></div>
+    </div>
+    <div class="card"><h3>📦 素材清单</h3>
+      <div id="a-list">${state.assets.length ? `<div class="grid grid-3">${state.assets.map((a) => `
+        <div class="asset-item">
+          <div class="row"><strong>${esc(a.name)}</strong><span class="muted">${({"image":"图片","model":"模型","reference":"参考"})[a.kind] || a.kind}</span></div>
+          ${a.path ? `<div class="mono">${esc(a.path)}</div>` : ''}
+          ${a.note ? `<div class="muted" style="margin-top:4px">${esc(a.note)}</div>` : ''}
+        </div>`).join('')}</div>` : '<div class="empty">还没有素材</div>'}</div>
+    </div>
+  `;
+  $('a-add').onclick = async () => {
+    const name = $('a-name').value.trim();
+    if (!name) return toast('请填写素材名称', true);
+    try {
+      await api(`/api/projects/${state.current.id}/assets`, { method: 'POST', body: JSON.stringify({ name, kind: $('a-kind').value, path: $('a-path').value.trim(), note: $('a-note').value }) });
+      toast('已登记');
+      await loadProjectData();
+      renderAssets();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+// ---------- 风格探索 ----------
+async function renderStyle() {
+  const p = $('s-style');
+  if (guardProject(p)) return;
+  await loadProjectData();
+  p.innerHTML = `
+    <div class="card">
+      <h3>🎨 风格探索 <span class="hint">第 5 步 · 基于任务书 + 案例文本，离线评估风格倾向</span></h3>
+      <p class="muted">风格探索从 现代简约 / 乡土在地 / 参数化 / 空间营造 / 温暖人文 / 绿色低碳 等维度按任务书与案例关键词评分，仅供设计方向参考。</p>
+      <div class="btn-row">
+        <button class="btn primary" id="sty-go">评估风格倾向</button>
+      </div>
+    </div>
+    <div id="sty-result"></div>
+  `;
+  $('sty-go').onclick = async () => {
+    try {
+      const r = await api(`/api/projects/${state.current.id}/style`, { method: 'POST' });
+      renderStyleResult(r);
+    } catch (e) { toast(e.message, true); }
+  };
+}
+function renderStyleResult(r) {
+  const max = Math.max(...r.dims.map((d) => d.score));
+  $('sty-result').innerHTML = `
+    <div class="card">
+      <h3>风格维度评估</h3>
+      <p><strong>倾向：</strong>${r.leading.map((l) => esc(l)).join(' / ') || '（暂无明显倾向，参考全部维度）'}</p>
+      <div class="bar-list">
+        ${r.dims.sort((a, b) => b.score - a.score).map((d) => `
+        <div class="bar-row">
+          <span class="bar-label">${esc(d.label)}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${Math.round(d.score / 10 * 100)}%"></div></div>
+          <span class="bar-num">${d.score.toFixed(1)}</span>
+        </div>`).join('')}
+      </div>
+      <p style="margin-top:14px;background:#f3efe5;padding:10px 14px;border-radius:8px"><strong>AI 建议：</strong>${esc(r.suggestion)}</p>
+    </div>
+    <div class="btn-row"><button class="btn primary" id="sty-next">下一步 → 思维链</button></div>
+  `;
+  $('sty-next').onclick = () => goStage('chain');
+}
+
+// ---------- 全局备忘录小册 ----------
+function initMemo() {
+  $('memo-fab').onclick = () => { $('memo-pane').classList.toggle('hidden'); if (!state.memos) loadMemos(); };
+  $('memo-close').onclick = () => $('memo-pane').classList.add('hidden');
+  $('memo-add').onclick = () => saveMemo(false);
+  $('memo-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveMemo($('memo-ask') && false); } });
+  $('memo-ask').onclick = async () => {
+    const text = $('memo-text').value.trim();
+    if (!text) return toast('先写点什么', true);
+    if (!state.current) return toast('请先选择项目', true);
+    try {
+      const btn = $('memo-ask'); btn.disabled = true; btn.textContent = '思考中…';
+      const r = await api(`/api/projects/${state.current.id}/memoranda/ask`, { method: 'POST', body: JSON.stringify({ content: text }) });
+      $('memo-text').value = '';
+      await loadMemos();
+      toast('AI 已回复');
+      btn.disabled = false; btn.textContent = '💬 AI';
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '💬 AI'; }
+  };
+}
+async function saveMemo() {
+  const text = $('memo-text').value.trim();
+  if (!text) return toast('写点什么再保存', true);
+  if (!state.current) return toast('请先选择项目', true);
+  try {
+    await api(`/api/projects/${state.current.id}/memoranda`, { method: 'POST', body: JSON.stringify({ content: text }) });
+    $('memo-text').value = '';
+    await loadMemos();
+  } catch (e) { toast(e.message, true); }
+}
+async function loadMemos() {
+  if (!state.current) { state.memos = []; }
+  else state.memos = await api(`/api/projects/${state.current.id}/memoranda`).catch(() => []);
+  renderMemos();
+}
+function renderMemos() {
+  const list = $('memo-list');
+  if (!list) return;
+  const ms = state.memos || [];
+  list.innerHTML = ms.length ? ms.map((m) => `
+    <div class="memo-item ${m.role === 'ai' ? 'ai' : ''}">
+      <div class="memo-bubble">${m.role === 'ai' ? '🤖 ' : ''}${esc(m.content)}</div>
+      ${m.role === 'user' ? `<button class="btn sm" style="margin-top:4px" data-delmemo="${m.id}">✕</button>` : ''}
+    </div>`).join('') : '<div class="empty small">暂无备忘，右上角记一句，或向 AI 提问</div>';
+}
+
+// ---------- 通用 ----------
+function guardProject(p) {
+  if (!state.current) {
+    p.innerHTML = '<div class="card"><div class="empty">请先在「项目」页创建或选择项目。</div></div>';
+    return true;
+  }
+  return false;
+}
+
+// 事件委托：案例故事板 + 附件删除 + 备忘删除
+document.addEventListener('click', async (e) => {
+  const cs = e.target.closest('.case-item[data-case]');
+  if (cs && $('tab-stage').classList.contains('active')) {
+    openStoryboard(Number(cs.dataset.case));
+    return;
+  }
+  const delatt = e.target.closest('[data-delatt]');
+  if (delatt) {
+    await api(`/api/attachments/${delatt.dataset.delatt}`, { method: 'DELETE' });
+    toast('附件已删除');
+    await renderBrief();
+    return;
+  }
+  const delmem = e.target.closest('[data-delmemo]');
+  if (delmem) {
+    await api(`/api/memoranda/${delmem.dataset.delmemo}`, { method: 'DELETE' });
+    await loadMemos();
+  }
+});
+
+// ---------- 启动 ----------
+initMemo();
+loadProjects().catch((e) => toast('加载失败：' + e.message, true));

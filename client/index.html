@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ArchAI Studio · 建筑-AI 工作流</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">🏛</span> <h1>ArchAI Studio <small>建筑-AI 工作流</small></h1></div>
+  <nav id="tabs" aria-label="阶段">
+    <button class="tab active" data-tab="project">📁 项目</button>
+    <button class="tab" data-tab="stage" >🧭 工作台</button>
+  </nav>
+</header>
+
+<main class="layout">
+  <!-- 项目选择 -->
+  <section id="tab-project" class="panel active"></section>
+
+  <!-- 工作台：阶段步进 + 内容 -->
+  <section id="tab-stage" class="panel">
+    <aside id="stages" class="stages"></aside>
+    <div id="stage-content" class="stage-content">
+      <!-- 七阶段面板动态注入 -->
+      <section id="s-brief" class="sect"></section>
+      <section id="s-crawl" class="sect"></section>
+      <section id="s-debate" class="sect"></section>
+      <section id="s-zoning" class="sect"></section>
+      <section id="s-style" class="sect"></section>
+      <section id="s-chain" class="sect"></section>
+      <section id="s-assets" class="sect"></section>
+    </div>
+  </section>
+</main>
+
+<!-- 全局备忘录小册：悬浮按钮 + 浮层 -->
+<button id="memo-fab" title="备忘录小册">📝</button>
+<div id="memo-pane" class="memo-pane hidden">
+  <div class="memo-head">
+    <h3>📒 备忘录小册</h3>
+    <button class="btn sm" id="memo-close">✕</button>
+  </div>
+  <div id="memo-list" class="memo-list"></div>
+  <div class="memo-input">
+    <input id="memo-text" placeholder="记一句备忘，或向 AI 提问…">
+    <button class="btn sm primary" id="memo-ask">💬 AI</button>
+    <button class="btn sm" id="memo-add">记一下</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

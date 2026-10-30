@@ -1,0 +1,7 @@
+{
+  "name": "archai-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "archai-studio 后端（零依赖，node:http + node:sqlite）"
+}
