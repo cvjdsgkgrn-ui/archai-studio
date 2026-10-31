@@ -106,7 +106,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(181,70,44,.2
 .mk-help b { color: #1a3a6b; }
 .mk-iso { display: flex; justify-content: center; padding: 0; background: transparent; border: none; border-radius: 8px; margin-bottom: 10px; }
 .mk-iso svg, .mk-iso canvas { max-width: 100%; height: auto; border-radius: 8px; display: block; }
-.iso-canvas { width: 100%; max-width: 360px; height: auto; cursor: crosshair; }
+.iso-canvas { width: auto; max-width: 100%; height: auto; aspect-ratio: 6 / 5; max-height: 380px; cursor: grab; touch-action: none; }
+.iso-canvas:active { cursor: grabbing; }
 .mk-panel .blk { width: 100%; border-collapse: collapse; font-size: 12px; }
 .mk-panel .blk th { text-align: left; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 .mk-panel .blk td { padding: 4px 6px; border-bottom: 1px solid #f0eee8; vertical-align: top; }
