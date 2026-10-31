@@ -265,8 +265,7 @@ const server = createServer(async (req, res) => {
       if (!b.content) return json(res, 400, { error: 'content 必填' });
       const context = summarizeMemoranda(pm[1]);
       // AI 互动：结合当前备忘 + 提问给出建议（离线 mock 桩，原位置换真实模型）
-      const prompt = `你是建筑助理，就当前备忘与提问给出简洁建议。\n备忘：\n${context || '（暂无备忘）'}\n提问：${b.content}`;
-      const reply = await ai.generate('memo', { signal: prompt });
+      const reply = await ai.generate('memo', { signal: `memo: 就成为建筑助理，就当前备忘与提问给出简洁建议。\n备忘：\n${context || '（暂无备忘）'}\n提问：${b.content}` });
       addMemo({ project_id: pm[1], role: 'user', content: b.content });
       const aiMem = addMemo({ project_id: pm[1], role: 'ai', content: reply });
       return json(res, 200, { question: b.content, answer: reply, ai: aiMem });
@@ -281,7 +280,7 @@ const server = createServer(async (req, res) => {
       if (!proj) return json(res, 404, { error: 'project not found' });
       const cases = db.prepare('SELECT * FROM cases WHERE project_id = ?').all(pm[1]);
       const sc = scoreStyle({ brief: proj.brief, site: proj.site, cases });
-      const suggestion = await ai.generate('style', { signal: `根据风格倾向 ${sc.leading.join('、')}，给出一条深化设计提示。` });
+      const suggestion = await ai.generate('style', { signal: `style: 根据风格倾向 ${sc.leading.join('、')}，给出一条深化设计提示。` });
       const chain = getOrCreateChain(pm[1]);
       appendEntry(chain.id, { type: 'style', content: `风格探索：倾向 ${sc.leading.join('、')}｜${suggestion}` });
       return json(res, 200, { ...sc, suggestion });

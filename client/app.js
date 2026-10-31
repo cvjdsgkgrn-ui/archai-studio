@@ -116,10 +116,10 @@ async function renderProject() {
   if (!state.projects.length) {
     p.innerHTML = `
       <div class="card">
-        <h3>👷 建立新项目</h3>
+        <h3>建立新项目</h3>
         <label>项目名称</label><input id="p-name" placeholder="例：邻里中心竞赛">
         <label>任务书 / 设计要求</label><textarea id="p-brief" placeholder="粘贴任务书或简写设计目标"></textarea>
-        <label>基地 / 红线描述</label><textarea id="p-site" placeholder="例：城市地块，临河，有绿地，约8000m²"></textarea>
+        <label>基地 / 红线描述</label><textarea id="p-site" placeholder="例:城市地块,临河,有绿地,约8000m²,简单描述即可"></textarea>
         <div class="btn-row"><button class="btn primary" id="p-create">创建并进入工作台</button></div>
       </div>`;
     $('p-create').onclick = async () => {
@@ -138,7 +138,7 @@ async function renderProject() {
   }
   p.innerHTML = `
     <div class="card">
-      <h3>📁 选择项目</h3>
+      <h3>选择项目</h3>
       ${state.projects.map((pr) => `
         <div class="project-row" data-open="${pr.id}">
           <div>
@@ -191,7 +191,7 @@ async function renderBrief() {
   state.attachments = await api(`/api/projects/${state.current.id}/attachments`).catch(() => []);
   p.innerHTML = `
     <div class="card">
-      <h3>📋 任务书与基地 <span class="hint">第 1 步 · 明确设计起点，支持多格式导入</span></h3>
+      <h3>任务书与基地 <span class="hint">第 1 步 · 明确设计起点，支持多格式导入</span></h3>
       <label>项目名称</label><input id="b-name" value="${esc(state.current.name)}">
       <label>任务书 / 设计要求（文本）</label><textarea id="b-brief" placeholder="粘贴任务书全文或简写设计目标">${esc(state.current.brief || '')}</textarea>
       <label>基地 / 红线描述</label><textarea id="b-site" placeholder="例：城市地块，临河，有绿地，约8000m²">${esc(state.current.site || '')}</textarea>
@@ -201,7 +201,7 @@ async function renderBrief() {
       </div>
     </div>
     <div class="card">
-      <h3>📎 任务书附件 <span class="hint">图片可直接预览；PDF/文档记录留档（文字提取待接入）</span></h3>
+      <h3>任务书附件 <span class="hint">图片可直接预览:PDF/文档记录留档（文字提取待接入）</span></h3>
       <div class="row" style="gap:8px;align-items:end">
         <div style="flex:1">
           <label>选择附件（图片 / PDF / 文档）</label>
@@ -272,10 +272,10 @@ async function renderCrawl() {
   p.innerHTML = `
     <div class="card">
       <h3>🕸 案例采集 <span class="hint">第 2 步 · 找参考：抓取网页 / 手动录入，自动打标 + 抓图</span></h3>
-      <label>网页 URL（抓取 + 自动分类 + 抓正文图）</label>
+      <label>网页 URL(抓取 + 自动分类 + 抓正文图）</label>
       <div class="row"><input id="crawl-url" placeholder="https://archdaily.com/... 或 archdaily.cn / 有方等" style="flex:1;margin:0">
         <button class="btn primary" id="crawl-btn">抓取</button></div>
-      <div class="muted" style="margin-top:6px">支持建站预设：ArchDaily · 谷德 gooood（SPA 仅正文）· 有方等；ArchDaily 可顺带抓正文图片</div>
+      <div class="muted" style="margin-top:6px">支持建站预设:ArchDaily · 谷德 gooood(SPA 仅正文）· 有方等;ArchDaily 可顺带抓正文图片</div>
       <label style="margin-top:12px">或手动录入案例</label>
       <div class="row" style="gap:6px">
         <input id="craw-title" placeholder="案例标题" style="flex:1;margin:0">
@@ -285,7 +285,7 @@ async function renderCrawl() {
       <div class="btn-row"><button class="btn" id="craw-add">手动入库</button></div>
     </div>
     <div class="card">
-      <h3>📚 参考案例 <span class="hint">点案例查看其抓取图片与故事板</span></h3>
+      <h3>参考案例 <span class="hint">点案例查看其抓取图片与故事板</span></h3>
       <div id="case-list">${state.cases.length ? renderCaseList() : '<div class="empty">暂无案例，先抓取或录入</div>'}</div>
     </div>
   `;
@@ -336,7 +336,7 @@ async function openStoryboard(caseId) {
     <div class="modal">
       <div class="modal-head"><h3>故事板</h3><button class="btn sm" id="sb-close">✕ 关闭</button></div>
       ${sb.total ? sb.groups.map((g) => `
-        <h4 style="margin:14px 0 8px">${esc(g.label)}（${g.images.length}）</h4>
+        <h4 style="margin:14px 0 8px">${esc(g.label)}(${g.images.length})</h4>
         <div class="imgrow">
           ${g.images.map((im) => `
             <div class="imgcell">
@@ -419,7 +419,7 @@ async function renderZoning() {
       </div>
     </div>
     <div id="zone-result"></div>
-    <div class="card"><h3>📜 历史分区</h3><div id="zone-history">${state.zonings.length ? '' : '<div class="empty">暂无</div>'}</div></div>
+    <div class="card"><h3>历史分区</h3><div id="zone-history">${state.zonings.length ? '' : '<div class="empty">暂无</div>'}</div></div>
   `;
   $('zone-gen').onclick = async () => {
     try {
@@ -471,7 +471,7 @@ async function renderChain() {
   const entries = (state.chain && state.chain.entry) || [];
   p.innerHTML = `
     <div class="card">
-      <h3>🧩 思维链 <span class="hint">第 5 步 · 沉淀并复盘推导过程</span></h3>
+      <h3>思维链 <span class="hint">第 5 步 · 沉淀并复盘推导过程</span></h3>
       <label>追加一条思维笔记</label>
       <textarea id="chain-input" placeholder="记录此刻的设计思考 / 结论 …"></textarea>
       <div class="btn-row">
@@ -480,7 +480,7 @@ async function renderChain() {
       </div>
     </div>
     <div class="card">
-      <h3>📜 推导记录</h3>
+      <h3>推导记录</h3>
       <div id="chain-list">${entries.length ? entries.map((e) => `
         <div class="chain-item">
           <span class="chain-type">${esc(e.type)}</span><span class="chain-time">${esc(e.step)} · ${esc((e.ts || '').slice(0, 16))}</span>
@@ -517,7 +517,7 @@ async function renderAssets() {
   if (guardProject(p)) return;
   p.innerHTML = `
     <div class="card">
-      <h3>🖼 素材 / 出图积累库 <span class="hint">沉淀建模与出图素材，供深化复用</span></h3>
+      <h3>素材 / 出图积累库 <span class="hint">沉淀建模与出图素材，供深化复用</span></h3>
       <label>素材名称</label><input id="a-name" placeholder="例：入口广场参考图">
       <div class="row" style="gap:6px;align-items:end">
         <div style="flex:1"><label>类型</label>
@@ -528,7 +528,7 @@ async function renderAssets() {
       <label>备注</label><textarea id="a-note" placeholder="用途、风格、取用要点…"></textarea>
       <div class="btn-row"><button class="btn primary" id="a-add">登记素材</button></div>
     </div>
-    <div class="card"><h3>📦 素材清单</h3>
+    <div class="card"><h3>素材清单</h3>
       <div id="a-list">${state.assets.length ? `<div class="grid grid-3">${state.assets.map((a) => `
         <div class="asset-item">
           <div class="row"><strong>${esc(a.name)}</strong><span class="muted">${({"image":"图片","model":"模型","reference":"参考"})[a.kind] || a.kind}</span></div>
@@ -556,7 +556,7 @@ async function renderStyle() {
   await loadProjectData();
   p.innerHTML = `
     <div class="card">
-      <h3>🎨 风格探索 <span class="hint">第 5 步 · 基于任务书 + 案例文本，离线评估风格倾向</span></h3>
+      <h3>风格探索 <span class="hint">第 5 步 · 基于任务书 + 案例文本，离线评估风格倾向</span></h3>
       <p class="muted">风格探索从 现代简约 / 乡土在地 / 参数化 / 空间营造 / 温暖人文 / 绿色低碳 等维度按任务书与案例关键词评分，仅供设计方向参考。</p>
       <div class="btn-row">
         <button class="btn primary" id="sty-go">评估风格倾向</button>
@@ -608,8 +608,8 @@ function initMemo() {
       $('memo-text').value = '';
       await loadMemos();
       toast('AI 已回复');
-      btn.disabled = false; btn.textContent = '💬 AI';
-    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '💬 AI'; }
+      btn.disabled = false; btn.textContent = 'AI';
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'AI'; }
   };
 }
 async function saveMemo() {

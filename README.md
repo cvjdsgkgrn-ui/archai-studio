@@ -82,14 +82,15 @@ archai-studio/
 - 上传附件：`server/data/uploads/`（图片可预览，PDF/文档留档）。
 - 可用 `ARCHAI_DB=/path/to.db` 环境变量指定库位置。
 
-## AI Provider（当前 mock，未来接真实模型）
+## AI Provider（增强 mock，未来接真实模型）
 
-所有模块通过 `server/src/ai/provider.mjs` 的统一 `build()` 接口取 AI 能力，当前 `ARCHAI_PROVIDER=mock` 返回结构占位，保证全流程离线可跑通。
+所有模块通过 `server/src/ai/provider.mjs` 的统一 `build()` 接口取 AI 能力，当前 `ARCHAI_PROVIDER=mock` 返回**增强 mock**：按调用类型（signal 前缀）返回拟真占位——辩论(debate)/风格(style)/备忘(memo)，无网络时也有可读输出。
 
-接入真实模型只需在该文件补一个 provider：
+接入真实模型只需在该文件补一个 provider（仍保留 mock 兜底离线可跑）：
 ```js
 if (provider === 'deepseek') {
-  // 用你已验证的 DeepSeek 账号/DSH 路由实现 generate/classify/complete
+  // 用 OpenAI 兼容 fetch 实现 generate/classify/complete
+  // 通过 ARCHAI_AI_KEY / ARCHAI_AI_URL 环境变量配置
 }
 ```
 然后 `ARCHAI_PROVIDER=deepseek` 启动即可。各模块的启发式逻辑（分类、分区）已做降级，真实 AI 到位后可逐步替换为 AI 驱动。
