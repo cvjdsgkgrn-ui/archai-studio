@@ -722,15 +722,24 @@ function drawIso(cv, blocks) {
     poly([c[1], c[2], t[2], t[1]], '#9aa3ad', 'rgba(255,255,255,0.9)', 1.2); // 右面
     poly([c[0], c[1], t[1], t[0]], '#d2d8de', 'rgba(255,255,255,0.9)', 1.2); // 左面
     poly(t, topLid(lid), '#ffffff', 1.5); // 顶面
-    // 标签引线 + 白字
+    // 名字与层数直接印在顶面上（图自己说话，不用猜）
     const mX = (t[0].x + t[2].x) / 2, mY = (t[0].y + t[2].y) / 2;
-    const lX = mX + w * k * 0.55 + 8, lY = mY - 4;
-    c2.strokeStyle = 'rgba(255,255,255,0.55)'; c2.lineWidth = 0.8; c2.setLineDash([2, 2]);
-    c2.beginPath(); c2.moveTo(mX, mY); c2.lineTo(lX, lY); c2.stroke(); c2.setLineDash([]);
-    c2.fillStyle = '#ffffff'; c2.textAlign = 'left'; c2.font = '600 12px system-ui, -apple-system, sans-serif';
-    c2.fillText(b.label, lX, lY - 3);
-    c2.fillStyle = '#dfe7ee'; c2.font = '10px system-ui, sans-serif';
-    c2.fillText(`${Math.round(b.mW)}×${Math.round(b.mD)}m ${b.layers}F ${Math.round(b.mH || 0)}m`, lX, lY + 9);
+    const lX = mX, lY = mY - 3;
+    c2.textAlign = 'center';
+    c2.font = '700 15px system-ui, -apple-system, sans-serif';
+    const label = b.label;
+    const nameW = c2.measureText(label).width;
+    // 顶面中心铺一个半透明深色底，保证字在任何颜色顶上都看得清
+    c2.fillStyle = 'rgba(12,16,22,0.72)';
+    c2.beginPath();
+    c2.roundRect ? c2.roundRect(lX - nameW / 2 - 6, lY - 12, nameW + 12, 17, 4) : c2.rect(lX - nameW / 2 - 6, lY - 12, nameW + 12, 17);
+    c2.fill();
+    c2.fillStyle = '#ffffff';
+    c2.fillText(label, lX, lY);
+    c2.font = '700 11px system-ui, sans-serif';
+    const sub = `${b.layers}F · ${Math.round(b.mH || 0)}m高`;
+    c2.fillStyle = 'rgba(255,255,255,0.95)';
+    c2.fillText(sub, lX, lY + 16);
     // 双色拖拽手柄
     c2.fillStyle = '#ff5252'; c2.strokeStyle = '#fff'; c2.lineWidth = 2;
     c2.beginPath(); c2.arc(t[1].x, t[1].y, 4.5, 0, 6.283); c2.fill(); c2.stroke();
