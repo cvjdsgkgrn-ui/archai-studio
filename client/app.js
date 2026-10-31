@@ -710,37 +710,37 @@ function drawIso(cv, blocks) {
   const ox = (W - (maxX + minX) * k) / 2, oy = (H - (maxY + minY) * k) / 2;
   const S = (p) => ({ x: ox + p.x * k, y: oy + p.y * k, z: p.z, b: p.b, lx: p.lx, ly: p.ly });
   const sm = pts.map(S);
-  const topLid = (hex) => { if (!hex) return '#7fd4ff'; const n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, bb = n & 255; return `rgb(${Math.min(255, r + 95)},${Math.min(255, g + 95)},${Math.min(255, bb + 95)})`; };
   const poly = (p, fill, stroke, lw) => { c2.beginPath(); p.forEach((q, i) => i ? c2.lineTo(q.x, q.y) : c2.moveTo(q.x, q.y)); c2.closePath(); c2.fillStyle = fill; c2.fill(); if (stroke) { c2.strokeStyle = stroke; c2.lineWidth = lw || 1; c2.stroke(); } };
-  // 每个体块：画两个可见侧面 + 顶面
-  blocks.forEach((b) => {
+  // 每个体块：统一素灰材质(暗→亮:侧最暗面→次面→顶面最亮)，专业灰盒光照
+  blocks.forEach((b, bi) => {
     const P = (lx, ly, z) => sm.find((q) => q.b === b && q.lx === lx && q.ly === ly && Math.abs(q.z - z) < 0.001);
-    const lid = b.color || '#56ccf2';
-    // 看哪个侧面可见（朝上/朝下），按法线简化：x+d 面与 y+d 面
-    // 直接画朝(x+或x-)与(y+或y-)两组侧面，取屏幕外法线朝负（可见）者
-    // 简化：画背面统一灰阶，正面亮；用角点深度差判断
     const c00 = P(0,0,0), c10 = P(1,0,0), c11 = P(1,1,0), c01 = P(0,1,0);
     const t00 = P(0,0,b.mH), t10 = P(1,0,b.mH), t11 = P(1,1,b.mH), t01 = P(0,1,b.mH);
     // 屏幕侧向法线：法线顶向上(朝向观看方向)即可见
-    const eX = { x: (c11.x - c01.x), y: (c11.y - c01.y) }; // 沿x投影
-    const eY = { x: (c01.x - c00.x), y: (c01.y - c00.y) }; // 沿y投影
-    const nx = { x: eY.y, y: -eY.x }; // 垂直eY
-    const ny = { x: -eX.y, y: eX.x }; // 垂直eX
+    const eX = { x: (c11.x - c01.x), y: (c11.y - c01.y) };
+    const eY = { x: (c01.x - c00.x), y: (c01.y - c00.y) };
+    const nx = { x: eY.y, y: -eY.x }, ny = { x: -eX.y, y: eX.x };
     const visX = nx.y > 0, visY = ny.y > 0;
-    if (visX) poly([c01, c00, t00, t01], '#d2d8de', 'rgba(255,255,255,0.9)', 1.2); // x=0 侧
-    if (visY) poly([c00, c10, t10, t00], '#9aa3ad', 'rgba(255,255,255,0.9)', 1.2); // y=0 侧
-    poly([t00, t10, t11, t01], topLid(lid), '#ffffff', 1.5); // 顶面
-    // 名字印在顶面中心
+    if (visX) poly([c01, c00, t00, t01], '#6e7683', 'rgba(255,255,255,0.85)', 1); // 暗侧
+    if (visY) poly([c00, c10, t10, t00], '#8d95a2', 'rgba(255,255,255,0.85)', 1); // 次侧
+    poly([t00, t10, t11, t01], '#b7becb', '#ffffff', 1.4); // 顶面(最亮)
+    // 顶面中心：半透明深底 + 编号·名字 + 尺寸，读图不用猜
     const mX = (t00.x + t11.x) / 2, mY = (t00.y + t11.y) / 2;
-    c2.textAlign = 'center'; c2.font = '700 15px system-ui, -apple-system, sans-serif';
-    const label = b.label, nameW = c2.measureText(label).width;
-    c2.fillStyle = 'rgba(12,16,22,0.72)';
+    c2.textAlign = 'center';
+    c2.font = '700 10px system-ui, sans-serif';
+    const dim = `${Math.round(b.mW)}×${Math.round(b.mD)}m · ${b.layers}F/${Math.round(b.mH || 0)}m高`;
+    const nameW = Math.max(c2.measureText(b.label).width, c2.measureText(dim).width);
+    c2.fillStyle = 'rgba(18,22,30,0.62)';
     c2.beginPath();
-    c2.roundRect ? c2.roundRect(mX - nameW / 2 - 6, mY - 12, nameW + 12, 17, 4) : c2.rect(mX - nameW / 2 - 6, mY - 12, nameW + 12, 17);
+    c2.roundRect ? c2.roundRect(mX - nameW / 2 - 8, mY - 22, nameW + 16, 30, 5) : c2.rect(mX - nameW / 2 - 8, mY - 22, nameW + 16, 30);
     c2.fill();
-    c2.fillStyle = '#ffffff'; c2.fillText(label, mX, mY);
-    c2.font = '700 11px system-ui, sans-serif';
-    c2.fillText(`${b.layers}F · ${Math.round(b.mH || 0)}m高`, mX, mY + 16);
+    c2.strokeStyle = 'rgba(255,255,255,0.8)'; c2.lineWidth = 1;
+    c2.stroke();
+    c2.fillStyle = '#ffffff';
+    c2.font = '700 14px system-ui, sans-serif';
+    c2.fillText(`${bi + 1} ${b.label}`, mX, mY - 4);
+    c2.font = '700 10px system-ui, sans-serif';
+    c2.fillText(dim, mX, mY + 11);
   });
   // 存 fit 参数给拖拽/旋转换算；存每块顶面角点屏幕坐标供命中检测
   cv._proj = { proj, k, ox, oy };
