@@ -1,13 +1,14 @@
 // ArchAI Studio 前端逻辑（零依赖原生 JS）— 向导式阶段工作台
 const API = '';
+// 7 阶段向导：label=标题, describe=给用户的一句话“这一步做什么”, done=是否已完成(拿不准不设)
 const STAGES = [
-  { key: 'brief',  label: '任务书',  icon: '📋' },
-  { key: 'crawl',  label: '案例',    icon: '🕸' },
-  { key: 'debate', label: '辩论',    icon: '⚖️' },
-  { key: 'zoning', label: '分区',    icon: '🗺' },
-  { key: 'style',  label: '风格',    icon: '🎨' },
-  { key: 'chain',  label: '思维链',  icon: '🧩' },
-  { key: 'assets', label: '素材',    icon: '🖼' },
+  { key: 'brief',  label: '任务书',  icon: '📋', describe: '写下项目名称、设计任务和基地情况，这是后面所有步骤的依据。保存后再进入下一步。' },
+  { key: 'crawl',  label: '案例',    icon: '🕸', describe: '收集参考案例（网页抓取或手动录入），AI 自动打标。有越多参考，越有说服力。', done: (s) => s.cases.length > 0 },
+  { key: 'debate', label: '辩论',    icon: '⚖️', describe: '让 AI 就设计方向来回辩论，帮你把“该往哪走”想清楚。', done: (s) => !!s.debate },
+  { key: 'zoning', label: '分区',    icon: '🗺', describe: '基于基地生成功能分区草图：哪里入口、哪里主要功能、哪里景观。', done: (s) => s.zonings.length > 0 },
+  { key: 'style',  label: '风格',    icon: '🎨', describe: '评估整体风格倾向（现代简约/乡土在地/参数化…），给设计定一个调。' },
+  { key: 'chain',  label: '思维链',  icon: '🧩', describe: '回看整条推导链，检验每一步有没有站不稳的地方。', done: (s) => !!s.chain },
+  { key: 'assets', label: '素材',    icon: '🖼', describe: '把建模、出图要用的素材登记进积累库，后续可复用。', done: (s) => s.assets.length > 0 },
 ];
 let state = {
   projects: [],
@@ -101,17 +102,42 @@ document.querySelectorAll('.tab').forEach((t) => {
 });
 
 // ---------- 阶段步进渲染 ----------
+// 左侧阶段条：每步序号/✓/当前高亮 + 顶部引导句 + 底部“上一步·下一步”
 function renderStageBar() {
   const bar = $('stages');
-  bar.innerHTML = STAGES.map((s, i) => `
-    <button class="stage-item ${state.stage === s.key ? 'on' : ''}" data-stage="${s.key}">
-      <span class="stage-idx">${i + 1}</span>
-      <span>${s.icon} ${s.label}</span>
-    </button>`).join('');
+  const cur = STAGES.find((s) => s.key === state.stage);
+  const curI = STAGES.findIndex((s) => s.key === state.stage);
+  bar.innerHTML = `
+    <div class="stage-guide">${cur ? `${cur.icon} <strong>${cur.label}</strong><p>${cur.describe}</p>` : ''}</div>
+    ${STAGES.map((s, i) => {
+      const on = s.key === state.stage;
+      const done = s.done && s.done(state);
+      return `<button class="stage-item ${on ? 'on' : ''} ${done ? 'done' : ''}" data-stage="${s.key}">
+        <span class="stage-idx">${done && !on ? '✓' : i + 1}</span>
+        <span>${s.icon} ${s.label}</span>
+      </button>`;
+    }).join('')}
+    <div class="stage-nav">
+      <button class="btn sm stage-prev" ${curI <= 0 ? 'disabled' : ''}>← 上一步</button>
+      <button class="btn sm primary stage-next" ${curI >= STAGES.length - 1 ? 'disabled' : ''}>下一步 →</button>
+    </div>`;
   bar.querySelectorAll('.stage-item').forEach((b) => {
-    b.onclick = () => { state.stage = b.dataset.stage; renderStageBar(); renderStage(); };
+    b.onclick = () => { state.stage = b.dataset.stage; renderStageBar(); };
   });
+  const prev = bar.querySelector('.stage-prev');
+  if (prev) prev.onclick = () => stepStage(-1);
+  const next = bar.querySelector('.stage-next');
+  if (next) next.onclick = () => stepStage(1);
   renderStage();
+}
+
+// 按向导顺序前后移动阶段
+function stepStage(dir) {
+  const i = STAGES.findIndex((s) => s.key === state.stage);
+  const ni = Math.max(0, Math.min(STAGES.length - 1, i + dir));
+  if (ni === i) return;
+  state.stage = STAGES[ni].key;
+  renderStageBar();
 }
 
 function renderStage() {
@@ -517,7 +543,7 @@ function renderZoneResult(z) {
       await loadProjectData();
     } catch (e) { toast(e.message, true); }
   };
-  $('zone-next').onclick = () => goStage('chain');
+  $('zone-next').onclick = () => stepStage(1);
 }
 
 // 渲染「建造灰盒模型」结果：交互式等距 3D 预览 + 可编辑体块 + 下载 OBJ / 规则

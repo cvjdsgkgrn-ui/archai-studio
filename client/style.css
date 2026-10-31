@@ -136,6 +136,16 @@ main { padding: 24px 22px 60px; max-width: 1240px; margin: 0 auto; }
 .stage-content { min-height: 60vh; }
 
 .stages { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 18px; }
+.stage-guide {
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+  font-size: 13px; color: var(--ink); line-height: 1.5; margin-bottom: 4px;
+}
+.stage-guide strong { color: var(--accent); }
+.stage-guide p { margin: 6px 0 0; color: var(--ink-soft); }
+.stage-nav { display: flex; gap: 6px; margin-top: 10px; }
+.stage-nav .btn { flex: 1; justify-content: center; }
+.stage-item.done .stage-idx { background: var(--green); color: #fff; }
+.stage-item.done { color: var(--ink-soft); }
 .stage-item {
   display: flex; align-items: center; gap: 10px; text-align: left;
   background: var(--card); border: 1px solid var(--line); border-radius: 8px;
