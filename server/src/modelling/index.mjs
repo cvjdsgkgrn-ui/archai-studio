@@ -53,6 +53,8 @@ export async function buildModel({ zones = [], blocks = null, brief = '', siteNa
   }
   for (const b of base) {
     b.mW = Math.round(b.w * 0.6); b.mD = Math.round(b.h * 0.6); b.mH = Math.round(b.layers * b.floorH);
+    // 基地布局位置（分区网格 → 米，与体块同尺度），供等距预览拼成总平面
+    b.ox = Math.round((b.x || 0) * 0.6); b.oy = Math.round((b.y || 0) * 0.6);
   }
   const obj = buildObj(base, siteName);
   const axo = buildAxo(base, siteName);

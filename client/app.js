@@ -551,6 +551,7 @@ function renderModel(mk, editable = true) {
   $('mk-obj').onclick = () => downloadText(`${state.current.name}-灰盒.obj`, mk.obj, 'text/plain');
   $('mk-axo').onclick = () => downloadText(`${state.current.name}-建造轴测.svg`, mk.axo, 'image/svg+xml');
   $('mk-rules').onclick = () => downloadText(`${state.current.name}-模型规则.json`, JSON.stringify(mk.rules, null, 2), 'application/json');
+  if (editable) wireIsoDrag(blocks); // 挂载灰盒拖拽手柄（改占地）
   const recalc = $('mk-recalc');
   if (editable && recalc) recalc.onclick = async () => {
     try {
@@ -572,6 +573,7 @@ function reifyBlocks(blocks) {
     const h = tr ? tr.querySelector('.mk-h') : null;
     return {
       label: b.label, mW: b.mW, mD: b.mD, w: b.w, h: b.h,
+      ox: b.ox || 0, oy: b.oy || 0,
       layers: l ? Math.max(1, Math.round(l.value) || 1) : b.layers,
       floorH: h ? Math.max(2, parseFloat(h.value) || b.floorH) : b.floorH,
       color: b.color,
@@ -579,33 +581,82 @@ function reifyBlocks(blocks) {
   });
 }
 
-// 等距灰盒 massing：用 SVG polygon 画体块立体（顶/左/右三面），无依赖、离线
+// 等距灰盒 massing：纯 SVG 立体（顶/双侧面色阶），按基地 ox/oy 拼接 + 尺寸标注；拖拽角点改占地见 wireIsoDrag
 function isoMassing(blocks) {
-  const W = 300, H = 220;
-  const U = 2.2; // 像素/米
-  const ux = (x, y) => W / 2 + (x - y) * U * 0.866;
-  const uy = (x, y, z) => H / 2 + (x + y) * U * 0.5 - z * U;
+  const U = 2.0;
+  const ux = (gx, gy) => U * 0.866 * (gx - gy);
+  const uy = (gx, gy, gz) => U * 0.5 * (gx + gy) - gz * U;
   const maxH = Math.max(1, ...blocks.map((b) => b.mH || 1));
+  // 整体包围盒，居中到 viewBox
+  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+  for (const b of blocks) {
+    for (const [lx, ly, gz] of [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[1,1,1]]) {
+      const sx = ux(b.ox + lx * b.mW, b.oy + ly * b.mD);
+      const sy = uy(b.ox + lx * b.mW, b.oy + ly * b.mD, gz ? b.mH : 0);
+      minX = Math.min(minX, sx); maxX = Math.max(maxX, sx); minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+    }
+  }
+  const cw = Math.ceil(maxX - minX + 10), ch = Math.ceil(maxY - minY + 10);
+  const cx = -minX + 5, cy = -minY + 5;
+  const shade = (hex, f) => { const n = parseInt(hex.slice(1), 16), cr = (n >> 16) & 255, cg = (n >> 8) & 255, cb = n & 255; return `rgb(${Math.round(cr * f)},${Math.round(cg * f)},${Math.round(cb * f)})`; };
   const parts = blocks.map((b) => {
-    const w = b.mW || 1, d = b.mD || 1;
-    const zTop = 4 + Math.round(((b.mH || 1) / maxH) * 24); // 高度→像素
-    const corners = [[0,0],[w,0],[w,d],[0,d]].map(([x, y]) => ({ x: ux(x, y), y: uy(x, y, 0) }));
-    const tops = [[0,0],[w,0],[w,d],[0,d]].map(([x, y]) => ({ x: ux(x, y), y: uy(x, y, zTop) }));
-    const pt = (arr) => arr.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const w = b.mW || 1, d = b.mD || 1, gz = 4 + ((b.mH || 1) / maxH) * 26;
+    const G = (lx, ly, z) => { const gx = b.ox + lx * w, gy = b.oy + ly * d; return { x: cx + ux(gx, gy), y: cy + uy(gx, gy, z) }; };
+    const c = [[0,0],[1,0],[1,1],[0,1]].map(([lx, ly]) => G(lx, ly, 0));
+    const t = [[0,0],[1,0],[1,1],[0,1]].map(([lx, ly]) => G(lx, ly, gz));
+    const P = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    const pts = (arr) => arr.map(P).join(' ');
     const lid = b.color || '#56ccf2';
-    const shade = (f) => { const n = parseInt(lid.slice(1), 16), cr = (n >> 16) & 255, cg = (n >> 8) & 255, cb = n & 255; return `rgb(${Math.round(cr * f)},${Math.round(cg * f)},${Math.round(cb * f)})`; };
-    // 右面＝(角1,角2,顶2,顶1)；左面＝(角1? )——简单起见：右面用 1-2-6-5，左面用 0-1-5-4 的外侧边
-    const right = `${pt([corners[1], corners[2], tops[2], tops[1]])}`;
-    const left = `${pt([corners[0], corners[1], tops[1], tops[0]])}`;
-    const cx = (corners[0].x + corners[2].x) / 2, cy = (corners[0].y + corners[2].y) / 2;
-    return `<g>
-      <polygon points="${right}" fill="${shade(0.75)}" stroke="#333" stroke-width="0.7"/>
-      <polygon points="${left}" fill="${shade(0.92)}" stroke="#333" stroke-width="0.7"/>
-      <polygon points="${pt(tops)}" fill="${lid}" stroke="#222" stroke-width="0.9"/>
-      <text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" font-size="7" fill="#222" text-anchor="middle">${esc(b.label)}·${b.layers}F</text>
+    // 顶面中心 = 标签/尺寸位置
+    const mX = (t[0].x + t[2].x) / 2, mY = (t[0].y + t[2].y) / 2;
+    return `<g data-mk="${esc(b.label.replace(/\s+/g, '_'))}">
+      <polygon points="${pts([c[1], c[2], t[2], t[1]])}" fill="${shade(lid, 0.75)}" stroke="#333" stroke-width="0.7"/>
+      <polygon points="${pts([c[0], c[1], t[1], t[0]])}" fill="${shade(lid, 0.92)}" stroke="#333" stroke-width="0.7"/>
+      <polygon points="${pts(t)}" fill="${lid}" stroke="#222" stroke-width="0.9"/>
+      <text x="${mX.toFixed(1)}" y="${mY.toFixed(1)}" font-size="10" fill="#111" text-anchor="middle" font-weight="600">${esc(b.label)}</text>
+      <text x="${mX.toFixed(1)}" y="${(mY + 12).toFixed(1)}" font-size="8" fill="#333" text-anchor="middle">${Math.round(b.mW)}×${Math.round(b.mD)}m · ${b.layers}F (${(b.mH || 0).toFixed(0)}m)</text>
+      <circle cx="${t[1].x.toFixed(1)}" cy="${t[1].y.toFixed(1)}" r="3.4" fill="#c0392b" stroke="#fff" stroke-width="1" class="mk-hdl" data-hdl="w" title="横向拖拽改开间"/>
+      <circle cx="${t[2].x.toFixed(1)}" cy="${t[2].y.toFixed(1)}" r="3.4" fill="#2980b9" stroke="#fff" stroke-width="1" class="mk-hdl" data-hdl="d" title="纵向拖拽改进深"/>
     </g>`;
   }).join('\n');
-  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif">${parts}</svg>`;
+  return `<svg viewBox="0 0 ${cw} ${ch}" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" class="iso-svg">${parts}</svg>`;
+}
+
+// 拖拽灰盒顶面角点改体块占地（w=开间沿 +x，d=进深沿 +y）。移动直接改块值并重渲。
+function wireIsoDrag(blocks) {
+  const svg = document.querySelector('#model-result .iso-svg');
+  if (!svg) return;
+  let drag = null;
+  const PM = (e) => { const r = svg.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  svg.addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('.mk-hdl'); if (!h) return;
+    const g = e.target.closest('[data-mk]'); if (!g) return;
+    const i = blocks.findIndex((b) => b.label.replace(/\s+/g, '_') === g.dataset.mk);
+    if (i < 0) return;
+    drag = { i, ax: e.clientX, ay: e.clientY, axis: h.dataset.hdl };
+    svg.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const b = blocks[drag.i];
+    // 屏幕每米像素 = U*0.866 * (渲染缩放)
+    const vw = svg.viewBox.baseVal.width;
+    const scale = svg.getBoundingClientRect().width / (vw || 1);
+    const perM = 1.732 * scale; // U(2.0)*0.866 = 1.732
+    const dm = (e.clientX - drag.ax) / perM;
+    if (drag.axis === 'w') b.mW = Math.max(2, drag.w0 + Math.round(dm));
+    else b.mD = Math.max(2, drag.d0 + Math.round(dm));
+    const tr = document.querySelector(`#model-result tr[data-i="${drag.i}"]`);
+    const cell = tr && tr.querySelector('td:first-child .dim');
+    if (cell) cell.textContent = `${Math.round(b.mW)}×${Math.round(b.mD)}m`;
+    const wrap = document.querySelector('#model-result .mk-iso');
+    wrap.innerHTML = isoMassing(blocks);
+    wireIsoDrag(blocks);
+    drag = { i: drag.i, ax: e.clientX, ay: e.clientY, axis: drag.axis, w0: b.mW, d0: b.mD };
+  });
+  svg.addEventListener('pointerup', () => { drag = null; });
+  svg.addEventListener('pointercancel', () => { drag = null; });
 }
 
 // ---------- 思维链 ----------
