@@ -517,27 +517,95 @@ function renderZoneResult(z) {
   $('zone-next').onclick = () => goStage('chain');
 }
 
-// 渲染「建造灰盒模型」结果：轴测预览 + 分区块表 + 下载 OBJ / 规则
-function renderModel(mk) {
+// 渲染「建造灰盒模型」结果：交互式等距 3D 预览 + 可编辑体块 + 下载 OBJ / 规则
+function renderModel(mk, editable = true) {
   const r = $('model-result');
-  const blocks = (mk.blocks || []).map((b) => `
-    <tr><td>${esc(b.label)}</td><td>${b.mW}×${b.mD}m</td><td>${b.layers}F · ${b.mH}m</td><td class="dim">${esc(b.note || '')}</td></tr>`).join('');
+  const blocks = mk.blocks || [];
+  const rows = blocks.map((b, i) => `
+    <tr data-i="${i}">
+      <td>${esc(b.label)}<div class="dim">${editable ? `${b.mW}×${b.mD}m` : ''}</div></td>
+      <td class="num">${editable ?
+        `<input type="number" min="1" max="20" class="mk-l" value="${b.layers}" title="层数"> F` : `${b.layers}F`}</td>
+      <td class="num">${editable ?
+        `<input type="number" min="2" max="10" step="0.1" class="mk-h" value="${b.floorH}" title="层高m"> m` : `${b.floorH}m`}</td>
+      <td class="dim">${esc(b.note || '')}</td>
+    </tr>`).join('');
   r.innerHTML = `
     <div class="card">
-      <h3>🔨 建造灰盒模型 <span class="hint">从分区生成可建造体块 massing</span></h3>
-      <div class="svg-holder">${mk.axo}</div>
-      <table class="blk"><thead><tr><th>体块</th><th>占地</th><th>高度</th><th>空间策略</th></tr></thead><tbody>${blocks}</tbody></table>
-      <p class="dim">${esc(mk.rules.stackingTip)} 总足迹约 ${Math.round(mk.rules.totalFootprint)}m²。</p>
-      <div class="btn-row">
-        <button class="btn" id="mk-obj">⬇ 下载 OBJ（可导入 Unity/Blender/SketchUp）</button>
-        <button class="btn" id="mk-axo">⬇ 轴测 SVG</button>
-        <button class="btn" id="mk-rules">⬇ 参数规则 JSON</button>
+      <h3>🔨 建造灰盒模型 <span class="hint">在 archai 内概念预览与初调，深化到 SU/Rhino/GH/Revit</span></h3>
+      <div class="mk-wrap">
+        <div class="mk-iso">${editable ? isoMassing(blocks) : mk.axo}</div>
+        <div class="mk-panel">
+          <table class="blk"><thead><tr><th>体块</th><th>层数</th><th>层高</th><th>空间策略</th></tr></thead><tbody>${rows}</tbody></table>
+          <p class="dim">${editable ? '改动后点击「↻ 重算并更新」刷新 3D 与下载包。' : ''}</p>
+          <p class="dim">${esc(mk.rules.stackingTip)} 总足迹约 ${Math.round(mk.rules.totalFootprint)}m²。</p>
+          <div class="btn-row">
+            ${editable ? '<button class="btn primary" id="mk-recalc">↻ 重算并更新</button>' : ''}
+            <button class="btn" id="mk-obj">⬇ 下载 OBJ（导入 SU/Rhino）</button>
+            <button class="btn" id="mk-axo">⬇ 轴测 SVG</button>
+            <button class="btn" id="mk-rules">⬇ 参数规则 JSON</button>
+          </div>
+        </div>
       </div>
     </div>`;
   $('mk-obj').onclick = () => downloadText(`${state.current.name}-灰盒.obj`, mk.obj, 'text/plain');
   $('mk-axo').onclick = () => downloadText(`${state.current.name}-建造轴测.svg`, mk.axo, 'image/svg+xml');
   $('mk-rules').onclick = () => downloadText(`${state.current.name}-模型规则.json`, JSON.stringify(mk.rules, null, 2), 'application/json');
+  const recalc = $('mk-recalc');
+  if (editable && recalc) recalc.onclick = async () => {
+    try {
+      const body = reifyBlocks(blocks);
+      const mk2 = await api(`/api/projects/${state.current.id}/model`, {
+        method: 'POST', body: JSON.stringify(body),
+      });
+      renderModel(mk2, true); toast('已重算灰盒与 OBJ');
+    } catch (e) { toast(e.message, true); }
+  };
   r.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// 从编辑面板收集每个体块最新 层数/层高（就地取 input 值）
+function reifyBlocks(blocks) {
+  return (blocks || []).map((b, i) => {
+    const tr = document.querySelector(`#model-result tr[data-i="${i}"]`);
+    const l = tr ? tr.querySelector('.mk-l') : null;
+    const h = tr ? tr.querySelector('.mk-h') : null;
+    return {
+      label: b.label, mW: b.mW, mD: b.mD, w: b.w, h: b.h,
+      layers: l ? Math.max(1, Math.round(l.value) || 1) : b.layers,
+      floorH: h ? Math.max(2, parseFloat(h.value) || b.floorH) : b.floorH,
+      color: b.color,
+    };
+  });
+}
+
+// 等距灰盒 massing：用 SVG polygon 画体块立体（顶/左/右三面），无依赖、离线
+function isoMassing(blocks) {
+  const W = 300, H = 220;
+  const U = 2.2; // 像素/米
+  const ux = (x, y) => W / 2 + (x - y) * U * 0.866;
+  const uy = (x, y, z) => H / 2 + (x + y) * U * 0.5 - z * U;
+  const maxH = Math.max(1, ...blocks.map((b) => b.mH || 1));
+  const parts = blocks.map((b) => {
+    const w = b.mW || 1, d = b.mD || 1;
+    const zTop = 4 + Math.round(((b.mH || 1) / maxH) * 24); // 高度→像素
+    const corners = [[0,0],[w,0],[w,d],[0,d]].map(([x, y]) => ({ x: ux(x, y), y: uy(x, y, 0) }));
+    const tops = [[0,0],[w,0],[w,d],[0,d]].map(([x, y]) => ({ x: ux(x, y), y: uy(x, y, zTop) }));
+    const pt = (arr) => arr.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const lid = b.color || '#56ccf2';
+    const shade = (f) => { const n = parseInt(lid.slice(1), 16), cr = (n >> 16) & 255, cg = (n >> 8) & 255, cb = n & 255; return `rgb(${Math.round(cr * f)},${Math.round(cg * f)},${Math.round(cb * f)})`; };
+    // 右面＝(角1,角2,顶2,顶1)；左面＝(角1? )——简单起见：右面用 1-2-6-5，左面用 0-1-5-4 的外侧边
+    const right = `${pt([corners[1], corners[2], tops[2], tops[1]])}`;
+    const left = `${pt([corners[0], corners[1], tops[1], tops[0]])}`;
+    const cx = (corners[0].x + corners[2].x) / 2, cy = (corners[0].y + corners[2].y) / 2;
+    return `<g>
+      <polygon points="${right}" fill="${shade(0.75)}" stroke="#333" stroke-width="0.7"/>
+      <polygon points="${left}" fill="${shade(0.92)}" stroke="#333" stroke-width="0.7"/>
+      <polygon points="${pt(tops)}" fill="${lid}" stroke="#222" stroke-width="0.9"/>
+      <text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" font-size="7" fill="#222" text-anchor="middle">${esc(b.label)}·${b.layers}F</text>
+    </g>`;
+  }).join('\n');
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif">${parts}</svg>`;
 }
 
 // ---------- 思维链 ----------

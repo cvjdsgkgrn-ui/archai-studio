@@ -26,27 +26,38 @@ async function inferHeights(zones, brief, ai) {
   return data.zones;
 }
 
-export async function buildModel({ zones = [], brief = '', siteName = 'design', ai = defaultAi(), useAI = true } = {}) {
-  // 先给基础层数
-  const blocks = zones.map((z) => ({ ...z, layers: baseLayers(z.label), floorH: 3.6 }));
+export async function buildModel({ zones = [], blocks = null, brief = '', siteName = 'design', ai = defaultAi(), useAI = true } = {}) {
+  // 情形1：前端已编辑 blocks —— 直接用（含用户改过的层数/层高/尺寸）
+  if (blocks && blocks.length) {
+    for (const b of blocks) {
+      b.mW = Math.round(Number(b.mW) || 0); b.mD = Math.round(Number(b.mD) || 0);
+      b.layers = Math.max(1, Math.round(Number(b.layers) || 1)); b.floorH = Math.max(2, Number(b.floorH) || 3.6);
+      b.mH = b.layers * b.floorH;
+    }
+    const obj = buildObj(blocks, siteName);
+    const axo = buildAxo(blocks, siteName);
+    const rules = buildRules(blocks, siteName);
+    return { blocks, obj, axo, rules };
+  }
+  // 情形2：从分区 + AI 推断
+  const base = zones.map((z) => ({ ...z, layers: baseLayers(z.label), floorH: 3.6 }));
   // 真实 AI 可修正层数/层高
   if (useAI && ai && ai.provider !== 'mock') {
     const aiZ = await inferHeights(zones, brief, ai).catch(() => null);
     if (aiZ) {
-      for (const b of blocks) {
+      for (const b of base) {
         const r = aiZ[b.label];
         if (r) { b.layers = Math.max(1, Math.round(Number(r.layers) || baseLayers(b.label))); b.floorH = Number(r.floorH) || 3.6; b.note = r.note; }
       }
     }
   }
-  for (const b of blocks) {
-    // 相对尺寸放大到可建造的绝对尺度（以 200x140 网格 → 米，主体约 60m 尺度）
+  for (const b of base) {
     b.mW = Math.round(b.w * 0.6); b.mD = Math.round(b.h * 0.6); b.mH = Math.round(b.layers * b.floorH);
   }
-  const obj = buildObj(blocks, siteName);
-  const axo = buildAxo(blocks, siteName);
-  const rules = buildRules(blocks, siteName);
-  return { blocks, obj, axo, rules };
+  const obj = buildObj(base, siteName);
+  const axo = buildAxo(base, siteName);
+  const rules = buildRules(base, siteName);
+  return { blocks: base, obj, axo, rules };
 }
 
 // 生成 OBJ 灰盒体块（每分区一个六面体，底部贴地、按层数叠加高度）

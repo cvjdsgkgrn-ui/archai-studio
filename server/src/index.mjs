@@ -326,10 +326,16 @@ const server = createServer(async (req, res) => {
     if (m === 'POST' && pm) {
       const proj = db.prepare('SELECT * FROM projects WHERE id = ?').get(pm[1]);
       if (!proj) return json(res, 404, { error: 'project not found' });
-      const zn = db.prepare('SELECT * FROM zonings WHERE project_id = ? ORDER BY id DESC LIMIT 1').get(pm[1]);
-      if (!zn) return json(res, 400, { error: `项目「${proj.name}」还没有分区，请先到「分区」生成草图` });
-      const zones = typeof zn.zones === 'string' ? JSON.parse(zn.zones) : zn.zones;
-      const model = await buildModel({ zones, brief: proj.brief, siteName: proj.name, ai });
+      const b = await body(req);
+      let zones, blocks;
+      // 若前端传了已编辑的 blocks，直接用它重算（改层数/层高后调用）
+      if (b && Array.isArray(b.blocks) && b.blocks.length) blocks = b.blocks;
+      else {
+        const zn = db.prepare('SELECT * FROM zonings WHERE project_id = ? ORDER BY id DESC LIMIT 1').get(pm[1]);
+        if (!zn) return json(res, 400, { error: `项目「${proj.name}」还没有分区，请先到「分区」生成草图` });
+        zones = typeof zn.zones === 'string' ? JSON.parse(zn.zones) : zn.zones;
+      }
+      const model = await buildModel({ zones, blocks, brief: proj.brief, siteName: proj.name, ai });
       return json(res, 200, model);
     }
 

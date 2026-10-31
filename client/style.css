@@ -99,6 +99,16 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(181,70,44,.2
 
 .svg-holder { display: flex; justify-content: center; padding: 10px; background: #fdfdf9; border: 1px dashed var(--line); border-radius: 8px; }
 .svg-holder svg { max-width: 100%; height: auto; }
+/* 建造灰盒模型：左侧等距预览 + 右侧编辑表 */
+.mk-wrap { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; align-items: start; }
+.mk-iso { display: flex; justify-content: center; padding: 10px; background: #fdfdf9; border: 1px dashed var(--line); border-radius: 8px; min-height: 220px; margin-bottom: 10px; }
+.mk-iso svg { max-width: 100%; height: auto; }
+.mk-panel .blk { width: 100%; border-collapse: collapse; font-size: 12px; }
+.mk-panel .blk th { text-align: left; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.mk-panel .blk td { padding: 4px 6px; border-bottom: 1px solid #f0eee8; vertical-align: top; }
+.mk-panel .blk .num input { width: 56px; padding: 3px 5px; font-size: 12px; border: 1px solid var(--line); border-radius: 5px; }
+.mk-panel .blk .dim { color: #888; font-size: 11px; font-weight: normal; }
+@media (max-width: 720px) { .mk-wrap { grid-template-columns: 1fr; } }
 
 .chain-item { border-left: 3px solid var(--accent); padding: 6px 14px; margin: 6px 0; background: #fffdf7; border-radius: 0 6px 6px 0; }
 .chain-item .chain-type { font-size: 11px; color: var(--ink-soft); text-transform: uppercase; letter-spacing: .5px; }
