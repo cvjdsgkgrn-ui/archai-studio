@@ -35,7 +35,7 @@ assert.ok(fetched.content.includes('大体块'), '正文清洗失败');
 const c = addCase({ ...fetched, project_id: pid });
 
 // 2. 分类：外形结构 + 功能组织
-const cls = classifyCase(c);
+const cls = await classifyCase(c);
 const updated = updateCaseCategory(c.id, { shape: cls.shape, fn: cls.fn });
 assert.ok(updated.category_shape, '外形类别应为空/有值');
 assert.equal(listCases(pid).length, 1, '案例应入库 1 条');

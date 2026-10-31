@@ -14,7 +14,7 @@ import { addAsset, listAssets, removeAsset } from './assets/index.mjs';
 import { addImage, listCaseImages, storyboard, setImageGroup } from './images/index.mjs';
 import { addAttachment, listAttachments, removeAttachment, attachmentById, UPLOAD_DIR } from './attachments/index.mjs';
 import { addMemo, listMemoranda, removeMemo, summarizeMemoranda } from './memoranda/index.mjs';
-import { scoreStyle } from './style/index.mjs';
+import { scoreStyle, scoreStyleAI } from './style/index.mjs';
 import { defaultAi, fetchGatewayModels, gatewayKeyFile } from './ai/provider.mjs';
 import { getSettings, updateSettings, settingsFile } from './settings/index.mjs';
 
@@ -165,7 +165,7 @@ const server = createServer(async (req, res) => {
     if (m === 'POST' && pm) {
       const b = await body(req);
       const c = addCase({ project_id: pm[1], title: b.title, url: b.url || '', content: b.content || '' });
-      const cls = classifyCase(c);
+      const cls = await classifyCase(c, { ai });
       return json(res, 200, updateCaseCategory(c.id, { shape: cls.shape, fn: cls.fn }));
     }
     pm = u.match(/^\/api\/projects\/(\d+)\/cases\/fetch$/);
@@ -174,7 +174,7 @@ const server = createServer(async (req, res) => {
       if (!b.url) return json(res, 400, { error: 'url 必填' });
       const fetched = await fetchCase(b.url);
       const c = addCase({ ...fetched, project_id: pm[1] });
-      const cls = classifyCase(c);
+      const cls = await classifyCase(c, { ai });
       const updated = updateCaseCategory(c.id, { shape: cls.shape, fn: cls.fn });
       // 抓取到的正文图片逐张入库（自动打底标 + 去重）
       const imgs = ingImages(pm[1], c.id, fetched.images || []);
@@ -184,7 +184,7 @@ const server = createServer(async (req, res) => {
     if (m === 'POST' && cm) {
       const c = db.prepare('SELECT * FROM cases WHERE id = ?').get(cm[1]);
       if (!c) return json(res, 404, { error: 'case not found' });
-      const cls = classifyCase(c);
+      const cls = await classifyCase(c, { ai });
       return json(res, 200, updateCaseCategory(c.id, { shape: cls.shape, fn: cls.fn }));
     }
     // 案例图片：列表 / 故事板 / 手动改图组
@@ -310,7 +310,11 @@ const server = createServer(async (req, res) => {
       const proj = db.prepare('SELECT * FROM projects WHERE id = ?').get(pm[1]);
       if (!proj) return json(res, 404, { error: 'project not found' });
       const cases = db.prepare('SELECT * FROM cases WHERE project_id = ?').all(pm[1]);
-      const sc = scoreStyle({ brief: proj.brief, site: proj.site, cases, enabledDims: getSettings().style?.enabledDims || [] });
+      const opt = { brief: proj.brief, site: proj.site, cases, enabledDims: getSettings().style?.enabledDims || [] };
+      // 真实 AI（非 mock）用语义打分，避免启发式对语义性任务书失效（混合建筑易被拍平）
+      let sc = null;
+      if (ai && ai.provider !== 'mock') sc = await scoreStyleAI({ ...opt, ai }).catch(() => null);
+      if (!sc) sc = scoreStyle(opt);
       const suggestion = await ai.generate('style', { signal: `style: 根据风格倾向 ${sc.leading.join('、')}，给出一条深化设计提示。` });
       const chain = getOrCreateChain(pm[1]);
       appendEntry(chain.id, { type: 'style', content: `风格探索：倾向 ${sc.leading.join('、')}｜${suggestion}` });

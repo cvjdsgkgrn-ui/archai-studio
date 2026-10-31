@@ -47,6 +47,45 @@ function toast(msg, isErr = false) {
 }
 function $(id) { return document.getElementById(id); }
 
+// 下载文本/文件
+function downloadText(filename, text, mime = 'text/plain') {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+// 用 canvas 把内联 SVG（无外部引用的矢量图）渲染成 PNG 下载
+function exportSvgPng(filename, svg) {
+  try {
+    const m = svg.match(/viewBox="([\d\s.-]+)"/);
+    const vb = m ? m[1].split(/\s+/).map(Number) : [0, 0, 220, 160];
+    const w = Math.round(vb[2] - vb[0]), h = Math.round(vb[3] - vb[1]);
+    const canvas = document.createElement('canvas'); canvas.width = w * 2; canvas.height = h * 2;
+    const ctx = canvas.getContext('2d'); ctx.scale(2, 2);
+    const img = new Image();
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, w, h);
+      canvas.toBlob((blob) => {
+        if (blob) downloadBlob(filename.replace(/\.svg$/, '.png'), blob);
+        else toast('PNG 导出失败', true);
+      }, 'image/png');
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => toast('PNG 导出失败（SVG 含无法绘制内容）', true);
+    img.src = url;
+  } catch (e) { toast('PNG 导出失败：' + e.message, true); }
+}
+
 // ---------- 标签切换（项目 / 工作台） ----------
 document.querySelectorAll('.tab').forEach((t) => {
   t.addEventListener('click', () => {
@@ -451,10 +490,14 @@ function renderZoneResult(z) {
       <div class="svg-holder">${z.svg}</div>
     </div>
     <div class="btn-row">
+      <button class="btn" id="zone-svg">⬇ 导出 SVG</button>
+      <button class="btn" id="zone-png">⬇ 导出 PNG</button>
       <button class="btn" id="zone-add-chain">采纳并写入思维链</button>
       <button class="btn primary" id="zone-next">下一步 → 思维链</button>
     </div>
   `;
+  $('zone-svg').onclick = () => downloadText(`${state.current.name}-分区草图.svg`, z.svg, 'image/svg+xml');
+  $('zone-png').onclick = () => exportSvgPng(`${state.current.name}-分区草图.svg`, z.svg);
   $('zone-add-chain').onclick = async () => {
     try {
       await api(`/api/projects/${state.current.id}/chain`, { method: 'POST', body: JSON.stringify({ type: 'sketch', content: `采纳分区：${z.zones.map((x) => x.label).join('、')}（${z.analysis}）` }) });

@@ -31,3 +31,22 @@ export function scoreStyle({ brief = '', site = '', cases = [], enabledDims = []
   const leading = rows.filter((r) => r.score === top && r.score >= 5).map((r) => r.label);
   return { dims: rows, leading: leading.length ? leading : [rows[0].label] };
 }
+
+// 真实 AI 风格判别：让模型对每个维度以语义理解打分（0-10），避免启发式对语义性任务书失效
+export async function scoreStyleAI({ brief = '', site = '', cases = [], enabledDims = [], ai }) {
+  const dims = STYLE_DIMS.filter((d) => !enabledDims.length || enabledDims.includes(d.label));
+  const corpus = [brief, site, ...cases.map((c) => `${c.title || ''} ${c.content || ''}`)].join('\n').slice(0, 1200);
+  const listStr = dims.map((d) => d.label).join(' / ');
+  const out = await ai.generate(
+    '你是建筑学专家。结合下方任务书/基地/案例，评估该项目在各风格维度的倾向强度，每项打 0-10 分（数值可有小数，允许并列但用透明显出主次）。\n' +
+    `维度：${listStr}\n` +
+    '只返回 JSON：{"dims":{"维度名":分数,...},"leading":["主领维度名",...]}，leading 取得分最高者（代表本项目最应深化的风格）。\n\n' +
+    `任务书：${brief}\n\n基地：${site}\n\n案例：\n${corpus}`, { signal: 'style' });
+  let data;
+  try { data = JSON.parse(out); } catch { data = null; }
+  if (!data || !data.dims || typeof data.dims !== 'object') return null;
+  const parsed = dims.map((d) => ({ key: d.key, label: d.label, score: Math.max(0, Math.min(10, Number(data.dims[d.label]) || 0)) }));
+  const sorted = [...parsed].sort((a, b) => b.score - a.score);
+  const leadingArr = (data.leading && Array.isArray(data.leading) ? data.leading : [sorted[0]?.label]).filter(Boolean);
+  return { dims: sorted, leading: leadingArr.length ? leadingArr : [sorted[0].label] };
+}
