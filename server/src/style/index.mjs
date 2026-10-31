@@ -11,9 +11,10 @@ export const STYLE_DIMS = [
 ];
 
 // 多关键词累计计数并归一化到 0..10
-export function scoreStyle({ brief = '', site = '', cases = [] }) {
+export function scoreStyle({ brief = '', site = '', cases = [], enabledDims = [] }) {
   const corpus = [brief, site, ...cases.map((c) => `${c.title || ''} ${c.content || ''}`)].join(' ').toLowerCase();
-  const rows = STYLE_DIMS.map((d) => {
+  const dims = STYLE_DIMS.filter((d) => !enabledDims.length || enabledDims.includes(d.label));
+  const rows = dims.map((d) => {
     const hits = d.kw.filter((k) => corpus.includes(k.toLowerCase()));
     return {
       key: d.key,
@@ -24,7 +25,7 @@ export function scoreStyle({ brief = '', site = '', cases = [] }) {
   }).sort((a, b) => b.score - a.score);
   // 全部无命中则给中性基线
   if (rows.every((r) => r.hits.length === 0)) {
-    return { dims: STYLE_DIMS.map((d) => ({ key: d.key, label: d.label, hits: [], score: 3 })), leading: [] };
+    return { dims: dims.map((d) => ({ key: d.key, label: d.label, hits: [], score: 3 })), leading: [] };
   }
   const top = rows[0].score;
   const leading = rows.filter((r) => r.score === top && r.score >= 5).map((r) => r.label);

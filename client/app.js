@@ -56,6 +56,7 @@ document.querySelectorAll('.tab').forEach((t) => {
     panel.classList.add('active');
     if (t.dataset.tab === 'project') renderProject();
     if (t.dataset.tab === 'stage') renderStageBar();
+    if (t.dataset.tab === 'settings') renderSettings();
   });
 });
 
@@ -590,6 +591,131 @@ function renderStyleResult(r) {
     <div class="btn-row"><button class="btn primary" id="sty-next">下一步 → 思维链</button></div>
   `;
   $('sty-next').onclick = () => goStage('chain');
+}
+
+// ---------- 设置页 ----------
+async function renderSettings() {
+  const p = $('tab-settings');
+  let s;
+  try { s = await api('/api/settings'); } catch (e) { toast(e.message, true); return; }
+  const ai = s.ai || {};
+  const hideKey = ai.apiKey === '***';
+  const ver = await api('/api/health').catch(() => ({}));
+  p.innerHTML = `
+    <div style="max-width:820px;margin:0 auto">
+      <div class="card">
+        <h3>⚙️ 设置</h3>
+        <p class="muted">当前 AI 模式：<b>${esc(ver.ai || ai.provider || 'mock')}</b>（配置保存在 <code>${esc(s._file || 'server/data/settings.json')}</code>，保存即生效，无需重启）</p>
+      </div>
+      <div class="card">
+        <h3>🤖 AI 接入</h3>
+        <label>Provider</label>
+        <select id="st-provider">
+          <option value="mock" ${ai.provider === 'mock' ? 'selected' : ''}>mock（离线桩，无需联网）</option>
+          <option value="openai" ${ai.provider === 'openai' ? 'selected' : ''}>OpenAI 兼容接口（DeepSeek / OpenAI / 本地 Ollama 等）</option>
+        </select>
+        <label>接口地址 baseUrl</label><input id="st-url" value="${esc(ai.baseUrl || '')}" placeholder="https://api.openai.com/v1">
+        <label>API Key</label>
+        <input id="st-key" type="password" value="${hideKey ? '' : esc(ai.apiKey || '')}" placeholder="${hideKey ? '（已保存，留空则不修改）' : 'sk-...'}">
+        <label>模型 model</label><input id="st-model" value="${esc(ai.model || '')}" placeholder="gpt-4o-mini / deepseek-chat 等">
+        <div class="row" style="gap:12px">
+          <div style="flex:1"><label>采样温度 temperature</label>
+            <input id="st-temp" type="number" min="0" max="2" step="0.1" value="${esc(ai.temperature ?? 0.7)}">
+          </div>
+          <div style="flex:1"><label>超时（秒）</label>
+            <input id="st-timeout" type="number" min="5" step="5" value="${esc((ai.timeoutMs || 30000) / 1000)}">
+          </div>
+        </div>
+        <div class="muted" style="margin-top:8px">真实接口需在下方填入 baseUrl + Key + 模型；未配置时自动回退 mock 占位，不影响离线使用。</div>
+      </div>
+      <div class="card">
+        <h3>🌍 通用</h3>
+        <label>输出语言</label>
+        <select id="st-locale">
+          <option value="zh" ${(s.general && s.general.locale) !== 'en' ? 'selected' : ''}>中文</option>
+          <option value="en" ${s.general && s.general.locale === 'en' ? 'selected' : ''}>English</option>
+        </select>
+      </div>
+      <div class="card">
+        <h3>🎨 风格探索维度</h3>
+        <label>启用的维度（不勾 = 全部）</label>
+        <div id="st-dims" class="row" style="flex-wrap:wrap;gap:8px">
+          ${(['现代简约','乡土在地','参数化表达','空间营造','温暖人文','绿色低碳']).map((d) => {
+            const dims = (s.style && s.style.enabledDims) || [];
+            const checked = dims.length === 0 || dims.includes(d);
+            return `<label class="check" style="margin:0">
+              <input type="checkbox" data-dim="${esc(d)}" ${checked ? 'checked' : ''}> ${d}
+            </label>`;
+          }).join('')}
+        </div>
+        <div class="muted" style="margin-top:6px">风格评分只会从启用的维度里评估。</div>
+      </div>
+      <div class="btn-row">
+        <button class="btn primary" id="st-save">保存设置</button>
+        <button class="btn" id="st-test">测试 AI 连接</button>
+        <button class="btn" id="st-reset">恢复默认</button>
+      </div>
+    </div>
+  `;
+  $('st-save').onclick = () => saveSettings();
+  $('st-test').onclick = () => testAi();
+  $('st-reset').onclick = async () => {
+    const d = await api('/api/settings'); // ignore, just re-render after reset
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ai: { provider: 'mock', baseUrl: '', apiKey: '', model: '', temperature: 0.7, timeoutMs: 30000 }, general: { locale: 'zh' }, style: { enabledDims: [] } }) });
+    toast('已恢复默认'); renderSettings();
+  };
+}
+
+function collectSettings() {
+  const activeDims = Array.from(document.querySelectorAll('#st-dims input[data-dim]:checked')).map((x) => x.dataset.dim);
+  const provider = $('st-provider').value;
+  const ai = {
+    provider,
+    baseUrl: $('st-url').value.trim(),
+    apiKey: $('st-key').value.trim(),
+    model: $('st-model').value.trim(),
+    temperature: parseFloat($('st-temp').value) || 0.7,
+    timeoutMs: Math.max(5, (parseInt($('st-timeout').value, 10) || 30) * 1000),
+  };
+  // 若 Key 已保存且本次留空，则不覆盖（保留原 Key）
+  if ($('st-key').placeholder.includes('已保存') && !ai.apiKey) delete ai.apiKey;
+  return { ai, general: { locale: $('st-locale').value }, style: { enabledDims: activeDims } };
+}
+
+async function saveSettings() {
+  try {
+    const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify(collectSettings()) });
+    toast('设置已保存 · AI 当前 ' + (r.aiActive || ''));
+  } catch (e) { toast('保存失败：' + e.message, true); }
+}
+
+async function testAi() {
+  const btn = $('st-test');
+  const prev = btn.textContent;
+  btn.disabled = true; btn.textContent = '测试中…';
+  try {
+    // 用暂存（未保存）配置试探：临时保存 → 直接调一次 AI → 立刻还原
+    const settings = collectSettings();
+    if (settings.ai.provider === 'mock') { toast('当前 mock 模式，无需测试连接'); return; }
+    // 临时保存并验证
+    const keep = await api('/api/settings');
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify(settings) });
+    // 用一个轻量 AI 调用试探：风格（需项目）或直接备忘 ask
+    const proj = (await api('/api/projects').catch(() => []))[0];
+    let probe;
+    if (proj) probe = await api(`/api/projects/${proj.id}/memoranda/ask`, { method: 'POST', body: JSON.stringify({ content: '连接测试' }) });
+    else {
+      const h = await api('/api/health');
+      probe = { answer: h.ai };
+    }
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ai: keep.ai, general: keep.general, style: keep.style }) });
+    btn.disabled = false; btn.textContent = prev;
+    const ans = probe && probe.answer ? probe.answer : '（无返回）';
+    toast(ans.startsWith('【') ? 'AI 结果（可能是占位）：' + ans.slice(0, 40) : '✅ AI 连接正常：' + ans.slice(0, 40));
+  } catch (e) {
+    btn.disabled = false; btn.textContent = prev;
+    toast('测试失败：' + e.message, true);
+  }
 }
 
 // ---------- 全局备忘录小册 ----------

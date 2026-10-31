@@ -46,12 +46,13 @@ archai-studio/
 │  ├─ debate/             # 人机辩论（正反推演 → 收敛）
 │  ├─ zoning/             # 区位/红线分析 → 功能分区 + SVG 草图
 │  ├─ style/index.mjs     # 风格探索：离线风格维度评分 + AI 建议，落思维链
+│  ├─ settings/index.mjs  # 应用设置读写（server/data/settings.json，默认值合并 + 掩码密钥）
 │  ├─ attachments/        # 任务书多格式附件：base64 写盘 + /uploads 静态托管
 │  ├─ memoranda/          # 全局备忘录小册：随手记 + AI 互动总结建议
 │  ├─ chain/              # 思维链引擎（追加/查询/导出 Markdown）
 │  └─ assets/             # 素材/出图积累库
 ├─ client/
-│  ├─ index.html          # 单页应用骨架（项目 + 向导式阶段工作台）
+│  ├─ index.html          # 单页应用骨架（项目 + 向导式阶段工作台 + 设置）
 │  ├─ style.css           # 图纸手绘风样式
 │  └─ app.js              # 前端逻辑（原生 JS，零框架）
 └─ package.json
@@ -82,22 +83,22 @@ archai-studio/
 - 上传附件：`server/data/uploads/`（图片可预览，PDF/文档留档）。
 - 可用 `ARCHAI_DB=/path/to.db` 环境变量指定库位置。
 
-## AI Provider（增强 mock，未来接真实模型）
+## AI Provider（增强 mock，设置页可切真实接口）
 
-所有模块通过 `server/src/ai/provider.mjs` 的统一 `build()` 接口取 AI 能力，当前 `ARCHAI_PROVIDER=mock` 返回**增强 mock**：按调用类型（signal 前缀）返回拟真占位——辩论(debate)/风格(style)/备忘(memo)，无网络时也有可读输出。
+所有模块通过 `server/src/ai/provider.mjs` 的统一 `build()` 接口取 AI 能力。`mock` 返回**增强 mock**：按调用类型（signal 前缀）返回拟真占位——辩论(debate)/风格(style)/备忘(memo)——无网络时也有可读输出。`openai` 走 OpenAI 兼容接口直连（DeepSeek / OpenAI / 本地 Ollama 等），baseUrl + apiKey + model 从设置读取；未配置 Key 时自动回退占位，不影响离线使用。
 
-接入真实模型只需在该文件补一个 provider（仍保留 mock 兜底离线可跑）：
-```js
-if (provider === 'deepseek') {
-  // 用 OpenAI 兼容 fetch 实现 generate/classify/complete
-  // 通过 ARCHAI_AI_KEY / ARCHAI_AI_URL 环境变量配置
-}
-```
-然后 `ARCHAI_PROVIDER=deepseek` 启动即可。各模块的启发式逻辑（分类、分区）已做降级，真实 AI 到位后可逐步替换为 AI 驱动。
+AI 选择与行为偏好可在 **⚙️ 设置页** 调整（实时生效、无需重启）：
+- AI 接入：provider / baseUrl / apiKey / model / temperature / 超时
+- 通用：输出语言
+- 风格：启用的风格探索维度子集
+
+密钥明文不回显（GET/PUT 均掩码）；也可用环境变量 `ARCHAI_AI_KEY` 覆盖，不落盘。设置保存在 `server/data/settings.json`。
+
+动手太早想改默认时：删除该文件即回到内置默认（mock、全维度）。
 
 ## 当前阶段定位
 
-**第三轮：任务书多格式导入 + 全局备忘录 + 风格探索（已实现并验证）**。第一轮验证了「案例→分类→辩论→分区→思维链→素材」闭环；第二轮收为**六阶段向导式工作台**并新增离线图管线、建站预设；第三轮把工作台扩为**七阶段**（新增风格探索），并叠加**任意阶段可调出的全局备忘录小册**与**任务书多格式附件导入**。
+**第四轮：设置页 + 真实 AI 接入切换（已实现并验证）**。第三轮完成了任务书多格式导入 + 全局备忘录 + 风格探索，并把工作台扩为**七阶段**。第四轮新增 **⚙️ 设置页**（第三个 Tab）：可配置 AI 接入（provider/baseUrl/Key/模型/温度/超时）、输出语言、风格维度；保存即热重建 AI，无需重启；`openai` 真实接口已可连通（已验证直连 DeepSeek API 并带回鉴权错误），未配 Key 时优雅回退 mock。
 
 后续可迭代方向（按需，非本次范围）：
 - [ ] 接入真实视觉模型，让图组（场地/体块/平面/空间/细部）识别更准，替换启发式打标

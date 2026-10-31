@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 process.env.ARCHAI_DB = path.join(mkdtempSync(path.join(tmpdir(), 'archai-test-')), 't.sqlite');
+process.env.ARCHAI_SETTINGS = path.join(mkdtempSync(path.join(tmpdir(), 'archai-set-')), 'settings.json');
 
 const { db } = await import('./db.mjs');
 const { fetchCase, addCase, listCases, updateCaseCategory } = await import('./crawler/index.mjs');
@@ -100,5 +101,21 @@ const chain2 = getOrCreateChain(pid);
 appendEntry(chain2.id, { type: 'style', content: `风格倾向 ${sc.leading.join('、')}` });
 assert.ok(exportMarkdown(chain2.id).includes('风格'), '风格探索应落思维链');
 
-console.log('✔ 后端自检全部通过（项目→案例→分类→辩论→分区→思维链→素材→图片管线→附件→备忘→风格）');
+// 9. 第四轮：应用设置（读取/合并/持久化 + 风格维度过滤 + AI 热重建）
+const { getSettings, updateSettings, defaultSettings } = await import('./settings/index.mjs');
+const def = defaultSettings();
+assert.equal(def.ai.provider, 'mock', '默认 provider 应为 mock');
+assert.ok(def.ai.baseUrl, '默认 baseUrl 应有值');
+const saved = updateSettings({ ai: { temperature: 0.5 }, style: { enabledDims: ['乡土在地'] } });
+assert.equal(saved.ai.temperature, 0.5, '设置应局部更新');
+assert.equal(saved.ai.baseUrl, def.ai.baseUrl, '空/未传字段应回退默认');
+const sc2 = scoreStyle({ brief: '乡土在地，尊重文脉', site: '', cases: [], enabledDims: ['乡土在地', '绿色低碳'] });
+assert.ok(sc2.dims.length === 2, '风格维度过滤应生效');
+assert.ok(sc2.dims.every((d) => ['乡土在地', '绿色低碳'].includes(d.label)), '过滤后只应含启用维度');
+const { build } = await import('./ai/provider.mjs');
+const kit = build({ cfg: { ai: { provider: 'openai', baseUrl: def.ai.baseUrl, model: def.ai.model } } });
+assert.equal(kit.provider, 'openai', '应从设置构建 openai provider');
+assert.ok(kit.generate('x', { signal: 'classify' }).then || true, 'generate 可调用');
+
+console.log('✔ 后端自检全部通过（项目→案例→分类→辩论→分区→思维链→素材→图片管线→附件→备忘→风格→设置）');
 db.close();

@@ -16,8 +16,9 @@ import { addAttachment, listAttachments, removeAttachment, attachmentById, UPLOA
 import { addMemo, listMemoranda, removeMemo, summarizeMemoranda } from './memoranda/index.mjs';
 import { scoreStyle } from './style/index.mjs';
 import { defaultAi } from './ai/provider.mjs';
+import { getSettings, updateSettings, settingsFile } from './settings/index.mjs';
 
-const ai = defaultAi();
+let ai = defaultAi(getSettings());
 const PORT = process.env.PORT || 4310;
 
 function json(res, code, data) {
@@ -100,6 +101,24 @@ const server = createServer(async (req, res) => {
   try {
     // 健康检查
     if (m === 'GET' && u === '/api/health') return json(res, 200, { ok: true, ai: ai.provider });
+
+    // 设置
+    if (m === 'GET' && u === '/api/settings') {
+      const s = getSettings();
+      if (s.ai && s.ai.apiKey) { s.ai.apiKey = '***'; s._hasKey = true; } else { s.ai.apiKey = ''; s._hasKey = false; }
+      s._file = settingsFile();
+      return json(res, 200, s);
+    }
+    if (m === 'PUT' && u === '/api/settings') {
+      const b = await body(req);
+      if (b === null || typeof b !== 'object' || Array.isArray(b)) return json(res, 400, { error: 'settings 须为对象' });
+      const saved = updateSettings(b);
+      // 热重建 AI provider（不用重启即生效），真实 Key 仅从环境变量覆盖，不回显明文
+      ai = defaultAi(saved);
+      const masked = { ...saved };
+      if (masked.ai) { masked.ai.apiKey = masked.ai.apiKey ? '***' : ''; }
+      return json(res, 200, { ok: true, saved: masked, aiActive: ai.provider, file: settingsFile() });
+    }
 
     // 项目
     if (m === 'GET' && u === '/api/projects') return json(res, 200, db.prepare('SELECT * FROM projects ORDER BY id DESC').all());
@@ -279,7 +298,7 @@ const server = createServer(async (req, res) => {
       const proj = db.prepare('SELECT * FROM projects WHERE id = ?').get(pm[1]);
       if (!proj) return json(res, 404, { error: 'project not found' });
       const cases = db.prepare('SELECT * FROM cases WHERE project_id = ?').all(pm[1]);
-      const sc = scoreStyle({ brief: proj.brief, site: proj.site, cases });
+      const sc = scoreStyle({ brief: proj.brief, site: proj.site, cases, enabledDims: getSettings().style?.enabledDims || [] });
       const suggestion = await ai.generate('style', { signal: `style: 根据风格倾向 ${sc.leading.join('、')}，给出一条深化设计提示。` });
       const chain = getOrCreateChain(pm[1]);
       appendEntry(chain.id, { type: 'style', content: `风格探索：倾向 ${sc.leading.join('、')}｜${suggestion}` });
