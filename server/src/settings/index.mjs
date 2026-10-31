@@ -23,7 +23,7 @@ const DEFAULTS = {
       baseUrl: 'http://127.0.0.1:8326/v1',
       useGatewayKey: false,   // true=自动用 ~/.dsh/openai-gateway/api-key（仅进程内）
       model: '',              // 留空=未选，从 /api/ai-models 拉清单选
-      maxTokens: 1024,        // 免费模型多为推理模型，max_tokens 给足
+      maxTokens: 0,           // 0=由 provider 按模型自动判定（flash 1024 / pro 2048）
     },
   },
   general: {

@@ -80,7 +80,9 @@ async function openaiChat(prompt, signal, cfg) {
   const timer = setTimeout(() => controller.abort(), cfg.timeoutMs || 30000);
   try {
     // 本地免费模型多为推理模型（reasoning 消耗大），max_tokens 给足以免只见思考不见正文
-    const maxTokens = cfg.maxTokens || (useGatewayKey ? 1024 : 512);
+    // 深度推理模型（如 v4-pro）思考更长，默认值常被截断，按模型兜底放大
+    const deepReasoning = /v4[-_.]?pro|deepseek-v4-pro/i.test(cfg.model || '');
+    const maxTokens = cfg.maxTokens || (deepReasoning ? 2048 : (useGatewayKey ? 1024 : 512));
     const res = await fetch(url, {
       method: 'POST',
       signal: controller.signal,
