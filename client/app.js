@@ -562,6 +562,11 @@ function renderModel(mk, editable = true) {
   r.innerHTML = `
     <div class="card">
       <h3>🔨 建造灰盒模型 <span class="hint">在 archai 内概念预览与初调，深化到 SU/Rhino/GH/Revit</span></h3>
+      <div class="mk-help">
+        ${editable
+          ? '<p><b>图上怎么看/怎么改：</b>每根柱子是一个体块。<b>拖中间的角点</b>改它的占地面积；右侧表格直接改「层数」「层高」。改完点下面的 <b>「↻ 重算并更新」</b>，模型和下载包一起刷新。</p><p><b>蓝色那块是主体楼</b>、黄/绿/橙是配楼，颜色只是区分功能，不是定稿。满意后点 <b>「下载 OBJ」</b> 导进 SketchUp / Rhino 继续深化。</p>'
+          : `<p>这是根据分区自动生成的概算体块（${blocks.length} 个），占位示意最终建筑高度体量，可直接下载 OBJ 到 SU/Rhino 深化。</p>`}
+      </div>
       <div class="mk-wrap">
         <div class="mk-iso">${editable ? isoMassing(blocks) : mk.axo}</div>
         <div class="mk-panel">
