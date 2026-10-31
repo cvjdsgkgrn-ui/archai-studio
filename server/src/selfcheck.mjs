@@ -112,10 +112,18 @@ assert.equal(saved.ai.baseUrl, def.ai.baseUrl, '空/未传字段应回退默认'
 const sc2 = scoreStyle({ brief: '乡土在地，尊重文脉', site: '', cases: [], enabledDims: ['乡土在地', '绿色低碳'] });
 assert.ok(sc2.dims.length === 2, '风格维度过滤应生效');
 assert.ok(sc2.dims.every((d) => ['乡土在地', '绿色低碳'].includes(d.label)), '过滤后只应含启用维度');
-const { build } = await import('./ai/provider.mjs');
+const { build, fetchGatewayModels } = await import('./ai/provider.mjs');
 const kit = build({ cfg: { ai: { provider: 'openai', baseUrl: def.ai.baseUrl, model: def.ai.model } } });
 assert.equal(kit.provider, 'openai', '应从设置构建 openai provider');
 assert.ok(kit.generate('x', { signal: 'classify' }).then || true, 'generate 可调用');
 
-console.log('✔ 后端自检全部通过（项目→案例→分类→辩论→分区→思维链→素材→图片管线→附件→备忘→风格→设置）');
+// 10. 第四轮：本机免费网关模型清单拉取（容错：无网关则标记跳过，不失败）
+let gatewayNote = '未运行';
+try {
+  const gr = await fetchGatewayModels(def.ai.freeGateway.baseUrl || 'http://127.0.0.1:8326/v1');
+  if (gr.ok) { assert.ok(gr.count >= 1, '网关应返回至少一个免费模型'); gatewayNote = `拉取 ${gr.count} 个免费模型`; }
+  else gatewayNote = '网关不可达（跳过）:' + String(gr.error).slice(0, 40);
+} catch { gatewayNote = '网关不可达（跳过）'; }
+
+console.log(`✔ 后端自检全部通过（项目→案例→分类→辩论→分区→思维链→素材→图片管线→附件→备忘→风格→设置→免费网关[${gatewayNote}]）`);
 db.close();

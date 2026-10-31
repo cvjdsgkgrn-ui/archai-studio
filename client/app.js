@@ -20,6 +20,7 @@ let state = {
   attachments: [],
   memos: [],
   stage: 'brief',
+  fgSelected: false, // 设置页：是否已从本机免费网关选用模型
 };
 
 // ---------- 工具 ----------
@@ -629,6 +630,22 @@ async function renderSettings() {
         <div class="muted" style="margin-top:8px">真实接口需在下方填入 baseUrl + Key + 模型；未配置时自动回退 mock 占位，不影响离线使用。</div>
       </div>
       <div class="card">
+        <h3>🆓 本机免费模型（Our Free Model 网关）</h3>
+        <p class="muted">无需填 Key：自动使用本机安装的「Our Free Model」插件网关（127.0.0.1:8326）免费额度，撒布 DeepSeek / Kimi 等百余个免费模型。Key 在本机自用、不回显不落盘。</p>
+        <div id="fg-status" class="muted" style="margin:6px 0">…</div>
+        <div class="row" style="gap:12px;align-items:flex-end">
+          <div style="flex:1">
+            <label>选择免费模型</label>
+            <select id="st-fg-model" disabled>
+              <option value="">点击下方加载清单</option>
+            </select>
+          </div>
+          <button class="btn" id="st-fg-load">加载模型清单</button>
+          <button class="btn" id="st-fg-apply" disabled>选用此模型</button>
+        </div>
+        <div class="muted" style="margin-top:6px">「选用此模型」会把接口地址填入上方 AI 接入并启用网关 Key；保存后即用该免费模型。免费模型多为推理型，max_tokens 已自动放大。</div>
+      </div>
+      <div class="card">
         <h3>🌍 通用</h3>
         <label>输出语言</label>
         <select id="st-locale">
@@ -664,18 +681,53 @@ async function renderSettings() {
     await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ai: { provider: 'mock', baseUrl: '', apiKey: '', model: '', temperature: 0.7, timeoutMs: 30000 }, general: { locale: 'zh' }, style: { enabledDims: [] } }) });
     toast('已恢复默认'); renderSettings();
   };
+  // —— 本机免费模型网关 ——
+  const fgStatus = $('fg-status');
+  const fgModel = $('st-fg-model');
+  const fgApply = $('st-fg-apply');
+  try {
+    const r = await api('/api/ai-models');
+    fgStatus.innerHTML = r.ok
+      ? `✅ 网关连通，共 <b>${r.count}</b> 个免费模型 · ${esc(r.gatewayNote || '')}`
+      : `⚠️ 网关暂不可用：${esc(r.error || '')} · ${esc(r.gatewayNote || '')}`;
+    if (r.ok && r.models && r.models.length) {
+      const cur = (ai.freeGateway && ai.freeGateway.model) || '';
+      fgModel.disabled = false;
+      fgModel.innerHTML = `<option value="">— 选择免费模型 —</option>` + r.models.map((m) =>
+        `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(m.id.split('/').pop())}  <span class="muted">(${esc(m.id)})</span></option>`
+      ).join('');
+      fgApply.disabled = false;
+    }
+  } catch (e) { fgStatus.innerHTML = `⚠️ ${esc(e.message)}`; }
+  $('st-fg-load').onclick = () => renderSettings();
+  $('st-fg-apply').onclick = () => {
+    const m = fgModel.value;
+    if (!m) return toast('先选一个免费模型', true);
+    // 把用户所选免费模型回填到 AI 接入，并启用网关 Key
+    state.fgSelected = true;
+    const fgBase = (ai.freeGateway && ai.freeGateway.baseUrl) || 'http://127.0.0.1:8326/v1';
+    $('st-url').value = fgBase;
+    $('st-model').value = m;
+    $('st-key').value = ''; // 网关用内建 key，不要求用户填
+    toast('已选用免费模型：' + m.split('/').pop() + '，保存即可生效');
+  };
 }
 
 function collectSettings() {
   const activeDims = Array.from(document.querySelectorAll('#st-dims input[data-dim]:checked')).map((x) => x.dataset.dim);
   const provider = $('st-provider').value;
+  const baseUrl = $('st-url').value.trim();
+  const model = $('st-model').value.trim();
+  // 是否走本机免费网关：选中了免费模型、且接口指向网关、或显式标记
+  const fgChosen = state.fgSelected && baseUrl.includes('127.0.0.1:8326');
   const ai = {
     provider,
-    baseUrl: $('st-url').value.trim(),
+    baseUrl,
     apiKey: $('st-key').value.trim(),
-    model: $('st-model').value.trim(),
+    model,
     temperature: parseFloat($('st-temp').value) || 0.7,
     timeoutMs: Math.max(5, (parseInt($('st-timeout').value, 10) || 30) * 1000),
+    freeGateway: { useGatewayKey: fgChosen, baseUrl: baseUrl || 'http://127.0.0.1:8326/v1' },
   };
   // 若 Key 已保存且本次留空，则不覆盖（保留原 Key）
   if ($('st-key').placeholder.includes('已保存') && !ai.apiKey) delete ai.apiKey;

@@ -15,7 +15,7 @@ import { addImage, listCaseImages, storyboard, setImageGroup } from './images/in
 import { addAttachment, listAttachments, removeAttachment, attachmentById, UPLOAD_DIR } from './attachments/index.mjs';
 import { addMemo, listMemoranda, removeMemo, summarizeMemoranda } from './memoranda/index.mjs';
 import { scoreStyle } from './style/index.mjs';
-import { defaultAi } from './ai/provider.mjs';
+import { defaultAi, fetchGatewayModels, gatewayKeyFile } from './ai/provider.mjs';
 import { getSettings, updateSettings, settingsFile } from './settings/index.mjs';
 
 let ai = defaultAi(getSettings());
@@ -101,6 +101,18 @@ const server = createServer(async (req, res) => {
   try {
     // 健康检查
     if (m === 'GET' && u === '/api/health') return json(res, 200, { ok: true, ai: ai.provider });
+
+    // 本机免费模型网关：拉模型清单（供设置页展示/选择）。只把清单和 key 存在性给前端，key 明文永不出进程。
+    if (m === 'GET' && u === '/api/ai-models') {
+      const fg = getSettings().ai?.freeGateway || {};
+      const baseUrl = fg.baseUrl || 'http://127.0.0.1:8326/v1';
+      const hasKey = !!gatewayKeyFile();
+      const r = await fetchGatewayModels(baseUrl);
+      return json(res, r.ok ? 200 : 502, {
+        ok: r.ok, count: r.count || 0, models: r.models || [], error: r.error || null,
+        hasGatewayKey: hasKey, gatewayNote: hasKey ? '网关 key 已就绪（进程内只读，不回显）' : '未找到网关 key（~/.dsh/openai-gateway/api-key）',
+      });
+    }
 
     // 设置
     if (m === 'GET' && u === '/api/settings') {
