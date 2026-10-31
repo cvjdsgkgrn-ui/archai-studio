@@ -102,7 +102,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(181,70,44,.2
 /* 建造灰盒模型：左侧等距预览 + 右侧编辑表 */
 .mk-wrap { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; align-items: start; }
 .mk-iso { display: flex; justify-content: center; padding: 0; background: transparent; border: none; border-radius: 8px; margin-bottom: 10px; }
-.mk-iso svg { max-width: 100%; height: auto; border-radius: 8px; }
+.mk-iso svg, .mk-iso canvas { max-width: 100%; height: auto; border-radius: 8px; display: block; }
+.iso-canvas { width: 100%; max-width: 360px; height: auto; cursor: crosshair; }
 .mk-panel .blk { width: 100%; border-collapse: collapse; font-size: 12px; }
 .mk-panel .blk th { text-align: left; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); }
 .mk-panel .blk td { padding: 4px 6px; border-bottom: 1px solid #f0eee8; vertical-align: top; }
