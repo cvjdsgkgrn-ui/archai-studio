@@ -130,8 +130,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(181,70,44,.2
 /* ---------- 工作台阶段布局 ---------- */
 header .brand { display: flex; align-items: center; gap: 8px; }
 header .brand .logo { font-size: 20px; }
-.layout { display: grid; grid-template-columns: 210px 1fr; gap: 18px; padding: 24px 22px 60px; max-width: 1240px; margin: 0 auto; align-items: start; }
-#tab-stage.active, .panel.active, .stage-content { min-height: 60vh; }
+main { padding: 24px 22px 60px; max-width: 1240px; margin: 0 auto; }
+#tab-stage { display: grid; grid-template-columns: 210px 1fr; gap: 18px; align-items: start; }
+#tab-stage.active { display: grid; }
+.stage-content { min-height: 60vh; }
 
 .stages { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 18px; }
 .stage-item {
@@ -149,7 +151,7 @@ header .brand .logo { font-size: 20px; }
 .stage-item.on .stage-idx { background: #fff; color: var(--accent); }
 .stage-content { display: block; }
 .sect { display: none; }
-.sect:target { display: block; }
+.sect.on { display: block; }
 
 /* 案例可点击 & 图片瀑布/故事板 */
 .case-item.clickable { cursor: pointer; transition: border-color .15s, box-shadow .15s; }

@@ -127,7 +127,10 @@ function renderStage() {
   // 只显示当前阶段，其余隐藏
   STAGES.forEach((s) => {
     const el = $('s-' + s.key);
-    if (el) el.style.display = s.key === state.stage ? '' : 'none';
+    if (!el) return;
+    const on = s.key === state.stage;
+    el.classList.toggle('on', on);
+    el.style.display = on ? 'block' : 'none';
   });
   (map[state.stage] || (() => {}))();
 }
