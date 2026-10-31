@@ -51,7 +51,14 @@ const zone = analyzeZoning({ site: '城市地块，临河，有绿地，约8000m
 assert.ok(zone.zones.length >= 4, '应有功能分区');
 assert.ok(zone.svg.includes('<svg'), '应生成 SVG');
 
-// 5. 思维链
+// 5. 建造模型：分区 → 灰盒 OBJ + 轴测 SVG + 参数规则（离线 mock 兜底层数）
+const { buildModel } = await import('./modelling/index.mjs');
+const model = await buildModel({ zones: zone.zones, brief: '城市文化建筑', siteName: '测试项目' });
+assert.ok(model.obj.includes('v ') && model.obj.includes('f '), '应生成灰盒 OBJ');
+assert.ok(model.axo.includes('<svg'), '应生成建造轴测');
+assert.ok(model.blocks.length >= 4 && model.blocks.every((b) => b.mH > 0), '体块应有高度');
+
+// 6. 思维链
 const chain = getOrCreateChain(pid);
 appendEntry(chain.id, { type: 'task', content: '任务书确立' });
 appendEntry(chain.id, { type: 'zoning', content: zone.siteAnalysis });
@@ -59,11 +66,11 @@ const md = exportMarkdown(chain.id);
 assert.ok(md.includes('任务书'), '思维链导出应有任务步');
 assert.ok(md.includes('分区'), '思维链导出应有分区步');
 
-// 6. 素材
+// 7. 素材
 addAsset({ project_id: pid, name: '参考效果图', kind: 'image', path: '/x.png' });
 assert.equal(listAssets(pid).length, 1, '素材应入库 1 条');
 
-// 7. 图片管线：提取 → 自动打标 → 去重 → 故事板
+// 8. 图片管线：提取 → 自动打标 → 去重 → 故事板
 const fakeHtml = '<html><div class="afd-post-content"><img alt="总平面 plan" data-nr-picture-id="1" src="https://images.adsttc.com/media/images/a/b/medium_jpg/plan.jpg?1"><img class="thumbs__img" src="https://images.adsttc.com/media/images/a/b/thumb_jpg/plan.jpg"><img alt="屋顶细部 detail" src="https://x.test/roof.jpg"></div></html>';
 const preset = presetFor('localhost');
 const urls = extractImageUrls(fakeHtml, { pickTag: preset.pickTag });
@@ -77,7 +84,7 @@ assert.ok(listCaseImages(c.id).length >= 1, '图片应入库');
 const sb = storyboard(c.id);
 assert.ok(sb.total >= 1, '故事板应有 total');
 
-// 8. 第三轮：任务书附件 + 备忘录小册(AI互动) + 风格探索
+// 9. 第三轮：任务书附件 + 备忘录小册(AI互动) + 风格探索
 const { addAttachment, listAttachments } = await import('./attachments/index.mjs');
 const { addMemo, listMemoranda, summarizeMemoranda } = await import('./memoranda/index.mjs');
 const { scoreStyle } = await import('./style/index.mjs');
@@ -101,7 +108,7 @@ const chain2 = getOrCreateChain(pid);
 appendEntry(chain2.id, { type: 'style', content: `风格倾向 ${sc.leading.join('、')}` });
 assert.ok(exportMarkdown(chain2.id).includes('风格'), '风格探索应落思维链');
 
-// 9. 第四轮：应用设置（读取/合并/持久化 + 风格维度过滤 + AI 热重建）
+// 10. 第四轮：应用设置（读取/合并/持久化 + 风格维度过滤 + AI 热重建）
 const { getSettings, updateSettings, defaultSettings } = await import('./settings/index.mjs');
 const def = defaultSettings();
 assert.equal(def.ai.provider, 'mock', '默认 provider 应为 mock');
@@ -117,7 +124,7 @@ const kit = build({ cfg: { ai: { provider: 'openai', baseUrl: def.ai.baseUrl, mo
 assert.equal(kit.provider, 'openai', '应从设置构建 openai provider');
 assert.ok(kit.generate('x', { signal: 'classify' }).then || true, 'generate 可调用');
 
-// 10. 第四轮：本机免费网关模型清单拉取（容错：无网关则标记跳过，不失败）
+// 11. 第四轮：本机免费网关模型清单拉取（容错：无网关则标记跳过，不失败）
 let gatewayNote = '未运行';
 try {
   const gr = await fetchGatewayModels(def.ai.freeGateway.baseUrl || 'http://127.0.0.1:8326/v1');

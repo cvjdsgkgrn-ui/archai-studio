@@ -15,6 +15,7 @@ import { addImage, listCaseImages, storyboard, setImageGroup } from './images/in
 import { addAttachment, listAttachments, removeAttachment, attachmentById, UPLOAD_DIR } from './attachments/index.mjs';
 import { addMemo, listMemoranda, removeMemo, summarizeMemoranda } from './memoranda/index.mjs';
 import { scoreStyle, scoreStyleAI } from './style/index.mjs';
+import { buildModel } from './modelling/index.mjs';
 import { defaultAi, fetchGatewayModels, gatewayKeyFile } from './ai/provider.mjs';
 import { getSettings, updateSettings, settingsFile } from './settings/index.mjs';
 
@@ -319,6 +320,17 @@ const server = createServer(async (req, res) => {
       const chain = getOrCreateChain(pm[1]);
       appendEntry(chain.id, { type: 'style', content: `风格探索：倾向 ${sc.leading.join('、')}｜${suggestion}` });
       return json(res, 200, { ...sc, suggestion });
+    }
+
+    pm = u.match(/^\/api\/projects\/(\d+)\/model$/);
+    if (m === 'POST' && pm) {
+      const proj = db.prepare('SELECT * FROM projects WHERE id = ?').get(pm[1]);
+      if (!proj) return json(res, 404, { error: 'project not found' });
+      const zn = db.prepare('SELECT * FROM zonings WHERE project_id = ? ORDER BY id DESC LIMIT 1').get(pm[1]);
+      if (!zn) return json(res, 400, { error: `项目「${proj.name}」还没有分区，请先到「分区」生成草图` });
+      const zones = typeof zn.zones === 'string' ? JSON.parse(zn.zones) : zn.zones;
+      const model = await buildModel({ zones, brief: proj.brief, siteName: proj.name, ai });
+      return json(res, 200, model);
     }
 
     return json(res, 404, { error: `未找到路由 ${m} ${u}` });

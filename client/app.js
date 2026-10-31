@@ -492,12 +492,21 @@ function renderZoneResult(z) {
     <div class="btn-row">
       <button class="btn" id="zone-svg">⬇ 导出 SVG</button>
       <button class="btn" id="zone-png">⬇ 导出 PNG</button>
+      <button class="btn primary" id="zone-model">🔨 建造灰盒模型</button>
       <button class="btn" id="zone-add-chain">采纳并写入思维链</button>
-      <button class="btn primary" id="zone-next">下一步 → 思维链</button>
+      <button class="btn" id="zone-next">下一步 → 思维链</button>
     </div>
+    <div id="model-result"></div>
   `;
   $('zone-svg').onclick = () => downloadText(`${state.current.name}-分区草图.svg`, z.svg, 'image/svg+xml');
   $('zone-png').onclick = () => exportSvgPng(`${state.current.name}-分区草图.svg`, z.svg);
+  $('zone-model').onclick = async () => {
+    try {
+      $('zone-model').disabled = true;
+      const mk = await api(`/api/projects/${state.current.id}/model`, { method: 'POST' });
+      renderModel(mk);
+    } catch (e) { toast(e.message, true); } finally { $('zone-model').disabled = false; }
+  };
   $('zone-add-chain').onclick = async () => {
     try {
       await api(`/api/projects/${state.current.id}/chain`, { method: 'POST', body: JSON.stringify({ type: 'sketch', content: `采纳分区：${z.zones.map((x) => x.label).join('、')}（${z.analysis}）` }) });
@@ -506,6 +515,29 @@ function renderZoneResult(z) {
     } catch (e) { toast(e.message, true); }
   };
   $('zone-next').onclick = () => goStage('chain');
+}
+
+// 渲染「建造灰盒模型」结果：轴测预览 + 分区块表 + 下载 OBJ / 规则
+function renderModel(mk) {
+  const r = $('model-result');
+  const blocks = (mk.blocks || []).map((b) => `
+    <tr><td>${esc(b.label)}</td><td>${b.mW}×${b.mD}m</td><td>${b.layers}F · ${b.mH}m</td><td class="dim">${esc(b.note || '')}</td></tr>`).join('');
+  r.innerHTML = `
+    <div class="card">
+      <h3>🔨 建造灰盒模型 <span class="hint">从分区生成可建造体块 massing</span></h3>
+      <div class="svg-holder">${mk.axo}</div>
+      <table class="blk"><thead><tr><th>体块</th><th>占地</th><th>高度</th><th>空间策略</th></tr></thead><tbody>${blocks}</tbody></table>
+      <p class="dim">${esc(mk.rules.stackingTip)} 总足迹约 ${Math.round(mk.rules.totalFootprint)}m²。</p>
+      <div class="btn-row">
+        <button class="btn" id="mk-obj">⬇ 下载 OBJ（可导入 Unity/Blender/SketchUp）</button>
+        <button class="btn" id="mk-axo">⬇ 轴测 SVG</button>
+        <button class="btn" id="mk-rules">⬇ 参数规则 JSON</button>
+      </div>
+    </div>`;
+  $('mk-obj').onclick = () => downloadText(`${state.current.name}-灰盒.obj`, mk.obj, 'text/plain');
+  $('mk-axo').onclick = () => downloadText(`${state.current.name}-建造轴测.svg`, mk.axo, 'image/svg+xml');
+  $('mk-rules').onclick = () => downloadText(`${state.current.name}-模型规则.json`, JSON.stringify(mk.rules, null, 2), 'application/json');
+  r.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 // ---------- 思维链 ----------

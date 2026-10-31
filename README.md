@@ -18,6 +18,7 @@
   ⑥ 思维链   每轮推导自动记录，可追溯、可追加、可导出
   ⑦ 素材     沉淀建模/出图素材，供深化复用
   ⋮ 备忘录   📝 右下角悬浮小册，任意阶段调出：随手记 + 向 AI 提问，AI 可就备忘给建议
+   ⋮ 建造模型  🔨 分区后一键生成可导入 Unity/Blender/SketchUp 的 3D 灰盒（OBJ + 建造轴测 + 参数化规则）
 ```
 
 ## 运行
@@ -45,7 +46,8 @@ archai-studio/
 │  ├─ classifier/         # 案例分类（外形结构 × 功能组织 两维）
 │  ├─ debate/             # 人机辩论（正反推演 → 收敛）
 │  ├─ zoning/             # 区位/红线分析 → 功能分区 + SVG 草图
-│  ├─ style/index.mjs     # 风格探索：离线风格维度评分 + AI 建议，落思维链
+│  ├─ modelling/          # 建造模型：分区 → 3D灰盒 OBJ + 建造轴测 + 参数化规则
+│  ├─ style/index.mjs     # 风格探索：真实 AI 语义打分 + AI 建议，落思维链
 │  ├─ settings/index.mjs  # 应用设置读写（server/data/settings.json，默认值合并 + 掩码密钥）
 │  ├─ attachments/        # 任务书多格式附件：base64 写盘 + /uploads 静态托管
 │  ├─ memoranda/          # 全局备忘录小册：随手记 + AI 互动总结建议
