@@ -610,45 +610,61 @@ function reifyBlocks(blocks) {
   });
 }
 
-// 等距灰盒 massing：纯 SVG 立体（顶/双侧面色阶），按基地 ox/oy 拼接 + 尺寸标注；拖拽角点改占地见 wireIsoDrag
+// 等距灰盒 massing：纯 SVG 立体。fit 到画布 + 高度按真实米决定出立体差，标签用引出线避免糊面。
 function isoMassing(blocks) {
-  const U = 2.0;
-  const ux = (gx, gy) => U * 0.866 * (gx - gy);
-  const uy = (gx, gy, gz) => U * 0.5 * (gx + gy) - gz * U;
+  if (!blocks || !blocks.length) return '';
+  const E = (gx, gy) => [0.866 * (gx - gy), 0.5 * (gx + gy)]; // 等距地面投影（每米1单位）
+  // 先算地面投影包围盒，用于 fit
+  let gminX = 1e9, gmaxX = -1e9, gminY = 1e9, gmaxY = -1e9;
+  for (const b of blocks) for (const [lx, ly] of [[0,0],[1,0],[1,1],[0,1]]) {
+    const [sx, sy] = E(b.ox + lx * b.mW, b.oy + ly * b.mD);
+    gminX = Math.min(gminX, sx); gmaxX = Math.max(gmaxX, sx); gminY = Math.min(gminY, sy); gmaxY = Math.max(gmaxY, sy);
+  }
   const maxH = Math.max(1, ...blocks.map((b) => b.mH || 1));
-  // 整体包围盒，居中到 viewBox
+  // 目标画布
+  const W = 340, H = 260;
+  // 高度方向也纳入 fit（最高块顶 + 顶部留白给标签）
+  const k = Math.min((W - 40) / Math.max(1, gmaxX - gminX), (H - 70) / Math.max(1, gmaxY - gminY));
+  const hPix = (mH) => 4 + (mH / maxH) * (H * 0.5); // 最高块 ≈ 半画布高，保证高差明显
+  // 屏幕映射：x 用 k*0.866? 不—k 是 fit 地面缩放，等距 x 与 y 已各带 0.866/0.5
+  const ux = (gx, gy) => (gx - gy) * k * 0.866;
+  const uy = (gx, gy, gz) => (gx + gy) * k * 0.5 - gz;
+  // 重算包围盒（含高度），居中到画布
   let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
   for (const b of blocks) {
-    for (const [lx, ly, gz] of [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[1,1,1]]) {
+    const gz = hPix(b.mH);
+    for (const [lx, ly, top] of [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[1,1,1]]) {
       const sx = ux(b.ox + lx * b.mW, b.oy + ly * b.mD);
-      const sy = uy(b.ox + lx * b.mW, b.oy + ly * b.mD, gz ? b.mH : 0);
+      const sy = uy(b.ox + lx * b.mW, b.oy + ly * b.mD, top ? gz : 0);
       minX = Math.min(minX, sx); maxX = Math.max(maxX, sx); minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
     }
   }
-  const cw = Math.ceil(maxX - minX + 10), ch = Math.ceil(maxY - minY + 10);
-  const cx = -minX + 5, cy = -minY + 5;
+  const cx = (W - (maxX - minX)) / 2 - minX, cy = (H - (maxY - minY)) / 2 - minY; // 居中偏移
   const shade = (hex, f) => { const n = parseInt(hex.slice(1), 16), cr = (n >> 16) & 255, cg = (n >> 8) & 255, cb = n & 255; return `rgb(${Math.round(cr * f)},${Math.round(cg * f)},${Math.round(cb * f)})`; };
   const parts = blocks.map((b) => {
-    const w = b.mW || 1, d = b.mD || 1, gz = 4 + ((b.mH || 1) / maxH) * 26;
+    const w = b.mW || 1, d = b.mD || 1, gz = hPix(b.mH);
     const G = (lx, ly, z) => { const gx = b.ox + lx * w, gy = b.oy + ly * d; return { x: cx + ux(gx, gy), y: cy + uy(gx, gy, z) }; };
     const c = [[0,0],[1,0],[1,1],[0,1]].map(([lx, ly]) => G(lx, ly, 0));
     const t = [[0,0],[1,0],[1,1],[0,1]].map(([lx, ly]) => G(lx, ly, gz));
     const P = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
     const pts = (arr) => arr.map(P).join(' ');
     const lid = b.color || '#56ccf2';
-    // 顶面中心 = 标签/尺寸位置
+    // 顶面中心（标签引出点）
     const mX = (t[0].x + t[2].x) / 2, mY = (t[0].y + t[2].y) / 2;
+    // 标签位置：顶面右上外侧，依序错开避免重叠
+    const lX = mX + w * k * 0.6 + 6, lY = mY - 6;
     return `<g data-mk="${esc(b.label.replace(/\s+/g, '_'))}">
-      <polygon points="${pts([c[1], c[2], t[2], t[1]])}" fill="${shade(lid, 0.75)}" stroke="#333" stroke-width="0.7"/>
-      <polygon points="${pts([c[0], c[1], t[1], t[0]])}" fill="${shade(lid, 0.92)}" stroke="#333" stroke-width="0.7"/>
-      <polygon points="${pts(t)}" fill="${lid}" stroke="#222" stroke-width="0.9"/>
-      <text x="${mX.toFixed(1)}" y="${mY.toFixed(1)}" font-size="10" fill="#111" text-anchor="middle" font-weight="600">${esc(b.label)}</text>
-      <text x="${mX.toFixed(1)}" y="${(mY + 12).toFixed(1)}" font-size="8" fill="#333" text-anchor="middle">${Math.round(b.mW)}×${Math.round(b.mD)}m · ${b.layers}F (${(b.mH || 0).toFixed(0)}m)</text>
-      <circle cx="${t[1].x.toFixed(1)}" cy="${t[1].y.toFixed(1)}" r="3.4" fill="#c0392b" stroke="#fff" stroke-width="1" class="mk-hdl" data-hdl="w" title="横向拖拽改开间"/>
-      <circle cx="${t[2].x.toFixed(1)}" cy="${t[2].y.toFixed(1)}" r="3.4" fill="#2980b9" stroke="#fff" stroke-width="1" class="mk-hdl" data-hdl="d" title="纵向拖拽改进深"/>
+      <polygon points="${pts([c[1], c[2], t[2], t[1]])}" fill="${shade(lid, 0.72)}" stroke="#333" stroke-width="0.8"/>
+      <polygon points="${pts([c[0], c[1], t[1], t[0]])}" fill="${shade(lid, 0.9)}" stroke="#333" stroke-width="0.8"/>
+      <polygon points="${pts(t)}" fill="${lid}" stroke="#222" stroke-width="1.1"/>
+      <line x1="${mX.toFixed(1)}" y1="${mY.toFixed(1)}" x2="${lX.toFixed(1)}" y2="${lY.toFixed(1)}" stroke="#888" stroke-width="0.7" stroke-dasharray="2 2"/>
+      <text x="${lX.toFixed(1)}" y="${(lY - 4).toFixed(1)}" font-size="10" fill="#111" font-weight="600">${esc(b.label)}</text>
+      <text x="${lX.toFixed(1)}" y="${(lY + 8).toFixed(1)}" font-size="8" fill="#555">${Math.round(b.mW)}×${Math.round(b.mD)}m ${b.layers}F ${(b.mH || 0).toFixed(0)}m</text>
+      <circle cx="${t[1].x.toFixed(1)}" cy="${t[1].y.toFixed(1)}" r="3.2" fill="#c0392b" stroke="#fff" stroke-width="1" class="mk-hdl" data-hdl="w" title="横向拖拽改开间"/>
+      <circle cx="${t[2].x.toFixed(1)}" cy="${t[2].y.toFixed(1)}" r="3.2" fill="#2980b9" stroke="#fff" stroke-width="1" class="mk-hdl" data-hdl="d" title="纵向拖拽改进深"/>
     </g>`;
   }).join('\n');
-  return `<svg viewBox="0 0 ${cw} ${ch}" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" class="iso-svg">${parts}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="建造灰盒等距预览" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" class="iso-svg" data-k="${k.toFixed(4)}">${parts}</svg>`;
 }
 
 // 拖拽灰盒顶面角点改体块占地（w=开间沿 +x，d=进深沿 +y）。移动直接改块值并重渲。
@@ -669,10 +685,10 @@ function wireIsoDrag(blocks) {
   svg.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const b = blocks[drag.i];
-    // 屏幕每米像素 = U*0.866 * (渲染缩放)
-    const vw = svg.viewBox.baseVal.width;
-    const scale = svg.getBoundingClientRect().width / (vw || 1);
-    const perM = 1.732 * scale; // U(2.0)*0.866 = 1.732
+    // 拖拽方向每米屏幕像素 = k * 0.866 * (viewBox→屏幕缩放)
+    const k = parseFloat(svg.dataset.k) || 2;
+    const scale = svg.getBoundingClientRect().width / (svg.viewBox.baseVal.width || 340);
+    const perM = k * 0.866 * scale;
     const dm = (e.clientX - drag.ax) / perM;
     if (drag.axis === 'w') b.mW = Math.max(2, drag.w0 + Math.round(dm));
     else b.mD = Math.max(2, drag.d0 + Math.round(dm));
