@@ -1,0 +1,122 @@
+// 附件：原始字节上传（不走 base64），校验大小与类型，落盘 + 入库。
+import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { config, paths } from '../config.mjs';
+import { all, one, run, touchProject } from '../db.mjs';
+import { HttpError, notFound } from '../http.mjs';
+import { nowIso, extOf, safeFileName } from '../util.mjs';
+import { appendEntry } from './chain.mjs';
+
+const TYPE_BY_EXT = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv',
+  '.zip': 'application/zip',
+};
+
+export const TEXT_EXT = new Set(['.txt', '.md', '.csv', '.json']);
+
+// 这些扩展名会被浏览器当作可执行内容处理，一律不收。
+// 只看 Content-Type 不够：上传方声明 application/octet-stream 就能绕过，
+// 而下载接口是按文件名后缀推 MIME 的。
+const BLOCKED_EXT = new Set([
+  '.html', '.htm', '.xhtml', '.svg', '.svgz', '.xml', '.xsl', '.xslt',
+  '.js', '.mjs', '.css', '.htc', '.jar', '.hta',
+]);
+
+export function kindOf(mime, name) {
+  if (mime.startsWith('image/')) return 'image';
+  if (mime === 'application/pdf') return 'pdf';
+  if (mime.includes('word') || mime.includes('officedocument')) return 'docx';
+  if (mime.includes('excel') || mime.includes('spreadsheet')) return 'sheet';
+  if (mime.startsWith('text/')) return 'text';
+  if (extOf(name) === '.pdf') return 'pdf';
+  return 'file';
+}
+
+export function listAttachments(projectId) {
+  return all('SELECT * FROM project_attachments WHERE project_id = ? ORDER BY id DESC', projectId)
+    .map(publicAttachment);
+}
+
+// 不把服务器文件路径暴露给前端
+export function publicAttachment(row) {
+  if (!row) return row;
+  const { file, ...rest } = row;
+  return { ...rest, url: `/api/v1/attachments/${row.id}/file`, size: row.size || row.bytes || 0 };
+}
+
+export function getAttachment(id) {
+  const row = one('SELECT * FROM project_attachments WHERE id = ?', id);
+  if (!row) throw notFound('附件不存在');
+  return row;
+}
+
+export async function saveAttachment(projectId, { name, mime, buffer, note = '' }) {
+  if (!buffer?.length) throw new HttpError(400, '附件内容为空');
+  if (buffer.length > config.uploadLimit) {
+    throw new HttpError(413, `附件超过 ${(config.uploadLimit / 1024 / 1024).toFixed(0)} MB 上限`);
+  }
+  const original = safeFileName(name || `file-${Date.now()}`);
+  const ext = extOf(original) || '.bin';
+  const type = (mime || TYPE_BY_EXT[ext] || 'application/octet-stream').split(';')[0].toLowerCase();
+  if (type === 'text/html' || type === 'image/svg+xml' || BLOCKED_EXT.has(ext)) {
+    throw new HttpError(400, '出于安全考虑，不接受 HTML / SVG / 脚本类附件');
+  }
+
+  mkdirSync(paths.uploads, { recursive: true });
+  const hash = createHash('sha256').update(buffer).digest('hex');
+  const stamp = Date.now();
+  const stored = `${stamp}-${hash.slice(0, 8)}-${original}`;
+  const file = path.join(paths.uploads, stored);
+  await writeFile(file, buffer, { mode: 0o600 });
+
+  const kind = kindOf(type, original);
+  const { lastId } = run(
+    `INSERT INTO project_attachments (project_id, name, kind, url, file, size, note, mime, sha256, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    projectId,
+    original,
+    kind,
+    '',
+    file,
+    buffer.length,
+    String(note || '').slice(0, 500),
+    type,
+    hash,
+    nowIso(),
+  );
+  run('UPDATE project_attachments SET url = ? WHERE id = ?', `/api/v1/attachments/${lastId}/file`, lastId);
+  touchProject(projectId);
+  appendEntry(projectId, {
+    kind: 'brief',
+    title: '导入附件',
+    body: `${original}（${kind}，${buffer.length < 1024 ? `${buffer.length} B` : `${(buffer.length / 1024).toFixed(1)} KB`}）`,
+    refType: 'attachment',
+    refId: lastId,
+  });
+  const row = getAttachment(lastId);
+  return publicAttachment(row);
+}
+
+export async function removeAttachment(id) {
+  const row = getAttachment(id);
+  if (row.file) await unlink(row.file).catch(() => {});
+  run('DELETE FROM project_attachments WHERE id = ?', id);
+  return { ok: true };
+}
+
+// 文本类附件直接读出内容，供任务书引用。
+export async function readAttachmentText(id) {
+  const row = getAttachment(id);
+  const { readFile } = await import('node:fs/promises');
+  const buf = await readFile(row.file);
+  if (buf.length > 2 * 1024 * 1024) throw new HttpError(413, '文本附件过大');
+  return buf.toString('utf8').slice(0, 50000);
+}

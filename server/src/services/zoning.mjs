@@ -1,0 +1,601 @@
+// 分区：解析基地条件 → 生成不重叠的功能分区 → 出图（SVG）。
+// 坐标约定：x 自西向东、y 自北向南，均归一化到 0–100；面积按真实基地尺寸换算。
+import { all, one, run, touchProject } from '../db.mjs';
+import { notFound } from '../http.mjs';
+import { nowIso, clamp, round } from '../util.mjs';
+import { generate, aiStatus } from '../ai.mjs';
+import { appendEntry } from './chain.mjs';
+
+export const ZONE_KINDS = {
+  volume: { label: '建筑体量', fill: '#c3ccd4', hatch: 'diag' },
+  support: { label: '辅助空间', fill: '#d8cbb6', hatch: 'diag2' },
+  plaza: { label: '入口广场', fill: '#e6d9b4', hatch: 'dots' },
+  landscape: { label: '景观绿地', fill: '#bfcdb6', hatch: 'cross' },
+  circulation: { label: '交通组织', fill: '#d6d2c8', hatch: 'none' },
+};
+
+const PALETTE = ['#c3ccd4', '#d8cbb6', '#cfd6c7', '#d9cfc0', '#c9d2d6', '#dcd2bd'];
+
+const PROGRAMS = [
+  { kw: ['剧场', '剧院', '演出', '舞台'], label: '剧场', kind: 'volume', weight: 30, floors: 4 },
+  { kw: ['黑匣子', '排练'], label: '排练 / 黑匣子', kind: 'volume', weight: 18, floors: 2 },
+  { kw: ['展厅', '展览', '陈列'], label: '展厅', kind: 'volume', weight: 20, floors: 2 },
+  { kw: ['图书', '阅览', '阅读'], label: '阅览', kind: 'volume', weight: 26, floors: 3 },
+  { kw: ['教室', '教学', '培训'], label: '教学单元', kind: 'volume', weight: 24, floors: 3 },
+  { kw: ['办公', '工作室', '研究'], label: '办公 / 工作室', kind: 'volume', weight: 20, floors: 4 },
+  { kw: ['客房', '民宿', '住宿', '酒店'], label: '客房单元', kind: 'volume', weight: 28, floors: 3 },
+  { kw: ['住宅', '公寓', '居住'], label: '居住单元', kind: 'volume', weight: 30, floors: 5 },
+  { kw: ['咖啡', '茶室', '餐厅', '餐饮'], label: '咖啡 / 餐饮', kind: 'support', weight: 10, floors: 1 },
+  { kw: ['商业', '商店', '零售'], label: '商业', kind: 'support', weight: 12, floors: 2 },
+  { kw: ['报告厅', '多功能', '会议'], label: '多功能厅', kind: 'volume', weight: 18, floors: 2 },
+  { kw: ['体育', '健身', '运动'], label: '运动空间', kind: 'volume', weight: 24, floors: 2 },
+];
+
+export function parseSite({ site = '', brief = '', siteData = {} } = {}) {
+  const text = `${site}\n${brief}`;
+  let width = Number(siteData.width) || 0;
+  let depth = Number(siteData.depth) || 0;
+
+  const dim = /(\d+(?:\.\d+)?)\s*(?:m|米)?\s*[×xX*]\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/.exec(text);
+  if ((!width || !depth) && dim) {
+    width = width || Number(dim[1]);
+    depth = depth || Number(dim[2]);
+  }
+
+  const areaMatch = /(\d+(?:\.\d+)?)\s*(?:㎡|m²|m2|平方米|平米)/i.exec(text);
+  let area = Number(siteData.area) || (areaMatch ? Number(areaMatch[1]) : 0);
+  if ((!width || !depth) && area) {
+    // 未给尺寸时按 4:3 推定，保证面积口径可用
+    depth = Math.sqrt(area / (4 / 3));
+    width = area / depth;
+  }
+  if (!width || !depth) {
+    width = 80;
+    depth = 60;
+  }
+  if (!area) area = width * depth;
+
+  const has = (words) => words.some((w) => text.includes(w));
+  const streets = [];
+  if (has(['南侧临街', '南临街', '南侧为街', '南向临街', '南面街道'])) streets.push('south');
+  if (has(['北侧临街', '北临街', '北侧为街'])) streets.push('north');
+  if (has(['东侧临街', '东临街', '东侧为街'])) streets.push('east');
+  if (has(['西侧临街', '西临街', '西侧为街'])) streets.push('west');
+  let street = String(siteData.street || '');
+  if (!street && streets.length) street = streets[0];
+  if (!street) {
+    if (has(['临街', '主干道', '街道', '街角', '路口'])) street = 'south';
+  }
+
+  const features = [];
+  if (has(['水', '河', '湖', '溪', '海'])) features.push('water');
+  if (has(['公园', '绿地', '树林', '古树', '山', '坡'])) features.push('green');
+  if (has(['历史', '文脉', '古建', '遗产', '祠堂'])) features.push('heritage');
+  if (has(['地铁', '车站', '交通'])) features.push('transit');
+  if (has(['坡', '山'])) features.push('slope');
+
+  return {
+    width: round(width, 1),
+    depth: round(depth, 1),
+    area: round(area, 1),
+    street: street || 'south',
+    north: String(siteData.north || 'up'),
+    features,
+    hasWater: features.includes('water'),
+    hasGreen: features.includes('green'),
+    raw: String(site || '').slice(0, 400),
+  };
+}
+
+function pickPrograms(brief) {
+  const text = String(brief || '');
+  const picked = PROGRAMS.filter((p) => p.kw.some((k) => text.includes(k)));
+  // 任务书里没写具体功能时，给一组通用组合，避免空图
+  if (!picked.length) {
+    return [
+      { label: '主体功能', kind: 'volume', weight: 34, floors: 4 },
+      { label: '辅助空间', kind: 'support', weight: 14, floors: 2 },
+    ];
+  }
+  return picked.slice(0, 4).map(({ label, kind, weight, floors }) => ({ label, kind, weight, floors }));
+}
+
+function sumWeight(items) {
+  return items.reduce((s, i) => s + (Number(i.weight) || 1), 0);
+}
+
+// 递归切分：每次按权重把矩形切两半，保证分区互不重叠且铺满。
+function sliceRect(rect, items, axis) {
+  if (items.length === 1) return [{ ...items[0], ...rect }];
+  if (items.length === 0) return [];
+
+  const total = sumWeight(items);
+  let acc = 0;
+  let cut = 1;
+  for (let i = 0; i < items.length - 1; i += 1) {
+    acc += Number(items[i].weight) || 1;
+    if (acc >= total / 2) { cut = i + 1; break; }
+    cut = i + 1;
+  }
+  const groupA = items.slice(0, cut);
+  const groupB = items.slice(cut);
+  if (!groupB.length) return [{ ...items[0], ...rect }];
+
+  const ratio = sumWeight(groupA) / total;
+  const nextAxis = axis === 'x' ? 'y' : 'x';
+
+  if (axis === 'x') {
+    const wa = rect.w * ratio;
+    return [
+      ...sliceRect({ x: rect.x, y: rect.y, w: wa, h: rect.h }, groupA, nextAxis),
+      ...sliceRect({ x: rect.x + wa, y: rect.y, w: rect.w - wa, h: rect.h }, groupB, nextAxis),
+    ];
+  }
+  const ha = rect.h * ratio;
+  return [
+    ...sliceRect({ x: rect.x, y: rect.y, w: rect.w, h: ha }, groupA, nextAxis),
+    ...sliceRect({ x: rect.x, y: rect.y + ha, w: rect.w, h: rect.h - ha }, groupB, nextAxis),
+  ];
+}
+
+function bandRect(street) {
+  const depth = 15;
+  if (street === 'north') return { x: 0, y: 0, w: 100, h: depth, edge: 'north' };
+  if (street === 'east') return { x: 100 - depth, y: 0, w: depth, h: 100, edge: 'east' };
+  if (street === 'west') return { x: 0, y: 0, w: depth, h: 100, edge: 'west' };
+  return { x: 0, y: 100 - depth, w: 100, h: depth, edge: 'south' };
+}
+
+function remainderAfter(rect) {
+  // 只处理一条靠边带；剩余区域取对侧整块
+  if (rect.edge === 'south') return { x: 0, y: 0, w: 100, h: 100 - rect.h };
+  if (rect.edge === 'north') return { x: 0, y: rect.h, w: 100, h: 100 - rect.h };
+  if (rect.edge === 'east') return { x: 0, y: 0, w: 100 - rect.w, h: 100 };
+  return { x: rect.w, y: 0, w: 100 - rect.w, h: 100 };
+}
+
+const roundZone = (z) => ({
+  ...z,
+  x: round(z.x, 2),
+  y: round(z.y, 2),
+  w: round(z.w, 2),
+  h: round(z.h, 2),
+});
+
+export function planZones({ brief = '', site = '', siteData = {} } = {}) {
+  const info = parseSite({ site, brief, siteData });
+  const programs = pickPrograms(brief);
+
+  const zones = [];
+  let idx = 0;
+  const add = (zone) => {
+    zones.push(roundZone({
+      id: zone.id || `z${idx + 1}`,
+      label: zone.label,
+      kind: ZONE_KINDS[zone.kind] ? zone.kind : 'volume',
+      weight: Number(zone.weight) || 10,
+      floors: Number(zone.floors) || 1,
+      note: zone.note || '',
+      color: zone.color || PALETTE[idx % PALETTE.length],
+      ...zone.rect,
+    }));
+    idx += 1;
+  };
+
+  // 1) 临街带：入口广场（+ 门厅紧邻）
+  const entry = bandRect(info.street);
+  add({ label: '入口广场', kind: 'plaza', weight: 8, floors: 0, note: `临${streetName(info.street)}，作为城市界面与集散`, rect: entry, color: '#e6d9b4', id: 'entry' });
+
+  // 2) 景观带：临水/近绿时，在对侧留一条连续绿地
+  const landscapeEdge = info.hasWater ? 'north' : info.hasGreen ? 'north' : null;
+  let work = remainderAfter(entry);
+  if (landscapeEdge) {
+    const depth = 18;
+    const lr = { x: 0, y: 0, w: 100, h: depth };
+    if (work.h > depth + 25) {
+      add({ label: info.hasWater ? '滨水景观' : '集中绿地', kind: 'landscape', weight: 10, floors: 0, note: '保留连续开放空间，兼作疏散与活动场地', rect: lr, color: '#bfcdb6', id: 'green' });
+      work = { x: 0, y: depth, w: 100, h: work.h - depth };
+    }
+  }
+
+  // 3) 建筑与辅助：门厅贴临街带，其余按权重大小排布
+  const lobby = { label: '门厅 / 接待', kind: 'support', weight: 9, floors: 1, note: '与入口广场直接衔接，兼作问询与等候' };
+  const items = [lobby, ...programs];
+  const totalWeight = sumWeight(items);
+  // 面积过小的零碎功能合并，避免出现无法使用的窄条
+  const normalized = items.map((item) => ({
+    ...item,
+    weight: Math.max(6, Math.round((item.weight / totalWeight) * 100)),
+  }));
+
+  const axis = work.w >= work.h ? 'x' : 'y';
+  const placed = sliceRect(work, normalized, axis);
+  for (const zone of placed) {
+    add({
+      ...zone,
+      rect: { x: zone.x, y: zone.y, w: zone.w, h: zone.h },
+      note: zone.note || (zone.kind === 'volume' ? '主体使用空间，需结合结构跨度与消防分区深化' : '辅助与配套空间'),
+    });
+  }
+
+  // 4) 后勤交通：取主体块最小的一块边上切 6%，保证图上有明确的后勤入口
+  const serviceIndex = zones.findIndex((z) => z.kind === 'support' && z.id !== 'entry');
+  if (serviceIndex >= 0 && zones[serviceIndex].w > 18 && zones[serviceIndex].h > 18) {
+    const host = zones[serviceIndex];
+    const sw = host.w * 0.28;
+    zones[serviceIndex] = roundZone({ ...host, w: host.w - sw });
+    add({
+      label: '后勤 / 设备', kind: 'circulation', weight: 4, floors: 1,
+      note: '独立出入口，货运与设备管线集中',
+      rect: { x: host.x + host.w - sw, y: host.y, w: sw, h: host.h },
+      color: '#d6d2c8',
+      id: 'service',
+    });
+  }
+
+  const totalArea = info.area;
+  for (const zone of zones) {
+    zone.area = round((zone.w * zone.h) / 10000 * totalArea, 1);
+    zone.floors = zone.kind === 'plaza' || zone.kind === 'landscape' ? 0 : Math.max(1, zone.floors);
+  }
+
+  return { info, zones, analysis: buildAnalysis(info, zones) };
+}
+
+function streetName(key) {
+  return { south: '南侧街道', north: '北侧街道', east: '东侧街道', west: '西侧街道' }[key] || '街道';
+}
+
+function buildAnalysis(info, zones) {
+  const parts = [];
+  parts.push(`基地约 ${info.width}×${info.depth} m（${info.area} m²）`);
+  if (info.street) parts.push(`主入口设于${streetName(info.street)}`);
+  if (info.hasWater) parts.push('西/北侧有水体，宜留滨水开放带');
+  else if (info.hasGreen) parts.push('周边有绿地或古树，宜保留集中绿带');
+  if (info.features.includes('heritage')) parts.push('涉及历史文脉，新建体量需控制高度与界面');
+  if (info.features.includes('transit')) parts.push('靠近公共交通，可强化步行接驳');
+
+  const built = zones.filter((z) => z.kind === 'volume' || z.kind === 'support');
+  const footprint = built.reduce((s, z) => s + z.area, 0);
+  const gfa = built.reduce((s, z) => s + z.area * Math.max(1, z.floors), 0);
+  if (footprint > 0) {
+    parts.push(`建筑基底约 ${round(footprint, 0)} m²，按建议层数估算建筑面积约 ${round(gfa, 0)} m²，容积率约 ${round(gfa / info.area, 2)}`);
+  }
+  parts.push('分区为概念阶段的布局示意，退距、消防车道、日照与结构跨度需在方案深化时按当地规范复核');
+  return parts.join('；') + '。';
+}
+
+// AI 只负责「功能构成与层数建议」，几何布局仍由确定性算法完成，避免不可复现的图形。
+export async function planWithAI({ brief, site, siteData }) {
+  if (aiStatus().provider === 'mock') return null;
+  const data = await generate({
+    task: 'zoning',
+    json: true,
+    system: '你是建筑方案设计师，只输出 JSON。',
+    prompt: `根据任务书与基地，给出概念阶段的功能构成。不要画图，只给功能项。
+任务书：${brief.slice(0, 1200)}
+基地：${site.slice(0, 600)}
+只返回 JSON：
+{"programs":[{"label":"功能名","kind":"volume|support","weight":1-40的相对面积,"floors":层数,"note":"一句话空间策略"}],"analysis":"80 字以内的布局判断"}`,
+  }).catch(() => null);
+  if (!data || !Array.isArray(data.programs) || !data.programs.length) return null;
+  const programs = data.programs
+    .filter((p) => p && typeof p.label === 'string')
+    .slice(0, 5)
+    .map((p) => ({
+      label: p.label.slice(0, 20),
+      kind: p.kind === 'support' ? 'support' : 'volume',
+      weight: clamp(Number(p.weight) || 20, 6, 50),
+      floors: clamp(Number(p.floors) || 2, 1, 12),
+      note: typeof p.note === 'string' ? p.note.slice(0, 80) : '',
+    }));
+  return { programs, analysis: typeof data.analysis === 'string' ? data.analysis.slice(0, 300) : '' };
+}
+
+function escXml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+// 出图：红线、网格、分区填充、标注、指北针、比例尺。
+export function buildSvg({ zones = [], info = {}, title = '功能分区', analysis = '' } = {}) {
+  const W = 960;
+  const H = 700;
+  const margin = { l: 64, r: 64, t: 84, b: 88 };
+  const areaW = W - margin.l - margin.r;
+  const areaH = H - margin.t - margin.b;
+  const scale = Math.min(areaW / info.width, areaH / info.depth);
+  const sw = info.width * scale;
+  const sh = info.depth * scale;
+  const ox = margin.l + (areaW - sw) / 2;
+  const oy = margin.t + (areaH - sh) / 2;
+
+  const px = (z) => ({
+    x: ox + (z.x / 100) * sw,
+    y: oy + (z.y / 100) * sh,
+    w: (z.w / 100) * sw,
+    h: (z.h / 100) * sh,
+  });
+
+  const gridStep = info.width >= 100 ? 20 : info.width >= 60 ? 10 : 5;
+  const grid = [];
+  for (let g = gridStep; g < info.width; g += gridStep) {
+    const x = ox + (g / info.width) * sw;
+    grid.push(`<line x1="${x.toFixed(1)}" y1="${oy}" x2="${x.toFixed(1)}" y2="${(oy + sh).toFixed(1)}"/>`);
+  }
+  for (let g = gridStep; g < info.depth; g += gridStep) {
+    const y = oy + (g / info.depth) * sh;
+    grid.push(`<line x1="${ox}" y1="${y.toFixed(1)}" x2="${(ox + sw).toFixed(1)}" y2="${y.toFixed(1)}"/>`);
+  }
+
+  const defs = ZONE_KINDS;
+  const hatchDefs = Object.entries(defs).map(([key, k]) => {
+    if (k.hatch === 'none') return '';
+    const pattern = {
+      diag: '<path d="M0,6 l6,-6 M-2,2 l6,-6 M2,10 l6,-6" stroke="#6b6b63" stroke-width="0.8"/>',
+      diag2: '<path d="M0,0 l6,6 M0,6 l6,6" stroke="#6b6b63" stroke-width="0.7"/>',
+      dots: '<circle cx="3" cy="3" r="0.9" fill="#6b6b63"/><circle cx="9" cy="7" r="0.9" fill="#6b6b63"/>',
+      cross: '<path d="M0,6 l6,-6 M-2,2 l6,-6 M2,10 l6,-6 M0,0 l6,6" stroke="#5c6b57" stroke-width="0.6" opacity="0.7"/>',
+    }[k.hatch] || '';
+    return `<pattern id="h-${key}" width="10" height="10" patternUnits="userSpaceOnUse">${pattern}</pattern>`;
+  }).join('');
+
+  const shapes = zones.map((z) => {
+    const r = px(z);
+    const kind = defs[z.kind] ? z.kind : 'volume';
+    const label = escXml(z.label);
+    const fontSize = r.w > 120 ? 15 : r.w > 70 ? 13 : 11;
+    const showArea = Boolean(z.area) && r.w > 62 && r.h > 30;
+    return `<g class="zone">
+      <rect x="${r.x.toFixed(1)}" y="${r.y.toFixed(1)}" width="${r.w.toFixed(1)}" height="${r.h.toFixed(1)}" fill="${z.color || defs[kind].fill}" stroke="#3c3c36" stroke-width="0.8"/>
+      <rect x="${r.x.toFixed(1)}" y="${r.y.toFixed(1)}" width="${r.w.toFixed(1)}" height="${r.h.toFixed(1)}" fill="url(#h-${kind})" opacity="0.55"/>
+      <text x="${(r.x + r.w / 2).toFixed(1)}" y="${(r.y + r.h / 2 - (showArea ? 4 : 0)).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" font-size="${fontSize}" fill="#23231f">${label}</text>
+      ${showArea ? `<text x="${(r.x + r.w / 2).toFixed(1)}" y="${(r.y + r.h / 2 + 14).toFixed(1)}" text-anchor="middle" font-size="10.5" fill="#55554c">${Math.round(z.area)} m²${z.floors ? ` · ${z.floors}F` : ''}</text>` : ''}
+    </g>`;
+  }).join('\n');
+
+  const scaleBarLen = info.width >= 100 ? 20 : 10;
+  const barPx = (scaleBarLen / info.width) * sw;
+  const northX = W - margin.r - 18;
+  const northY = 46;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escXml(title)}">
+  <defs>${hatchDefs}</defs>
+  <rect width="${W}" height="${H}" fill="#f7f4ec"/>
+  <text x="${margin.l}" y="38" font-family="Songti SC, Noto Serif CJK SC, serif" font-size="22" fill="#1f1f1b">${escXml(title)}</text>
+  <text x="${margin.l}" y="60" font-family="PingFang SC, sans-serif" font-size="11.5" fill="#6a6a60">${escXml(`红线范围 ${info.width} × ${info.depth} m　用地 ${info.area} m²　${analysis || ''}`).slice(0, 260)}</text>
+  <g stroke="#dcd6c8" stroke-width="0.5">${grid.join('')}</g>
+  <rect x="${ox}" y="${oy}" width="${sw.toFixed(1)}" height="${sh.toFixed(1)}" fill="none" stroke="#b0392b" stroke-width="1.2" stroke-dasharray="9 5"/>
+  <rect x="${(ox - 5).toFixed(1)}" y="${(oy - 5).toFixed(1)}" width="${(sw + 10).toFixed(1)}" height="${(sh + 10).toFixed(1)}" fill="none" stroke="#b0392b" stroke-width="0.6" stroke-dasharray="3 4" opacity="0.6"/>
+  ${shapes}
+  <g transform="translate(${northX},${northY})">
+    <path d="M0,-18 L7,8 L0,3 L-7,8 Z" fill="#23231f"/>
+    <text x="0" y="22" text-anchor="middle" font-size="10" fill="#23231f" font-family="PingFang SC, sans-serif">N</text>
+  </g>
+  <g transform="translate(${margin.l},${H - 40})">
+    <line x1="0" y1="0" x2="${barPx.toFixed(1)}" y2="0" stroke="#23231f" stroke-width="1.2"/>
+    <line x1="0" y1="-4" x2="0" y2="4" stroke="#23231f" stroke-width="1.2"/>
+    <line x1="${barPx.toFixed(1)}" y1="-4" x2="${barPx.toFixed(1)}" y2="4" stroke="#23231f" stroke-width="1.2"/>
+    <text x="${(barPx / 2).toFixed(1)}" y="-8" text-anchor="middle" font-size="10" fill="#23231f">${scaleBarLen} m</text>
+  </g>
+  ${zones.map((z, i) => `<g transform="translate(${margin.l + i * 128},${H - 16})"><rect x="0" y="-8" width="10" height="10" fill="${z.color}" stroke="#3c3c36" stroke-width="0.5"/><text x="15" y="1" font-size="10" fill="#55554c" font-family="PingFang SC, sans-serif">${escXml(z.label)}</text></g>`).join('')}
+</svg>`;
+}
+
+// 旧版分区只存了 name/label/x/y/w/h/color，没有 id、kind、floors。
+// 直接塞给前端会全部命中 `undefined` 这个键（点击、拖拽、改尺寸都会失灵），
+// 所以读库时统一补齐，并按名称猜一次 kind。
+const KIND_BY_WORD = [
+  [/广场|入口|集散|前场/, 'plaza'],
+  [/庭园|绿地|景观|水|公园|院/, 'landscape'],
+  [/后勤|设备|服务|停车|库房|辅助|门厅|接待/, 'support'],
+  [/道路|交通|车道|步行|流线/, 'circulation'],
+];
+
+function guessKind(label = '') {
+  for (const [re, kind] of KIND_BY_WORD) if (re.test(label)) return kind;
+  return 'volume';
+}
+
+function normalizeZones(list, info = {}) {
+  const used = new Set();
+  const area = Number(info.area) || 0;
+  return (Array.isArray(list) ? list : []).map((z, i) => {
+    const label = String(z.label || z.name || '未命名').slice(0, 30);
+    let id = z.id ? String(z.id) : `z${i + 1}`;
+    while (used.has(id)) id = `${id}-${i + 1}`;
+    used.add(id);
+    const w = clamp(z.w, 1, 100);
+    const h = clamp(z.h, 1, 100);
+    const floors = z.floors === undefined || z.floors === null || z.floors === '' ? 1 : clamp(z.floors, 0, 30);
+    return {
+      id,
+      label,
+      kind: ZONE_KINDS[z.kind] ? z.kind : guessKind(label),
+      weight: Number(z.weight) || 10,
+      floors,
+      note: String(z.note || '').slice(0, 200),
+      color: z.color || PALETTE[i % PALETTE.length],
+      x: clamp(z.x, 0, 100),
+      y: clamp(z.y, 0, 100),
+      w,
+      h,
+      area: z.area ? round(Number(z.area), 1) : round((w * h) / 10000 * area, 1),
+    };
+  });
+}
+
+// 旧分区行没有 site_w/site_d/site_area（这三列是迁移时补的，默认 0），
+// 空着会让比例尺和网格算出 NaN，取项目任务书里的基地条件补一次。
+function fillSite(row) {
+  if (Number(row.site_w) > 0 && Number(row.site_d) > 0) return row;
+  const project = one('SELECT site, brief, site_data FROM projects WHERE id = ?', row.project_id);
+  if (!project) return row;
+  let siteData = {};
+  try { siteData = JSON.parse(project.site_data || '{}'); } catch { siteData = {}; }
+  const info = parseSite({ site: project.site || '', brief: project.brief || '', siteData });
+  return { ...row, site_w: info.width, site_d: info.depth, site_area: info.area };
+}
+
+function hydrate(row) {
+  const filled = fillSite(row);
+  let zones = [];
+  let siteData = {};
+  try { zones = JSON.parse(filled.zones || '[]'); } catch { zones = []; }
+  try { siteData = JSON.parse(filled.site_data || '{}'); } catch { siteData = {}; }
+  const info = {
+    width: Number(filled.site_w) || 0,
+    depth: Number(filled.site_d) || 0,
+    area: Number(filled.site_area) || 0,
+  };
+  const normalized = normalizeZones(zones, info);
+  return {
+    ...filled,
+    zones: normalized,
+    site_data: siteData,
+    zone_count: normalized.length,
+  };
+}
+
+export function listZonings(projectId) {
+  return all('SELECT * FROM zonings WHERE project_id = ? ORDER BY id DESC', projectId).map(hydrate);
+}
+
+export function getZoning(id) {
+  const row = one('SELECT * FROM zonings WHERE id = ?', id);
+  if (!row) throw notFound('分区不存在');
+  const zoning = hydrate(row);
+  // 旧行存的 SVG 是按旧画布画的，和现在拿到的 zones 对不上；
+  // 单条读取时按当前数据重画，保证「导出 SVG」和屏幕上看到的一致。
+  zoning.svg = buildSvg({
+    zones: zoning.zones,
+    info: {
+      width: Number(zoning.site_w) || 80,
+      depth: Number(zoning.site_d) || 60,
+      area: Number(zoning.site_area) || 4800,
+    },
+    title: zoning.name || '功能分区',
+    analysis: zoning.analysis || '',
+  });
+  return zoning;
+}
+
+export async function createZoning(projectId, { site = '', brief = '', siteData = {}, useAI = false, name = '' } = {}) {
+  const info = parseSite({ site, brief, siteData });
+  let base = planZones({ brief, site, siteData });
+
+  let strategy = 'rule';
+  if (useAI) {
+    const aiPlan = await planWithAI({ brief, site, siteData });
+    if (aiPlan) {
+      strategy = 'ai';
+      // 用 AI 的功能构成重建一次布局，几何仍由确定性算法给出
+      const custom = {
+        ...base,
+        zones: base.zones.filter((z) => ['plaza', 'landscape', 'circulation'].includes(z.kind)),
+        analysis: aiPlan.analysis || base.analysis,
+      };
+      const items = [
+        { label: '门厅 / 接待', kind: 'support', weight: 9, floors: 1, note: '与入口广场衔接' },
+        ...aiPlan.programs,
+      ];
+      const entry = custom.zones.find((z) => z.kind === 'plaza');
+      let work = entry ? remainderAfter({ ...entry, edge: info.street }) : { x: 0, y: 0, w: 100, h: 100 };
+      const green = custom.zones.find((z) => z.kind === 'landscape');
+      if (green) work = { x: 0, y: green.h, w: 100, h: work.h - green.h };
+      const placed = sliceRect(work, items, work.w >= work.h ? 'x' : 'y');
+      const rebuilt = custom.zones.filter((z) => z.kind === 'plaza' || z.kind === 'landscape').concat(
+        placed.map((z, i) => ({
+          id: `p${i + 1}`, label: z.label, kind: z.kind === 'support' ? 'support' : 'volume',
+          weight: z.weight, floors: z.floors || 2, note: z.note || '', color: PALETTE[i % PALETTE.length], ...z,
+        })),
+      ).map((z) => ({ ...z, area: round((z.w * z.h) / 10000 * info.area, 1) }));
+      base = { info, zones: rebuilt, analysis: custom.analysis };
+    }
+  }
+
+  const title = name || `${info.width}×${info.depth} m 分区`;
+  const svg = buildSvg({ zones: base.zones, info, title, analysis: base.analysis });
+  const ts = nowIso();
+  const { lastId } = run(
+    `INSERT INTO zonings (project_id, name, analysis, zones, svg, strategy, site_w, site_d, site_area, revision, site_data, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    projectId,
+    title.slice(0, 80),
+    base.analysis,
+    JSON.stringify(base.zones),
+    svg,
+    strategy,
+    info.width,
+    info.depth,
+    info.area,
+    JSON.stringify(siteData || {}),
+    ts,
+    ts,
+  );
+  touchProject(projectId);
+  appendEntry(projectId, {
+    kind: 'zoning',
+    title: strategy === 'ai' ? 'AI 辅助分区' : '生成分区',
+    body: `${base.analysis}\n分区：${base.zones.map((z) => `${z.label}（${z.kind === 'plaza' || z.kind === 'landscape' ? '开放空间' : `${z.floors}F`}）`).join('、')}`,
+    refType: 'zoning',
+    refId: lastId,
+  });
+  return getZoning(lastId);
+}
+
+export function updateZoning(id, patch) {
+  const current = getZoning(id);
+  const zones = Array.isArray(patch.zones) ? patch.zones : current.zones;
+  const info = {
+    width: Number(patch.site_w) || current.site_w || 80,
+    depth: Number(patch.site_d) || current.site_d || 60,
+    area: Number(patch.site_area) || current.site_area || 4800,
+    street: current.site_data?.street || 'south',
+  };
+  const normalized = zones.map((z, i) => ({
+    id: z.id || `z${i + 1}`,
+    label: String(z.label || '未命名').slice(0, 30),
+    kind: ZONE_KINDS[z.kind] ? z.kind : 'volume',
+    x: clamp(z.x, 0, 100),
+    y: clamp(z.y, 0, 100),
+    w: clamp(z.w, 1, 100),
+    h: clamp(z.h, 1, 100),
+    floors: clamp(z.floors, 0, 30),
+    note: String(z.note || '').slice(0, 200),
+    color: z.color || PALETTE[i % PALETTE.length],
+    area: round((clamp(z.w, 0, 100) * clamp(z.h, 0, 100)) / 10000 * info.area, 1),
+  }));
+  const title = patch.name !== undefined ? String(patch.name).slice(0, 80) : current.name;
+  const analysis = patch.analysis !== undefined ? String(patch.analysis).slice(0, 2000) : current.analysis;
+  const svg = buildSvg({ zones: normalized, info, title, analysis });
+  run(
+    `UPDATE zonings SET name = ?, analysis = ?, zones = ?, svg = ?, revision = ?, updated_at = ? WHERE id = ?`,
+    title,
+    analysis,
+    JSON.stringify(normalized),
+    svg,
+    (Number(current.revision) || 1) + 1,
+    nowIso(),
+    id,
+  );
+  touchProject(current.project_id);
+  return getZoning(id);
+}
+
+export function deleteZoning(id) {
+  const row = getZoning(id);
+  run('DELETE FROM zonings WHERE id = ?', id);
+  return { ok: true, deleted: row.id };
+}
+
+export function duplicateZoning(id) {
+  const row = getZoning(id);
+  return createZoning(row.project_id, {
+    site: row.site_data?.raw || '',
+    brief: '',
+    siteData: row.site_data,
+    name: `${row.name} 副本`,
+  });
+}

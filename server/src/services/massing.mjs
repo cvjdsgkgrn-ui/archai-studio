@@ -1,0 +1,417 @@
+// 体块：把分区转成可建造的灰盒（OBJ）、轴测图、参数规则。
+// 关键点：体块必须落在分区对应的平面位置上，导出到 SketchUp / Rhino 后不能叠在原点。
+import { all, one, run, touchProject } from '../db.mjs';
+import { HttpError, notFound } from '../http.mjs';
+import { nowIso, clamp, round } from '../util.mjs';
+import { generate, aiStatus } from '../ai.mjs';
+import { appendEntry } from './chain.mjs';
+import { getZoning } from './zoning.mjs';
+
+const LAYERS_BY_LABEL = [
+  { kw: ['剧场', '剧院'], layers: 4 },
+  { kw: ['展厅', '展览'], layers: 2 },
+  { kw: ['阅览', '图书'], layers: 3 },
+  { kw: ['教室', '教学'], layers: 3 },
+  { kw: ['办公', '工作室'], layers: 4 },
+  { kw: ['客房', '民宿'], layers: 3 },
+  { kw: ['住宅', '公寓'], layers: 6 },
+  { kw: ['门厅', '接待'], layers: 1 },
+  { kw: ['咖啡', '餐饮'], layers: 1 },
+  { kw: ['商业'], layers: 2 },
+  { kw: ['多功能', '报告厅'], layers: 2 },
+  { kw: ['排练', '黑匣子'], layers: 2 },
+  { kw: ['后勤', '设备'], layers: 1 },
+];
+
+function defaultLayers(block) {
+  const found = LAYERS_BY_LABEL.find((item) => item.kw.some((k) => block.label.includes(k)));
+  if (found) return found.layers;
+  return block.kind === 'support' ? 2 : 4;
+}
+
+export function siteOf(zoning) {
+  return {
+    width: Number(zoning?.site_w) || 80,
+    depth: Number(zoning?.site_d) || 60,
+    area: Number(zoning?.site_area) || (Number(zoning?.site_w) || 80) * (Number(zoning?.site_d) || 60),
+  };
+}
+
+export function deriveBlocks(zoning, brief = '') {
+  const site = siteOf(zoning);
+  const buildable = (zoning.zones || []).filter((z) => z.kind === 'volume' || z.kind === 'support');
+  const blocks = buildable.map((zone, i) => {
+    // 体块在分区内退让 6%，留出间距，便于读图
+    const inset = 0.06;
+    const w = (zone.w / 100) * site.width * (1 - inset * 2);
+    const d = (zone.h / 100) * site.depth * (1 - inset * 2);
+    const ox = (zone.x / 100) * site.width + (zone.w / 100) * site.width * inset;
+    const oy = (zone.y / 100) * site.depth + (zone.h / 100) * site.depth * inset;
+    const block = {
+      id: zone.id || `b${i + 1}`,
+      zone_id: zone.id || '',
+      label: zone.label,
+      kind: zone.kind,
+      mW: round(w, 1),
+      mD: round(d, 1),
+      ox: round(ox, 1),
+      oy: round(oy, 1),
+      layers: Math.max(1, Number(zone.floors) || defaultLayers(zone)),
+      floorH: 3.6,
+      color: zone.color || '#c3ccd4',
+      note: zone.note || '',
+    };
+    block.mH = round(block.layers * block.floorH, 1);
+    return block;
+  });
+  return { site, blocks };
+}
+
+// 前端可改层数/层高/占地；这里统一夹紧到合理区间，防止导出 0 高或超高层。
+export function normalizeBlocks(blocks, site) {
+  return (Array.isArray(blocks) ? blocks : []).map((b, i) => {
+    const mW = clamp(Number(b.mW) || 6, 2, site.width);
+    const mD = clamp(Number(b.mD) || 6, 2, site.depth);
+    const ox = clamp(Number(b.ox) || 0, 0, Math.max(0, site.width - mW));
+    const oy = clamp(Number(b.oy) || 0, 0, Math.max(0, site.depth - mD));
+    const layers = Math.round(clamp(Number(b.layers) || 1, 1, 40));
+    const floorH = clamp(Number(b.floorH) || 3.6, 2.2, 8);
+    return {
+      id: String(b.id || `b${i + 1}`),
+      zone_id: String(b.zone_id || ''),
+      label: String(b.label || `体块 ${i + 1}`).slice(0, 30),
+      kind: b.kind === 'support' ? 'support' : 'volume',
+      mW: round(mW, 1),
+      mD: round(mD, 1),
+      ox: round(ox, 1),
+      oy: round(oy, 1),
+      layers,
+      floorH: round(floorH, 2),
+      mH: round(layers * floorH, 2),
+      color: String(b.color || '#c3ccd4'),
+      note: String(b.note || '').slice(0, 200),
+    };
+  });
+}
+
+function safeObjName(label) {
+  return String(label || 'block').replace(/\s+/g, '_').replace(/[^\w\u4e00-\u9fa5-]/g, '') || 'block';
+}
+
+// OBJ：原点在基地西南角，+x 向东、+z 向北、+y 向上，单位米。
+export function buildObj(blocks, site, name = 'massing') {
+  const lines = [
+    `# ArchAI Studio · ${name}`,
+    '# 单位：米；原点：基地西南角；+x 向东，+z 向北，+y 向上',
+    `# 基地：${round(site.width, 1)} × ${round(site.depth, 1)} m`,
+    '',
+    'o site_boundary',
+    `v 0 0 0`,
+    `v ${round(site.width, 1)} 0 0`,
+    `v ${round(site.width, 1)} 0 ${round(site.depth, 1)}`,
+    `v 0 0 ${round(site.depth, 1)}`,
+    'l 1 2 3 4 1',
+    '',
+  ];
+  let offset = 4; // 已写入 4 个边界顶点
+  for (const b of blocks) {
+    const x0 = b.ox;
+    const x1 = b.ox + b.mW;
+    const z0 = b.oy;
+    const z1 = b.oy + b.mD;
+    const h = b.mH;
+    const verts = [
+      [x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1],
+      [x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1],
+    ];
+    lines.push(`o ${safeObjName(b.label)}`);
+    for (const [x, y, z] of verts) {
+      lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+    }
+    const faces = [
+      [0, 1, 2, 3], // 底面
+      [4, 7, 6, 5], // 顶面
+      [0, 4, 5, 1], // 南
+      [1, 5, 6, 2], // 东
+      [2, 6, 7, 3], // 北
+      [3, 7, 4, 0], // 西
+    ];
+    for (const f of faces) {
+      lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
+    }
+    offset += 8;
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+const ISO_COS = Math.cos(Math.PI / 6);
+const ISO_SIN = 0.5;
+
+export function projectIso(x, y, z) {
+  return {
+    x: (x - z) * ISO_COS,
+    y: (x + z) * ISO_SIN - y,
+  };
+}
+
+// 轴测图：按 x+z 排序保证遮挡关系正确，画顶面 + 两个侧面。
+export function buildAxo(blocks, site, name = 'massing') {
+  const W = 960;
+  const H = 620;
+  const pad = 70;
+  const cx = site.width / 2;
+  const cz = site.depth / 2;
+  const maxH = Math.max(1, ...blocks.map((b) => b.mH));
+  const project = (x, y, z) => {
+    const p = projectIso(x - cx, y, z - cz);
+    return { x: p.x, y: p.y };
+  };
+
+  // 先算包围盒，再统一缩放
+  const probe = [];
+  for (const b of blocks) {
+    for (const [x, y, z] of [
+      [b.ox, 0, b.oy], [b.ox + b.mW, 0, b.oy], [b.ox, 0, b.oy + b.mD], [b.ox + b.mW, 0, b.oy + b.mD],
+      [b.ox, b.mH, b.oy], [b.ox + b.mW, b.mH, b.oy], [b.ox, b.mH, b.oy + b.mD], [b.ox + b.mW, b.mH, b.oy + b.mD],
+    ]) probe.push(project(x, y, z));
+  }
+  for (const [x, z] of [[0, 0], [site.width, 0], [0, site.depth], [site.width, site.depth]]) probe.push(project(x, 0, z));
+  const minX = Math.min(...probe.map((p) => p.x));
+  const maxX = Math.max(...probe.map((p) => p.x));
+  const minY = Math.min(...probe.map((p) => p.y));
+  const maxY = Math.max(...probe.map((p) => p.y));
+  const scale = Math.min((W - pad * 2) / Math.max(1, maxX - minX), (H - pad * 2) / Math.max(1, maxY - minY));
+  const toScreen = (p) => ({
+    x: pad + (p.x - minX) * scale + ((W - pad * 2) - (maxX - minX) * scale) / 2,
+    y: pad + (p.y - minY) * scale + ((H - pad * 2) - (maxY - minY) * scale) / 2,
+  });
+
+  const ground = [[0, 0], [site.width, 0], [site.width, site.depth], [0, site.depth]]
+    .map(([x, z]) => { const p = toScreen(project(x, 0, z)); return `${p.x.toFixed(1)},${p.y.toFixed(1)}`; })
+    .join(' ');
+
+  const order = [...blocks].sort((a, b) => (a.ox + a.oy) - (b.ox + b.oy));
+  const parts = order.map((b) => {
+    const x0 = b.ox; const x1 = b.ox + b.mW;
+    const z0 = b.oy; const z1 = b.oy + b.mD;
+    const h = b.mH;
+    const pts = (arr) => arr.map(([x, y, z]) => {
+      const p = toScreen(project(x, y, z));
+      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    }).join(' ');
+
+    const top = pts([[x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1]]);
+    const west = pts([[x0, 0, z1], [x0, h, z1], [x0, h, z0], [x0, 0, z0]]);
+    const south = pts([[x0, 0, z0], [x1, 0, z0], [x1, h, z0], [x0, h, z0]]);
+    // 楼层线：每层在立面上画一条细线
+    const floorLines = [];
+    for (let l = 1; l < b.layers; l += 1) {
+      const y = l * b.floorH;
+      const p1 = toScreen(project(x0, y, z0));
+      const p2 = toScreen(project(x1, y, z0));
+      const p3 = toScreen(project(x0, y, z1));
+      floorLines.push(`<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="#5b5b52" stroke-width="0.5" opacity="0.5"/>`);
+      floorLines.push(`<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p3.x.toFixed(1)}" y2="${p3.y.toFixed(1)}" stroke="#5b5b52" stroke-width="0.5" opacity="0.35"/>`);
+    }
+    const anchor = toScreen(project((x0 + x1) / 2, h + 0.4, (z0 + z1) / 2));
+    const big = b.mW * b.mD > (site.width * site.depth) / 90;
+    return `<g>
+      <polygon points="${south}" fill="${b.color}" stroke="#41413a" stroke-width="0.9" opacity="0.92"/>
+      <polygon points="${west}" fill="${shade(b.color, -18)}" stroke="#41413a" stroke-width="0.9" opacity="0.95"/>
+      <polygon points="${top}" fill="${shade(b.color, 16)}" stroke="#41413a" stroke-width="0.9"/>
+      ${floorLines.join('')}
+      ${big ? `<text x="${anchor.x.toFixed(1)}" y="${anchor.y.toFixed(1)}" text-anchor="middle" font-size="11" fill="#23231f" font-family="PingFang SC, sans-serif">${escapeXml(b.label)} · ${b.layers}F</text>` : ''}
+    </g>`;
+  }).join('\n');
+
+  const scaleBar = 10;
+  const barPx = (scaleBar / Math.max(site.width, site.depth)) * Math.max(site.width, site.depth) * scale * ISO_COS;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="体块轴测">
+  <rect width="${W}" height="${H}" fill="#f7f4ec"/>
+  <text x="${pad}" y="34" font-family="Songti SC, Noto Serif CJK SC, serif" font-size="20" fill="#1f1f1b">${escapeXml(name)}</text>
+  <text x="${pad}" y="54" font-family="PingFang SC, sans-serif" font-size="11" fill="#6a6a60">体块轴测 · 基地 ${round(site.width, 1)} × ${round(site.depth, 1)} m · 最高 ${round(maxH, 1)} m · 单位：米</text>
+  <polygon points="${ground}" fill="#e9e4d7" stroke="#b0392b" stroke-width="1" stroke-dasharray="8 4"/>
+  ${parts}
+  <g transform="translate(${pad},${H - 34})">
+    <line x1="0" y1="0" x2="${barPx.toFixed(1)}" y2="0" stroke="#23231f" stroke-width="1.2"/>
+    <text x="${(barPx / 2).toFixed(1)}" y="-6" text-anchor="middle" font-size="10" fill="#23231f">${scaleBar} m</text>
+  </g>
+  </svg>`;
+}
+
+function shade(hex, percent) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '#c3ccd4'));
+  if (!m) return hex;
+  const num = Number.parseInt(m[1], 16);
+  const amt = Math.round(2.55 * percent);
+  const r = clamp(((num >> 16) & 0xff) + amt, 0, 255);
+  const g = clamp(((num >> 8) & 0xff) + amt, 0, 255);
+  const b = clamp((num & 0xff) + amt, 0, 255);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}
+
+function escapeXml(text) {
+  return String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export function buildRules(blocks, site, name = '') {
+  const footprint = blocks.reduce((s, b) => s + b.mW * b.mD, 0);
+  const gfa = blocks.reduce((s, b) => s + b.mW * b.mD * b.layers, 0);
+  const maxHeight = Math.max(0, ...blocks.map((b) => b.mH));
+  const order = [...blocks].sort((a, b) => b.mH - a.mH);
+  return {
+    project: name,
+    unit: 'm',
+    site: { width: round(site.width, 1), depth: round(site.depth, 1), area: round(site.area, 1) },
+    summary: {
+      blocks: blocks.length,
+      footprint: round(footprint, 1),
+      gfa: round(gfa, 1),
+      far: round(gfa / Math.max(1, site.area), 2),
+      density: round(footprint / Math.max(1, site.area), 2),
+      maxHeight: round(maxHeight, 1),
+    },
+    blocks: blocks.map((b) => ({
+      label: b.label,
+      position: { x: b.ox, y: b.oy },
+      size: { w: b.mW, d: b.mD },
+      layers: b.layers,
+      floorHeight: b.floorH,
+      height: b.mH,
+      gfa: round(b.mW * b.mD * b.layers, 1),
+      setback: round(b.mH * 0.1 + 1, 1),
+      note: b.note || '',
+    })),
+    heightOrder: order.map((b) => b.label),
+    tip: order.length > 1
+      ? `以 ${order[0].label} 作为体量统领，${order.slice(1).map((b) => b.label).join('、')} 依次退让；高度落差 ${round(order[0].mH - order[order.length - 1].mH, 1)} m。`
+      : `${order[0]?.label || '体块'} 为唯一体量。`,
+  };
+}
+
+async function inferHeights(blocks, brief) {
+  if (aiStatus().provider === 'mock') return null;
+  const list = blocks.map((b) => `${b.label}（占地 ${b.mW}×${b.mD} m）`).join('、');
+  const data = await generate({
+    task: 'massing',
+    json: true,
+    system: '你是建筑方案设计师，只输出 JSON。',
+    prompt: `为下列体块建议层数与层高，并给一句空间策略。
+体块：${list}
+任务书：${String(brief || '').slice(0, 1000)}
+只返回 JSON：{"blocks":{"体块名":{"layers":数字,"floorH":数字,"note":"..."}}}`,
+  }).catch(() => null);
+  if (!data?.blocks) return null;
+  return data.blocks;
+}
+
+export async function createMassing(projectId, { zoningId = null, blocks = null, name = '', useAI = false, brief = '' } = {}) {
+  const zoning = zoningId ? getZoning(zoningId) : one('SELECT * FROM zonings WHERE project_id = ? ORDER BY id DESC', projectId);
+  if (!zoning) throw new HttpError(400, '还没有分区，请先在「分区」里生成一版');
+  const hydrated = getZoning(zoning.id);
+  const site = siteOf(hydrated);
+
+  let nextBlocks;
+  if (Array.isArray(blocks) && blocks.length) {
+    nextBlocks = normalizeBlocks(blocks, site);
+  } else {
+    nextBlocks = deriveBlocks(hydrated, brief).blocks;
+    if (useAI) {
+      const ai = await inferHeights(nextBlocks, brief);
+      if (ai) {
+        nextBlocks = nextBlocks.map((b) => {
+          const suggestion = ai[b.label];
+          if (!suggestion) return b;
+          const layers = clamp(Number(suggestion.layers) || b.layers, 1, 40);
+          const floorH = clamp(Number(suggestion.floorH) || b.floorH, 2.2, 8);
+          return { ...b, layers, floorH, mH: round(layers * floorH, 2), note: suggestion.note || b.note };
+        });
+      }
+    }
+    nextBlocks = normalizeBlocks(nextBlocks, site);
+  }
+
+  // 只有广场和绿地的分区抬不出体块。早先会静默建出一份 0 体块的记录，
+  // 用户点进去只看到空图，所以这里直接说清楚缺什么。
+  if (!nextBlocks.length) {
+    throw new HttpError(400, '这个分区里没有可建体量（只有广场或绿地），先把主体功能划成建筑体量再生成体块');
+  }
+
+  const modelName = String(name || `${zoning.name || '体块'} 灰盒`).slice(0, 80);
+  const rules = buildRules(nextBlocks, site, modelName);
+  const ts = nowIso();
+  const { lastId } = run(
+    `INSERT INTO massings (project_id, zoning_id, name, blocks, rules, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    projectId,
+    hydrated.id,
+    modelName,
+    JSON.stringify(nextBlocks),
+    JSON.stringify(rules),
+    ts,
+    ts,
+  );
+  touchProject(projectId);
+  appendEntry(projectId, {
+    kind: 'model',
+    title: '生成体块',
+    body: `${modelName}：${nextBlocks.length} 个体块，最高 ${rules.summary.maxHeight} m，估算容积率 ${rules.summary.far}。${rules.tip}`,
+    refType: 'massing',
+    refId: lastId,
+  });
+  return getMassing(lastId);
+}
+
+function hydrate(row) {
+  let blocks = [];
+  let rules = {};
+  try { blocks = JSON.parse(row.blocks || '[]'); } catch { blocks = []; }
+  try { rules = JSON.parse(row.rules || '{}'); } catch { rules = {}; }
+  return { ...row, blocks, rules, total_floor_area: rules?.summary?.gfa || 0 };
+}
+
+export function listMassings(projectId) {
+  return all('SELECT * FROM massings WHERE project_id = ? ORDER BY id DESC', projectId).map(hydrate);
+}
+
+export function getMassing(id) {
+  const row = one('SELECT * FROM massings WHERE id = ?', id);
+  if (!row) throw notFound('体块模型不存在');
+  return hydrate(row);
+}
+
+export function updateMassing(id, patch) {
+  const current = getMassing(id);
+  const zoning = current.zoning_id ? getZoning(current.zoning_id) : null;
+  const site = zoning ? siteOf(zoning) : { width: 80, depth: 60, area: 4800 };
+  const blocks = normalizeBlocks(Array.isArray(patch.blocks) ? patch.blocks : current.blocks, site);
+  const name = patch.name !== undefined ? String(patch.name).slice(0, 80) : current.name;
+  const rules = buildRules(blocks, site, name);
+  run(
+    'UPDATE massings SET name = ?, blocks = ?, rules = ?, updated_at = ? WHERE id = ?',
+    name,
+    JSON.stringify(blocks),
+    JSON.stringify(rules),
+    nowIso(),
+    id,
+  );
+  touchProject(current.project_id);
+  return getMassing(id);
+}
+
+export function deleteMassing(id) {
+  const row = getMassing(id);
+  run('DELETE FROM massings WHERE id = ?', id);
+  return { ok: true, deleted: row.id };
+}
+
+export function massingExports(massing) {
+  const zoning = massing.zoning_id ? getZoning(massing.zoning_id) : null;
+  const site = zoning ? siteOf(zoning) : { width: 80, depth: 60, area: 4800 };
+  return {
+    obj: buildObj(massing.blocks, site, massing.name),
+    axo: buildAxo(massing.blocks, site, massing.name),
+    rules: buildRules(massing.blocks, site, massing.name),
+  };
+}

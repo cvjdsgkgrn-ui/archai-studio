@@ -1,0 +1,289 @@
+// API v1 路由表：这里只做参数校验和调用服务，业务逻辑留在 services/。
+import { config } from './config.mjs';
+import { readBody, readJson, sendFile, downloadResponse, rawResponse, HttpError } from './http.mjs';
+import { Router, intParam } from './router.mjs';
+import { getPublicSettings, updateSettings } from './services/settings.mjs';
+import { aiStatus, testConnection, listGatewayModels } from './ai.mjs';
+import {
+  listProjects, createProject, getProject, updateProject, deleteProject, projectOverview,
+} from './services/projects.mjs';
+import {
+  listCases, getCaseDetail, createCase, createFromUrl, updateCase, removeCase, applyClassification,
+} from './services/cases.mjs';
+import { storyboard, listCaseImages, updateImage, removeImage, ensureImageFile } from './services/images.mjs';
+import { createDebate, listDebates, getDebate, removeDebate, DIMENSIONS } from './services/debate.mjs';
+import {
+  createZoning, listZonings, getZoning, updateZoning, deleteZoning, duplicateZoning, ZONE_KINDS,
+} from './services/zoning.mjs';
+import {
+  createMassing, listMassings, getMassing, updateMassing, deleteMassing, massingExports,
+} from './services/massing.mjs';
+import { STYLE_DIMS, createStyle, listStyles, removeStyle } from './services/style.mjs';
+import { listChain, appendEntry, removeEntry, exportMarkdown, CHAIN_KINDS } from './services/chain.mjs';
+import { listAssets, createAsset, updateAsset, removeAsset, ASSET_KINDS } from './services/assets.mjs';
+import {
+  listAttachments, saveAttachment, removeAttachment, getAttachment, readAttachmentText,
+} from './services/attachments.mjs';
+import { listMemoranda, addMemo, askMemo, updateMemo, removeMemo } from './services/memoranda.mjs';
+import { GROUP_DEFS } from './services/images.mjs';
+import { SHAPE_DIMS, FUNCTION_DIMS } from './services/classifier.mjs';
+import { STAGES } from './stages.mjs';
+
+function ensureProject(id) {
+  return getProject(id);
+}
+
+export function buildRouter(meta) {
+  const r = new Router();
+
+  r.get('/api/v1/health', () => ({
+    ok: true,
+    version: meta.version,
+    uptime: Math.round(process.uptime()),
+    ai: aiStatus(),
+    db: 'sqlite',
+  }));
+
+  r.get('/api/v1/meta', () => ({
+    version: meta.version,
+    stages: STAGES,
+    styleDims: STYLE_DIMS.map(({ key, label }) => ({ key, label })),
+    shapeDims: SHAPE_DIMS.map((d) => d.label),
+    functionDims: FUNCTION_DIMS.map((d) => d.label),
+    zoneKinds: Object.entries(ZONE_KINDS).map(([key, v]) => ({ key, label: v.label })),
+    imageGroups: GROUP_DEFS.map(({ key, label }) => ({ key, label })),
+    chainKinds: CHAIN_KINDS,
+    assetKinds: ASSET_KINDS,
+    debateDimensions: DIMENSIONS,
+  }));
+
+  // ---------- 设置 ----------
+  r.get('/api/v1/settings', () => getPublicSettings());
+  r.put('/api/v1/settings', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return updateSettings(body);
+  });
+  r.post('/api/v1/settings/ai/test', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return testConnection(body);
+  });
+  r.get('/api/v1/gateway/models', () => listGatewayModels());
+
+  // ---------- 项目 ----------
+  r.get('/api/v1/projects', (ctx) => listProjects({ includeArchived: ctx.query.get('archived') === '1' }));
+  r.post('/api/v1/projects', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return createProject(body);
+  });
+  r.get('/api/v1/projects/:id', (ctx) => getProject(intParam(ctx.params.id)));
+  r.patch('/api/v1/projects/:id', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return updateProject(intParam(ctx.params.id), body);
+  });
+  r.delete('/api/v1/projects/:id', (ctx) => deleteProject(intParam(ctx.params.id)));
+  r.get('/api/v1/projects/:id/overview', (ctx) => projectOverview(intParam(ctx.params.id)));
+
+  // ---------- 思维链 ----------
+  r.get('/api/v1/projects/:id/chain', (ctx) => {
+    ensureProject(intParam(ctx.params.id));
+    return { entries: listChain(intParam(ctx.params.id)) };
+  });
+  r.post('/api/v1/projects/:id/chain', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    if (!String(body.body || '').trim()) throw new HttpError(400, '记录内容不能为空');
+    return appendEntry(projectId, body);
+  });
+  r.delete('/api/v1/chain/:id', (ctx) => removeEntry(intParam(ctx.params.id)));
+  r.get('/api/v1/projects/:id/chain/export', (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    const project = ensureProject(projectId);
+    return downloadResponse(exportMarkdown(projectId, project.name), `${project.name}-思维链.md`, 'text/markdown; charset=utf-8');
+  });
+
+  // ---------- 案例 ----------
+  r.get('/api/v1/projects/:id/cases', (ctx) => {
+    ensureProject(intParam(ctx.params.id));
+    return listCases(intParam(ctx.params.id));
+  });
+  r.post('/api/v1/projects/:id/cases', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return createCase(projectId, body);
+  });
+  r.post('/api/v1/projects/:id/cases/fetch', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    const url = String(body.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) throw new HttpError(400, '请输入 http(s) 开头的网页链接');
+    return createFromUrl(projectId, url);
+  });
+  r.get('/api/v1/cases/:id', (ctx) => getCaseDetail(intParam(ctx.params.id)));
+  r.patch('/api/v1/cases/:id', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return updateCase(intParam(ctx.params.id), body);
+  });
+  r.delete('/api/v1/cases/:id', (ctx) => removeCase(intParam(ctx.params.id)));
+  r.post('/api/v1/cases/:id/classify', (ctx) => applyClassification(intParam(ctx.params.id)));
+  r.get('/api/v1/cases/:id/images', (ctx) => listCaseImages(intParam(ctx.params.id)));
+  r.get('/api/v1/cases/:id/storyboard', (ctx) => storyboard(intParam(ctx.params.id)));
+
+  // ---------- 图片 ----------
+  r.patch('/api/v1/images/:id', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return updateImage(intParam(ctx.params.id), body);
+  });
+  r.delete('/api/v1/images/:id', (ctx) => removeImage(intParam(ctx.params.id)));
+  r.get('/api/v1/images/:id/file', async (ctx) => {
+    const image = await ensureImageFile(intParam(ctx.params.id));
+    await sendFile(ctx.res, image.cache_path, { filename: image.alt || 'image' });
+  });
+
+  // ---------- 辩论 ----------
+  r.get('/api/v1/projects/:id/debates', (ctx) => listDebates(intParam(ctx.params.id)));
+  r.post('/api/v1/projects/:id/debates', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return createDebate(projectId, { direction: body.direction, caseIds: body.case_ids });
+  });
+  r.get('/api/v1/debates/:id', (ctx) => getDebate(intParam(ctx.params.id)));
+  r.delete('/api/v1/debates/:id', (ctx) => removeDebate(intParam(ctx.params.id)));
+
+  // ---------- 分区 ----------
+  r.get('/api/v1/projects/:id/zonings', (ctx) => listZonings(intParam(ctx.params.id)));
+  r.post('/api/v1/projects/:id/zonings', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    const project = ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return createZoning(projectId, {
+      site: body.site !== undefined ? body.site : project.site,
+      brief: body.brief !== undefined ? body.brief : project.brief,
+      siteData: body.site_data || project.site_data || {},
+      useAI: Boolean(body.use_ai),
+      name: body.name || '',
+    });
+  });
+  r.get('/api/v1/zonings/:id', (ctx) => getZoning(intParam(ctx.params.id)));
+  r.patch('/api/v1/zonings/:id', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return updateZoning(intParam(ctx.params.id), body);
+  });
+  r.delete('/api/v1/zonings/:id', (ctx) => deleteZoning(intParam(ctx.params.id)));
+  r.post('/api/v1/zonings/:id/duplicate', (ctx) => duplicateZoning(intParam(ctx.params.id)));
+  r.get('/api/v1/zonings/:id/svg', (ctx) => {
+    const zoning = getZoning(intParam(ctx.params.id));
+    return downloadResponse(zoning.svg, `${zoning.name || '分区'}.svg`, 'image/svg+xml; charset=utf-8');
+  });
+
+  // ---------- 体块 ----------
+  r.get('/api/v1/projects/:id/massings', (ctx) => listMassings(intParam(ctx.params.id)));
+  r.post('/api/v1/projects/:id/massings', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    const project = ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return createMassing(projectId, {
+      zoningId: body.zoning_id ? intParam(body.zoning_id, 'zoning_id') : null,
+      blocks: Array.isArray(body.blocks) ? body.blocks : null,
+      name: body.name || '',
+      useAI: Boolean(body.use_ai),
+      brief: project.brief || '',
+    });
+  });
+  r.get('/api/v1/massings/:id', (ctx) => getMassing(intParam(ctx.params.id)));
+  r.patch('/api/v1/massings/:id', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return updateMassing(intParam(ctx.params.id), body);
+  });
+  r.delete('/api/v1/massings/:id', (ctx) => deleteMassing(intParam(ctx.params.id)));
+  r.get('/api/v1/massings/:id/obj', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const out = massingExports(massing);
+    return downloadResponse(out.obj, `${massing.name || 'massing'}.obj`, 'text/plain; charset=utf-8');
+  });
+  r.get('/api/v1/massings/:id/axo', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const out = massingExports(massing);
+    return downloadResponse(out.axo, `${massing.name || 'massing'}-轴测.svg`, 'image/svg+xml; charset=utf-8');
+  });
+  r.get('/api/v1/massings/:id/rules', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const out = massingExports(massing);
+    return downloadResponse(JSON.stringify(out.rules, null, 2), `${massing.name || 'massing'}-规则.json`, 'application/json; charset=utf-8');
+  });
+
+  // ---------- 风格 ----------
+  r.get('/api/v1/projects/:id/styles', (ctx) => listStyles(intParam(ctx.params.id)));
+  r.post('/api/v1/projects/:id/styles', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return createStyle(projectId, { useAI: body.use_ai !== false });
+  });
+  r.delete('/api/v1/styles/:id', (ctx) => removeStyle(intParam(ctx.params.id)));
+
+  // ---------- 素材 ----------
+  r.get('/api/v1/projects/:id/assets', (ctx) => listAssets(intParam(ctx.params.id)));
+  r.post('/api/v1/projects/:id/assets', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return createAsset(projectId, body);
+  });
+  r.patch('/api/v1/assets/:id', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return updateAsset(intParam(ctx.params.id), body);
+  });
+  r.delete('/api/v1/assets/:id', (ctx) => removeAsset(intParam(ctx.params.id)));
+
+  // ---------- 附件（原始字节上传） ----------
+  r.get('/api/v1/projects/:id/attachments', (ctx) => listAttachments(intParam(ctx.params.id)));
+  r.post('/api/v1/projects/:id/attachments', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const rawName = ctx.query.get('name') || decodeURIComponent(String(ctx.req.headers['x-file-name'] || ''));
+    const note = ctx.query.get('note') || '';
+    const buffer = await readBody(ctx.req, config.uploadLimit);
+    return saveAttachment(projectId, {
+      name: rawName,
+      mime: String(ctx.req.headers['content-type'] || ''),
+      buffer,
+      note,
+    });
+  });
+  r.get('/api/v1/attachments/:id/file', async (ctx) => {
+    const row = getAttachment(intParam(ctx.params.id));
+    const download = ctx.query.get('download') === '1';
+    await sendFile(ctx.res, row.file, { download, filename: row.name });
+  });
+  r.get('/api/v1/attachments/:id/text', async (ctx) => {
+    const text = await readAttachmentText(intParam(ctx.params.id));
+    return rawResponse(text, 'text/plain; charset=utf-8');
+  });
+  r.delete('/api/v1/attachments/:id', (ctx) => removeAttachment(intParam(ctx.params.id)));
+
+  // ---------- 备忘录 ----------
+  r.get('/api/v1/projects/:id/memoranda', (ctx) => listMemoranda(intParam(ctx.params.id)));
+  r.post('/api/v1/projects/:id/memoranda', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return addMemo(projectId, body);
+  });
+  r.post('/api/v1/projects/:id/memoranda/ask', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return askMemo(projectId, body);
+  });
+  r.patch('/api/v1/memoranda/:id', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    return updateMemo(intParam(ctx.params.id), body);
+  });
+  r.delete('/api/v1/memoranda/:id', (ctx) => removeMemo(intParam(ctx.params.id)));
+
+  return r;
+}

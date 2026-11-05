@@ -1,0 +1,144 @@
+// 项目仓储：项目是全部产物的根，删除时由外键级联清理。
+import { all, one, normalizeRow, run, touchProject } from '../db.mjs';
+import { HttpError, notFound } from '../http.mjs';
+import { nowIso, parseJson } from '../util.mjs';
+import { listZonings } from './zoning.mjs';
+import { listMassings } from './massing.mjs';
+import { listDebates } from './debate.mjs';
+import { listStyles } from './style.mjs';
+import { chainCount } from './chain.mjs';
+
+function decorate(row) {
+  const p = normalizeRow(row, ['site_data']);
+  return {
+    ...p,
+    site_data: p.site_data && typeof p.site_data === 'object' ? p.site_data : parseJson(p.site_data, {}),
+  };
+}
+
+export function listProjects({ includeArchived = false } = {}) {
+  const where = includeArchived ? '' : 'WHERE COALESCE(archived, 0) = 0';
+  const rows = all(`
+    SELECT p.*,
+      (SELECT COUNT(*) FROM cases c WHERE c.project_id = p.id) AS case_count,
+      (SELECT COUNT(*) FROM zonings z WHERE z.project_id = p.id) AS zoning_count,
+      (SELECT COUNT(*) FROM images i WHERE i.project_id = p.id) AS image_count
+    FROM projects p
+    ${where}
+    ORDER BY COALESCE(p.updated_at, p.created_at) DESC, p.id DESC
+  `);
+  return rows.map(decorate);
+}
+
+export function getProject(id) {
+  const row = one('SELECT * FROM projects WHERE id = ?', id);
+  if (!row) throw notFound('项目不存在');
+  return decorate(row);
+}
+
+export function createProject({ name, brief = '', site = '', siteData = {} }) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) throw new HttpError(400, '项目名称不能为空');
+  if (cleanName.length > 80) throw new HttpError(400, '项目名称不超过 80 字');
+  const ts = nowIso();
+  const { lastId } = run(
+    `INSERT INTO projects (name, brief, site, site_data, status, archived, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'active', 0, ?, ?)`,
+    cleanName,
+    String(brief || '').slice(0, 20000),
+    String(site || '').slice(0, 20000),
+    JSON.stringify(siteData || {}),
+    ts,
+    ts,
+  );
+  return getProject(lastId);
+}
+
+export function updateProject(id, patch) {
+  const current = getProject(id);
+  const name = patch.name !== undefined ? String(patch.name).trim() : current.name;
+  if (!name) throw new HttpError(400, '项目名称不能为空');
+  if (name.length > 80) throw new HttpError(400, '项目名称不超过 80 字');
+  const brief = patch.brief !== undefined ? String(patch.brief).slice(0, 20000) : current.brief;
+  const site = patch.site !== undefined ? String(patch.site).slice(0, 20000) : current.site;
+  let siteData = current.site_data;
+  if (patch.site_data !== undefined) {
+    siteData = patch.site_data && typeof patch.site_data === 'object' ? patch.site_data : {};
+  }
+  const archived = patch.archived !== undefined ? (patch.archived ? 1 : 0) : current.archived ? 1 : 0;
+  const ts = nowIso();
+  run(
+    `UPDATE projects SET name = ?, brief = ?, site = ?, site_data = ?, archived = ?, updated_at = ? WHERE id = ?`,
+    name,
+    brief,
+    site,
+    JSON.stringify(siteData),
+    archived,
+    ts,
+    id,
+  );
+
+  // 任务书发生实质变化时，在思维链留下一条痕迹（相同内容不重复记）。
+  if (patch.brief !== undefined && brief !== current.brief) {
+    run(
+      `INSERT INTO chain_entries (project_id, seq, kind, title, body, created_at)
+       VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM chain_entries WHERE project_id = ?), 'brief', '任务书更新', ?, ?)`,
+      id,
+      id,
+      `任务书更新为：${brief.slice(0, 500) || '（空）'}`,
+      ts,
+    );
+  }
+  return getProject(id);
+}
+
+export function deleteProject(id) {
+  const project = getProject(id);
+  run('DELETE FROM projects WHERE id = ?', id);
+  return { ok: true, deleted: project.id };
+}
+
+export function projectOverview(id) {
+  const project = getProject(id);
+  const counts = one(
+    `SELECT
+      (SELECT COUNT(*) FROM cases WHERE project_id = ?) AS cases,
+      (SELECT COUNT(*) FROM images WHERE project_id = ?) AS images,
+      (SELECT COUNT(*) FROM debates WHERE project_id = ?) AS debates,
+      (SELECT COUNT(*) FROM zonings WHERE project_id = ?) AS zonings,
+      (SELECT COUNT(*) FROM massings WHERE project_id = ?) AS massings,
+      (SELECT COUNT(*) FROM styles WHERE project_id = ?) AS styles,
+      (SELECT COUNT(*) FROM assets WHERE project_id = ?) AS assets,
+      (SELECT COUNT(*) FROM project_attachments WHERE project_id = ?) AS attachments,
+      (SELECT COUNT(*) FROM memoranda WHERE project_id = ?) AS memos`,
+    id, id, id, id, id, id, id, id, id,
+  );
+  const zonings = listZonings(id);
+  const massings = listMassings(id);
+  const debates = listDebates(id);
+  const styles = listStyles(id);
+  return {
+    project,
+    counts: { ...counts, chain: chainCount(id) },
+    latest: {
+      zoning: zonings[0] || null,
+      massing: massings[0] || null,
+      debate: debates[0] || null,
+      style: styles[0] || null,
+    },
+    stages: {
+      brief: Boolean(project.brief.trim()),
+      cases: counts.cases > 0,
+      debate: counts.debates > 0,
+      zoning: counts.zonings > 0,
+      massing: counts.massings > 0,
+      style: counts.styles > 0,
+      chain: chainCount(id) > 0,
+      assets: counts.assets > 0,
+    },
+  };
+}
+
+export function touch(id) {
+  touchProject(id);
+}

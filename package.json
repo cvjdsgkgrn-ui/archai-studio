@@ -1,13 +1,15 @@
 {
   "name": "archai-studio",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "建筑-AI 工作流：案例爬取 · 分类 · 人机辩论 · 区位/红线分析生成功能分区 · 思维链 · 素材积累",
+  "description": "ArchAI Studio — 本地建筑设计的 AI 工作台：任务书 · 案例 · 辩论 · 分区 · 体块 · 风格 · 思维链",
   "type": "module",
   "scripts": {
-    "serve": "node server/src/index.mjs",
-    "start": "node server/src/index.mjs",
-    "test": "node server/src/selfcheck.mjs"
+    "start": "node server/src/main.mjs",
+    "serve": "node server/src/main.mjs",
+    "dev": "node --watch server/src/main.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:watch": "node --test --watch test/*.test.mjs"
   },
   "engines": {
     "node": ">=22"
