@@ -1,0 +1,227 @@
+// 第 5 步：体块。分区抬起成立体，改层数与层高，导出 OBJ 进 SU / Rhino。
+import { api, fileUrl } from '../api.mjs';
+import { $, $$, esc, toast, busy, confirmDialog, fmtDate, num, emptyState } from '../ui.mjs';
+import { navigate } from '../nav.mjs';
+import { drawIso, attachIso } from '../lib/iso.mjs';
+
+let view = { rot: Math.PI / 5.4, zoom: 1 };
+let selectedId = null;
+
+function totals(blocks, siteArea) {
+  const footprint = blocks.reduce((s, b) => s + b.mW * b.mD, 0);
+  const gfa = blocks.reduce((s, b) => s + b.mW * b.mD * b.layers, 0);
+  return {
+    footprint: Math.round(footprint),
+    gfa: Math.round(gfa),
+    far: siteArea ? (gfa / siteArea).toFixed(2) : '—',
+    density: siteArea ? (footprint / siteArea * 100).toFixed(0) : '—',
+    maxH: blocks.reduce((m, b) => Math.max(m, b.mH || 0), 0),
+  };
+}
+
+export async function renderMassing(root, state) {
+  const p = state.project;
+  root.innerHTML = `
+    <div class="page-head">
+      <p class="eyebrow">Stage 05 · Massing</p>
+      <h1>体块</h1>
+      <p class="lede">把分区抬成体块，先确认体量与高度关系。OBJ 的原点在基地西南角，导入 SketchUp / Rhino 后位置是对的。</p>
+    </div>
+    <div id="massing-body"></div>`;
+
+  const body = $('#massing-body');
+  let massings = [];
+  let current = null;
+  let blocks = [];
+  let site = { width: 80, depth: 60, area: 4800 };
+  let dirty = false;
+  let detach = null;
+
+  const siteOfMassing = (m) => {
+    const s = m?.rules?.site;
+    return {
+      width: Number(s?.width) || 80,
+      depth: Number(s?.depth) || 60,
+      area: Number(s?.area) || (Number(s?.width) || 80) * (Number(s?.depth) || 60),
+    };
+  };
+
+  const load = async (id = null) => {
+    try {
+      massings = await api.get(`/projects/${p.id}/massings`);
+    } catch (err) {
+      body.innerHTML = emptyState({ title: '读取失败', body: err.message });
+      return;
+    }
+    if (!massings.length) {
+      body.innerHTML = emptyState({
+        title: '还没有体块',
+        body: state.overview?.counts?.zonings
+          ? '用最新的分区生成一版体块。生成后可以改层数、层高和占地。'
+          : '需要先完成分区，体块才有平面依据。',
+        action: state.overview?.counts?.zonings
+          ? '<button class="btn primary" id="make-first">从最新分区生成</button>'
+          : '<button class="btn" id="to-zoning">先去做分区 →</button>',
+      });
+      const make = $('#make-first');
+      if (make) make.addEventListener('click', () => create());
+      const go = $('#to-zoning');
+      if (go) go.addEventListener('click', () => navigate(`/p/${p.id}/zoning`));
+      return;
+    }
+    const target = massings.find((m) => String(m.id) === String(id)) || massings[0];
+    current = target;
+    blocks = target.blocks.map((b) => ({ ...b }));
+    site = siteOfMassing(target);
+    selectedId = blocks[0]?.id || null;
+    dirty = false;
+    if (detach) { detach(); detach = null; }
+    paint();
+  };
+
+  const create = async () => {
+    try {
+      const created = await api.post(`/projects/${p.id}/massings`, {});
+      toast('体块已生成');
+      await load(created.id);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
+  const paint = () => {
+    const t = totals(blocks, site.area);
+    body.innerHTML = `
+      <div class="massing-layout">
+        <div>
+          <div class="card" style="padding:12px">
+            <div class="massing-canvas-wrap">
+              <canvas id="iso"></canvas>
+              <span class="massing-tip">拖动旋转 · Shift + 滚轮缩放 · 点击选中体块</span>
+            </div>
+          </div>
+          <div class="btn-row" style="margin-top:12px">
+            <button class="btn primary" id="apply">${dirty ? '应用修改 *' : '应用修改'}</button>
+            <button class="btn" id="regen">重算一版</button>
+            <span class="spacer"></span>
+            <a class="btn" href="${fileUrl.massingObj(current.id)}">下载 OBJ</a>
+            <a class="btn" href="${fileUrl.massingAxo(current.id)}">轴测 SVG</a>
+            <a class="btn" href="${fileUrl.massingRules(current.id)}">参数 JSON</a>
+          </div>
+          <p class="faint small" style="margin-top:8px">${esc(current.rules?.tip || '')}</p>
+        </div>
+
+        <aside class="stack">
+          <div class="card">
+            <div class="card-head">
+              <div><h3>${esc(current.name)}</h3><div class="sub">${fmtDate(current.created_at, true)} · 第 ${current.id} 版</div></div>
+              <span class="spacer"></span>
+              <select class="select" id="history" style="width:auto;max-width:130px">
+                ${massings.map((m) => `<option value="${m.id}" ${m.id === current.id ? 'selected' : ''}>第 ${m.id} 版</option>`).join('')}
+              </select>
+            </div>
+            <div class="stats cols-2">
+              <div class="stat"><div class="k">基底面积</div><div class="v" id="t-foot">${t.footprint}<small> m²</small></div></div>
+              <div class="stat"><div class="k">估算建筑面积</div><div class="v" id="t-gfa">${t.gfa}<small> m²</small></div></div>
+              <div class="stat"><div class="k">容积率</div><div class="v" id="t-far">${t.far}</div></div>
+              <div class="stat"><div class="k">最高点</div><div class="v" id="t-h">${num(t.maxH)}<small> m</small></div></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><div><h3>体块参数</h3><div class="sub">改完点「应用修改」，OBJ 会一起重算。</div></div></div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead><tr><th>体块</th><th class="num">层数</th><th class="num">层高</th><th class="num">宽×深</th></tr></thead>
+                <tbody>
+                  ${blocks.map((b, i) => `<tr class="block-row ${b.id === selectedId ? 'is-selected' : ''}" data-row="${b.id}">
+                    <td><span class="swatch" style="display:inline-block;background:${esc(b.color)};margin-right:6px"></span>${esc(b.label)}</td>
+                    <td class="num"><input class="input sm mono" type="number" min="1" max="40" value="${b.layers}" data-b="${i}:layers"></td>
+                    <td class="num"><input class="input sm mono" type="number" min="2.2" max="8" step="0.1" value="${b.floorH}" data-b="${i}:floorH"></td>
+                    <td class="num" style="white-space:nowrap">
+                      <input class="input sm mono" style="width:58px;display:inline-block" type="number" min="2" step="0.5" value="${b.mW}" data-b="${i}:mW">×
+                      <input class="input sm mono" style="width:58px;display:inline-block" type="number" min="2" step="0.5" value="${b.mD}" data-b="${i}:mD">
+                    </td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+            <p class="faint small" style="margin-top:8px">共 ${blocks.length} 个体块 · 位置来自分区，改占地不会移动位置。</p>
+            <div class="btn-row" style="margin-top:12px">
+              <button class="btn ghost sm danger" id="m-del">删除这一版</button>
+            </div>
+          </div>
+        </aside>
+      </div>`;
+
+    const canvas = $('#iso');
+    const stateRef = { site, blocks, view, selectedId };
+    drawIso(canvas, stateRef);
+    detach = attachIso(canvas, () => stateRef, {
+      onSelect(id) {
+        selectedId = id;
+        stateRef.selectedId = id;
+        drawIso(canvas, stateRef);
+        $$('.block-row', body).forEach((r) => r.classList.toggle('is-selected', r.dataset.row === id));
+      },
+    });
+
+    $$('[data-b]', body).forEach((input) => input.addEventListener('input', () => {
+      const [idxRaw, key] = input.dataset.b.split(':');
+      const b = blocks[Number(idxRaw)];
+      if (!b) return;
+      const value = Number(input.value);
+      if (!Number.isFinite(value)) return;
+      if (key === 'layers') b.layers = Math.max(1, Math.min(40, Math.round(value)));
+      else if (key === 'floorH') b.floorH = Math.max(2.2, Math.min(8, value));
+      else if (key === 'mW') b.mW = Math.max(2, Math.min(site.width, value));
+      else if (key === 'mD') b.mD = Math.max(2, Math.min(site.depth, value));
+      b.mH = Math.round(b.layers * b.floorH * 100) / 100;
+      dirty = true;
+      const apply = body.querySelector('#apply');
+      if (apply) apply.textContent = '应用修改 *';
+      const t2 = totals(blocks, site.area);
+      $('#t-foot').innerHTML = `${t2.footprint}<small> m²</small>`;
+      $('#t-gfa').innerHTML = `${t2.gfa}<small> m²</small>`;
+      $('#t-far').textContent = t2.far;
+      $('#t-h').innerHTML = `${num(t2.maxH)}<small> m</small>`;
+      stateRef.blocks = blocks;
+      drawIso(canvas, stateRef);
+    }));
+
+    $('#apply').addEventListener('click', async (e) => {
+      const restore = busy(e.currentTarget, '保存中…');
+      try {
+        const updated = await api.patch(`/massings/${current.id}`, { blocks });
+        current = updated;
+        blocks = updated.blocks.map((b) => ({ ...b }));
+        dirty = false;
+        toast('体块已更新，OBJ 已重算');
+        paint();
+      } catch (err) { toast(err.message, 'error'); restore(); }
+    });
+
+    $('#regen').addEventListener('click', async (e) => {
+      const restore = busy(e.currentTarget, '生成中…');
+      try {
+        const created = await api.post(`/projects/${p.id}/massings`, { zoning_id: current.zoning_id });
+        toast('已按分区重新生成一版');
+        await load(created.id);
+      } catch (err) { toast(err.message, 'error'); restore(); }
+    });
+
+    $('#m-del').addEventListener('click', async () => {
+      const ok = await confirmDialog({ title: `删除「${current.name}」？`, body: '这一版体块与参数会被删除。', confirmText: '删除', danger: true });
+      if (!ok) return;
+      try {
+        await api.del(`/massings/${current.id}`);
+        toast('已删除');
+        await load();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    $('#history').addEventListener('change', (e) => load(e.target.value));
+  };
+
+  await load();
+}
