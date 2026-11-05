@@ -1,130 +1,208 @@
-# 🏛 ArchAI Studio — 建筑-AI 工作流
+# ArchAI Studio
 
-> 本地运行的 AI 辅助建筑设计应用。以**向导式阶段工作台**组织设计推进：**任务书（多格式导入）→ 案例采集（抓图/打标/图组）→ 人机辩论 → 分区草图 → 风格探索 → 思维链 → 素材库**，外加**任意阶段可调出的全局备忘录小册**（AI 可互动），你专注做判断与深化建模。
+本地运行的建筑方案工作台。把「读任务书 → 找案例 → 辩方向 → 排分区 → 立体块 → 校风格 → 回看推导 → 留素材」串成一条可回溯的流水线，AI 只在你按按钮的时候介入，其余计算全部是确定性的、可复现的。
 
-## 核心流程（一图看懂）
+- **零第三方依赖**：只用 Node 内置模块（`node:http` / `node:sqlite` / `node:test`），`git clone` 后 `npm start` 就能跑。
+- **数据不出本机**：所有内容写进一份 SQLite 文件，默认只监听 `127.0.0.1`。
+- **离线可用**：没有配 API Key 时，辩论、分类、备忘会给出明确标注「离线示例」的内容，流程不卡住。
 
-```
-任务书/地块
-    │
-    ▼
-[🏠 工作台·阶段引导]
-  ① 任务书   任务书/设计要求/基地红线 编辑 · 多格式导入（图片/PDF/文档）
-  ② 案例     网页抓取或手动录入 → 真实 AI 自动分类 + 抓正文图
-              → 离线图管线：去重 → 图组故事板（场地/体块/平面/空间/细部）
-  ③ 辩论     AI 从 方案开放性/可行性/公共性/场地文脉 多维正反对峙 → 收敛方向
-  ④ 分区     基于基地/红线 → 功能分区 + SVG 草图骨架（可导出 SVG/PNG）
-  ⑤ 风格     真实 AI 语义维度评分（现代/乡土/参数化/…，混合建筑不拍平）+ AI 建议
-  ⑥ 思维链   每轮推导自动记录，可追溯、可追加、可导出
-  ⑦ 素材     沉淀建模/出图素材，供深化复用
-  ⋮ 备忘录   📝 右下角悬浮小册，任意阶段调出：随手记 + 向 AI 提问，AI 可就备忘给建议
-   ⋮ 建造模型  🔨 分区后一键生成可导入 Unity/Blender/SketchUp 的 3D 灰盒（OBJ + 建造轴测 + 参数化规则）
-```
+---
 
-## 运行
+## 一、八个阶段
 
-> 要求：Node ≥ 22（内置 `node:sqlite`），**零第三方依赖**，开箱即跑。
+阶段定义只有一份（`server/src/stages.mjs`），前端导航和进度都从这里读，不会出现序号对不上的情况。
+
+| # | 阶段 | 做什么 | 产出 |
+|---|---|---|---|
+| 1 | 任务书 | 写项目名、设计任务、基地尺寸/面积/临街面、红线；可上传图片/PDF/文档作附件 | 存库 + 附件按原始字节落盘 |
+| 2 | 案例 | 贴链接抓取，或手动录入；自动提取正文与候选图 | 案例条目 + 图片（按图组归类） |
+| 3 | 辩论 | 提一个想推进的方向，四个维度同时给支持与反对 | 多轮对话 + 收敛结论 + 置信度 |
+| 4 | 分区 | 按基地条件生成功能分区，可拖动、可改尺寸 | 分区方案 + SVG（红线/网格/指北针/比例尺） |
+| 5 | 体块 | 分区 → 米制体块，改层数层高 | 等距轴测 + OBJ + 参数化规则 + 指标统计 |
+| 6 | 风格 | 六维语义打分，确认主调 | 分数 + 雷达图 + 倾向结论 |
+| 7 | 思维链 | 回看整条推导，补笔记，导出 Markdown | 带时间戳的条目流 |
+| 8 | 素材 | 登记要复用的模型、图纸、参考 | 素材清单 |
+
+任意阶段都能调出**备忘录**抽屉（⌘↵ 记一条，⇧⌘↵ 让 AI 结合备忘回答），数据按项目隔离。
+
+### 分区与体块的单位约定
+
+体块导出 OBJ 时统一：
+
+- 原点在基地**西南角**，`+x` 向东，`+z` 向北，`+y` 向上，单位**米**。
+- 一组 `o site_boundary` + `l 1 2 3 4 1` 画出红线，每个体块 8 个顶点、6 个面（含底面），面法线朝外。
+- SketchUp / Rhino / Blender 都能直接读，导入后量出来的尺寸就是真实尺寸。
+
+---
+
+## 二、运行
+
+要求 **Node ≥ 22**（需要内置 `node:sqlite`）。
 
 ```bash
-cd archai-studio
-node server/src/index.mjs       # 启动后端 + 前端（http://localhost:4310）
+npm start          # 启动，默认 http://127.0.0.1:4310
+npm run dev        # 改动自动重启
+npm test           # 42 项测试（单测 + HTTP 集成）
 ```
 
-打开浏览器访问 `http://localhost:4310` 即出现完整 GUI。
+### 环境变量
 
-## 模块结构
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `ARCHAI_HOST` | `127.0.0.1` | 改成 `0.0.0.0` 可局域网访问，启动时会打印警告 |
+| `ARCHAI_PORT` | `4310` | 端口 |
+| `ARCHAI_DATA_DIR` | `server/data` | 数据根目录（库、上传、缓存、备份都在里面） |
+| `ARCHAI_DB` | `<data>/archai.sqlite` | 单独指定库文件 |
+| `ARCHAI_SETTINGS` | `<data>/settings.json` | 单独指定设置文件 |
+| `ARCHAI_JSON_LIMIT` | 2 MB | 普通 JSON 请求体上限 |
+| `ARCHAI_UPLOAD_LIMIT` | 30 MB | 附件上传上限 |
+| `ARCHAI_FETCH_TIMEOUT` | 12000 ms | 抓网页超时 |
+| `ARCHAI_FETCH_MAX_BYTES` | 6 MB | 抓网页响应体上限 |
+| `ARCHAI_IMAGE_MAX_BYTES` | 12 MB | 单张图片缓存上限 |
+
+---
+
+## 三、目录结构
 
 ```
 archai-studio/
 ├─ server/src/
-│  ├─ db.mjs              # SQLite 库（node:sqlite）· 表结构（含 images）
-│  ├─ index.mjs           # HTTP 入口（node:http，零依赖，含静态托管 + 全部 API）
-│  ├─ ai/provider.mjs     # AI Provider 网关（统一接口：mock 桩 / openai 直连 / 本机免费网关）
-│  ├─ crawler/index.mjs   # 案例爬取/清洗/入库
-│  ├─ crawler/presets.mjs # 建站专项预设：ArchDaily/谷德 等正文图与缩略图规则
-│  ├─ images/index.mjs    # 离线图管线：提取→指纹去重→自动打标→图组→故事板
-│  ├─ classifier/         # 案例分类（外形结构 × 功能组织 两维）
-│  ├─ debate/             # 人机辩论（正反推演 → 收敛）
-│  ├─ zoning/             # 区位/红线分析 → 功能分区 + SVG 草图
-│  ├─ modelling/          # 建造模型：分区 → 3D灰盒 OBJ + 建造轴测 + 参数化规则
-│  ├─ style/index.mjs     # 风格探索：真实 AI 语义打分 + AI 建议，落思维链
-│  ├─ settings/index.mjs  # 应用设置读写（server/data/settings.json，默认值合并 + 掩码密钥）
-│  ├─ attachments/        # 任务书多格式附件：base64 写盘 + /uploads 静态托管
-│  ├─ memoranda/          # 全局备忘录小册：随手记 + AI 互动总结建议
-│  ├─ chain/              # 思维链引擎（追加/查询/导出 Markdown）
-│  └─ assets/             # 素材/出图积累库
+│  ├─ main.mjs          进程入口（端口占用提示、SIGINT/SIGTERM 优雅退出）
+│  ├─ app.mjs           createApp()：API 分发 + 静态托管 + SPA 回退 + 统一错误 JSON
+│  ├─ router.mjs        极简路由器（:param、GET/POST/PUT/PATCH/DELETE/HEAD）
+│  ├─ routes.mjs        全部 /api/v1 路由声明
+│  ├─ http.mjs          HttpError、安全头、sendJson/sendFile、readBody/readJson 与上限
+│  ├─ config.mjs        配置与路径集中在这里，其他模块不各读环境变量
+│  ├─ util.mjs          nowIso/round/extractJson/safeFileName/hashHex …
+│  ├─ db.mjs            node:sqlite 连接、PRAGMA user_version 迁移、事务助手
+│  ├─ ai.mjs            OpenAI 兼容调用、连接测试、本机网关、离线 mock
+│  ├─ stages.mjs        八阶段定义（前后端共用）
+│  ├─ security/net.mjs  SSRF 防护：内网段判定 + safeFetch（逐跳复验）
+│  └─ services/
+│     ├─ projects.mjs   项目 CRUD、概览（各阶段完成状态）
+│     ├─ settings.mjs   设置读写；密钥与设置分开存
+│     ├─ chain.mjs      思维链条目（追加/删除/导出 Markdown）
+│     ├─ crawler.mjs    抓取 → 标题/正文/图片候选
+│     ├─ presets.mjs    建站预设（ArchDaily / 谷德 的缩略图排除规则）
+│     ├─ cases.mjs      案例 CRUD、分类入口、喂给 AI 的上下文
+│     ├─ classifier.mjs 案例两维分类（外形 × 功能组织）
+│     ├─ images.mjs     图片提取、指纹去重、自动打标、故事板、本地缓存
+│     ├─ debate.mjs     四维正反推演 → 收敛
+│     ├─ zoning.mjs     基地解析 → 递归二分切分 → 分区 + SVG + 分析
+│     ├─ massing.mjs    分区 → 米制体块 → OBJ / 轴测 / 建造规则
+│     ├─ style.mjs      六维打分（维度只有一份来源）
+│     ├─ assets.mjs     素材库
+│     ├─ attachments.mjs 附件（原始字节上传、sha256、禁止 HTML/SVG）
+│     └─ memoranda.mjs  备忘录 + 向 AI 提问
 ├─ client/
-│  ├─ index.html          # 单页应用骨架（项目 + 向导式阶段工作台 + 设置）
-│  ├─ style.css           # 图纸手绘风样式
-│  └─ app.js              # 前端逻辑（原生 JS，零框架）
+│  ├─ index.html        顶栏 + 阶段导航 + 视图容器 + 抽屉/通知/对话框
+│  ├─ styles.css        硫酸纸 + 红铅笔设计系统，明暗双主题，含打印样式
+│  └─ js/
+│     ├─ app.mjs        路由、状态、顶栏同步
+│     ├─ api.mjs        fetch 封装与下载地址
+│     ├─ ui.mjs         DOM 助手、toast、确认框、格式化
+│     ├─ nav.mjs        hash 路由 #/p/:id/:stage，记住每项目上次阶段
+│     ├─ lib/iso.mjs    Canvas 等距渲染（旋转、缩放、点选拾取）
+│     └─ views/         各阶段视图 + 备忘录 + 设置
+├─ test/                node:test 单测与 HTTP 集成测试
 └─ package.json
 ```
 
-## 图管线（第二轮新增）
+---
 
-抓取案例时默认并行开启**完整离线图管线**：
+## 四、API
 
-1. **提取**：按建站预设从正文提取图片（ArchDaily 精确排除缩略图，其余走通用启发式）
-2. **指纹去重**：基于 URL 去 query 参数计算指纹，同一图多时间戳视为一张，跨案例/会话不重复入库
-3. **自动打底标**：由 `alt + 上下文` 关键词匹配，启发式归入五类图组——`场地图/体块图/平面图/空间图/细部图`，匹配不到归「未归类」
-4. **图组/故事板**：每个案例按图组汇总成故事板视图，可在前端点图查看、手动改图组兜底
+全部在 `/api/v1` 下，返回 JSON；出错时统一是 `{ "error": "..." }` 加对应状态码。
 
-> 局限（如实）：启发式打标依赖 alt/URL 关键词，真实建筑站点 alt 常为版权描述，可能导致较多「未归类」。图组精确识别是视觉模型职责，未来可经 `ai/provider` 原位替换为真实视觉识别；目前**半自动 + 前端手动改图组**保证闭环。
+| 分组 | 端点 |
+|---|---|
+| 运行状态 | `GET /health`、`GET /meta`（阶段、风格维度、枚举） |
+| 设置 | `GET /settings`、`PUT /settings`、`POST /settings/ai/test`、`GET /gateway/models` |
+| 项目 | `GET/POST /projects`、`GET/PATCH/DELETE /projects/:id`、`GET /projects/:id/overview` |
+| 思维链 | `GET/POST /projects/:id/chain`、`DELETE /chain/:id`、`GET /projects/:id/chain/export` |
+| 案例 | `GET/POST /projects/:id/cases`、`POST /projects/:id/cases/fetch`、`GET/PATCH/DELETE /cases/:id`、`POST /cases/:id/classify`、`GET /cases/:id/images`、`GET /cases/:id/storyboard` |
+| 图片 | `PATCH/DELETE /images/:id`、`GET /images/:id/file` |
+| 辩论 | `GET/POST /projects/:id/debates`、`GET/DELETE /debates/:id` |
+| 分区 | `GET/POST /projects/:id/zonings`、`GET/PATCH/DELETE /zonings/:id`、`POST /zonings/:id/duplicate`、`GET /zonings/:id/svg` |
+| 体块 | `GET/POST /projects/:id/massings`、`GET/PATCH/DELETE /massings/:id`、`GET /massings/:id/obj`、`/axo`、`/rules` |
+| 风格 | `GET/POST /projects/:id/styles`、`DELETE /styles/:id` |
+| 素材 | `GET/POST /projects/:id/assets`、`PATCH/DELETE /assets/:id` |
+| 附件 | `GET/POST /projects/:id/attachments`、`GET /attachments/:id/file`、`/text`、`DELETE /attachments/:id` |
+| 备忘 | `GET/POST /projects/:id/memoranda`、`POST /projects/:id/memoranda/ask`、`PATCH/DELETE /memoranda/:id` |
 
-## 第三轮：任务书多格式导入 + 全局备忘录 + 风格探索
+附件上传走原始字节（`POST .../attachments?name=xxx.pdf`，body 直接是文件内容），不经 base64，省内存也省体积。
 
-- **任务书多格式导入**（`attachments/`）：任务书阶段可上传 **图片**（前端即时缩略图预览）/**PDF / 文档 / 文本**，以 base64 零依赖写盘到 `server/data/uploads/` 并经 `/uploads/*` 静态托管预览。
-  - 边界（如实）：纯前端零依赖**不解析 PDF 内部文字**，PDF 作为留档附件记录文件名与类型，文字提取留待接入解析/OCR。
-- **全局备忘录小册**（`memoranda/`）：右下角 📝 悬浮按钮，**任意工作台阶段**可调出浮层；可随手记一条（role=user），也可在浮层**向 AI 提问**，AI 结合当前备忘给建议（写为 role=ai 的互动记录）。数据按项目隔离。
-- **风格探索**（`style/`）：阶段步进器新增第 5 步 **🎨 风格**，按 任务书+案例 文本关键词给 现代简约/乡土在地/参数化/空间营造/温暖人文/绿色低碳 六维评分（归一化 0–10），排序展示 + 倾向结论 + AI 建议，结果**落思维链**可追溯。
+---
 
-## 数据
+## 五、数据与备份
 
-- SQLite 数据库：`server/data/archai.sqlite`（首次启动自动建表）。
-- 数据按「项目」隔离；每个项目自动带一条思维链。
-- 上传附件：`server/data/uploads/`（图片可预览，PDF/文档留档）。
-- 可用 `ARCHAI_DB=/path/to.db` 环境变量指定库位置。
+```
+server/data/
+├─ archai.sqlite        主库（WAL 模式）
+├─ settings.json        非敏感设置（0600）
+├─ secrets.json         API Key（0600，接口只回 hasKey，从不回显明文）
+├─ uploads/             任务书附件
+├─ cache/images/        抓取来的图片本地副本
+└─ backups/             迁移前的自动备份
+```
 
-## AI Provider（增强 mock，设置页可切真实接口）
+- **库结构版本化**：用 `PRAGMA user_version` 标记。升级到 v2 时会先 `wal_checkpoint(TRUNCATE)`，把旧库整份备份到 `backups/`，再建新表、补列、把旧 `thought_chains.entry` 里的 JSON 数组搬进独立的 `chain_entries` 表——旧数据不丢。
+- **密钥与设置分开**：`settings.json` 里只留 `baseUrl` 这类信息，Key 单独进 `secrets.json`。设置接口收到 `"apiKey": "***"` 视为「保持原值」，所以点「测试连接」不会再把你填的 Key 覆盖成星号；传 `null` 或 `""` 才是清除。
+- **备份**：直接拷 `server/data/` 整个目录即可（库是 WAL 模式，停机后再拷最稳）。
 
-所有模块通过 `server/src/ai/provider.mjs` 的统一 `build()` 接口取 AI 能力。`mock` 返回**增强 mock**：按调用类型（signal 前缀）返回拟真占位——辩论(debate)/风格(style)/备忘(memo)——无网络时也有可读输出。`openai` 走 OpenAI 兼容接口直连（DeepSeek / OpenAI / 本地 Ollama 等），baseUrl + apiKey + model 从设置读取；未配置 Key 时自动回退占位，不影响离线使用。
+---
 
-AI 选择与行为偏好可在 **⚙️ 设置页** 调整（实时生效、无需重启）：
-- AI 接入：provider / baseUrl / apiKey / model / temperature / 超时
-- 通用：输出语言
-- 风格：启用的风格探索维度子集
+## 六、安全边界
 
-密钥明文不回显（GET/PUT 均掩码）；也可用环境变量 `ARCHAI_AI_KEY` 覆盖，不落盘。设置保存在 `server/data/settings.json`。
+默认按「本机小工具」设计，边界写清楚：
 
-动手太早想改默认时：删除该文件即回到内置默认（mock、全维度）。
+- **只监听 `127.0.0.1`**。要开给局域网得显式设 `ARCHAI_HOST=0.0.0.0`，且启动日志会警告。没有开放 CORS：不打算给别的站点跨域调用。
+- **抓取有 SSRF 防护**（`security/net.mjs`）：先解析域名，拦截回环、内网、链路本地、`localhost`/`.local`/`.internal`，拒绝带账号密码的 URL 和非 http(s) 协议；重定向手动跟随，每一跳都重新校验；有超时和响应体上限，边读边计数。
+- **请求体有上限**：JSON 2 MB、附件 30 MB，超限返回 413 并关闭连接，不会把内存吃穿。
+- **固定响应头**：`Content-Security-Policy: default-src 'self'`（含 `object-src 'none'`、`base-uri 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: same-origin`。
+- **静态文件限定在 `client/` 内**：路径解析后校验前缀，`../` 出不去。
+- **附件拒绝 HTML/SVG**：这两类可以在浏览器里执行脚本。判断同时看 `Content-Type` **和文件后缀**——只看前者的话，声明成 `application/octet-stream` 就能绕过去，而下载接口是按后缀推 MIME 的。
+- **非图片一律强制下载**：只有图片、PDF、纯文本允许内联渲染，其他类型在 `sendFile` 里被改成 `Content-Disposition: attachment`，并且不暴露服务器真实路径。
+- **图片去重按案例内**：同一张图在不同项目里各自入库，不会被上一项目「占掉」。
 
-### 🆓 本机免费模型（Our Free Model 网关）
+---
 
-安装 DSH 插件 **`dsh-our-free-model`** 后，本机会在 `127.0.0.1:8326` 起一个 OpenAI 兼容网关，撒布 DeepSeek / Kimi / CodeBuddy 等 **180+ 个免费模型**（无需 API Key，免费额度来自匿名通道 + 各账号渠道）。archai-studio 可直接复用这份免费额度：
+## 七、AI 接入
 
-- **设置页 → 🆓 本机免费模型**：自动检测网关与 key，一键拉取模型清单、选用任意免费模型作 AI。
-- 网关 key 只读本机 `~/.dsh/openai-gateway/api-key`（0600），**仅在进程内使用，不回显、不落盘、不外发**。
-- 免费模型多为**推理型**（reasoning 消耗大），已按模型深度自动放大 `max_tokens`（flash 1024 / v4-pro 2048）并兼容 content 为空的回落（reasoning 摘要）。
-- 验证接口：`GET /api/ai-models`（返回模型清单 + 网关 key 状态）；也可在设置页直接测试真实连接。
+设置页可以选三种来源，实时生效，不用重启：
 
-> 边界如实：各渠道的**积分余额**由各平台网页/后台单独管理，网关未开放统一"余额"终结点，因此 archai-studio 以**网关可用模型清单 + 实测连通**来呈现免费额度，不虚构余额。
+1. **离线**（默认）：不联网，辩论/分类/备忘返回标注「离线示例」的内容，结构完整但不是真分析。
+2. **OpenAI 兼容接口**：填 `baseUrl` + `apiKey` + `model`，DeepSeek、OpenAI、本地 Ollama 都是这个协议。`POST /settings/ai/test` 会先试 `/models`，不通再发一次最小对话，两种都失败才报错。
+3. **本机免费模型网关**：装了 `dsh-our-free-model` 插件后，本机 `127.0.0.1:8326` 会起一个 OpenAI 兼容网关。设置页可一键拉模型清单。网关 Key 只从 `~/.dsh/openai-gateway/api-key` 读取，仅在进程内使用，不回显、不落盘、不外发。
 
-## 当前阶段定位
+> 免费网关上的模型多是推理型，`max_tokens` 已按模型自动放大，并兼容 `content` 为空、只有 reasoning 摘要的返回。
 
-**第四轮：设置页 + 真实 AI 接入切换 + 本机免费模型网关（已实现并验证）**。第三轮完成了任务书多格式导入 + 全局备忘录 + 风格探索，并把工作台扩为**七阶段**。第四轮新增 **⚙️ 设置页**（第三个 Tab）：可配置 AI 接入（provider/baseUrl/Key/模型/温度/超时）、输出语言、风格维度；保存即热重建 AI，无需重启。并接入 **Our Free Model 本机网关**：设置页可一键拉取 180+ 免费模型、选用即用（复用 DSH 插件免费额度，网关 key 仅进程内只读、不回显不落盘），免费推理模型兼容处理已就绪。已验证端到端：配置免费模型后，备忘 AI 互动返回高质量真实建筑回答。
+---
 
-后续可迭代方向（按需，非本次范围）：
-- [ ] 接入真实视觉模型，让图组（场地/体块/平面/空间/细部）识别更准，替换启发式打标
-- [ ] 接入真实 DeepSeek/Qwen 模型，让分类、辩论、分区、备忘互动、风格建议更有洞察
-- [ ] 任务书 PDF 内部文字提取（接入 PDF 解析/OCR 后自动读入任务书正文）
-- [ ] 案例库自动去重、跨项目复用与相似推荐
-- [ ] 功能分区 SVG 支持拖拽编辑后回写
-- [ ] 出图：接渲染器生成体块草图 / 分析图
-- [ ] 把思维链导出对接 Obsidian 知识库
-- [ ] 扩充建站预设（有方 / 建筑学院 / EAD 选择器规则经真实抓取核实后加入）
+## 八、已知局限（如实）
 
-## 验证
+- **图片自动分组的准确度有限**：靠 alt / URL 关键词猜「场地图/体块图/平面图/空间图/细部图」，建筑站点的 alt 常是版权描述，会有不少进「未归类」。前端可以手动改组，但没有视觉模型就不装作认得。
+- **PDF 只留档不解析**：附件按原样保存，不做文字抽取。要把 PDF 里的任务书读进正文，得再接解析或 OCR。
+- **分区算法是确定性启发式**：按基地比例、面积、临街面做递归二分切分，保证铺满且不重叠，但它不懂建筑规范，间距、消防、日照都要你自己判断。AI 只在「功能构成」上给建议，几何仍然由算法算，所以同样的输入永远出同样的图。
+- **体块是灰盒**：只有体量，没有开洞、没有结构。它存在的意义是让尺寸和关系可以被验证，以及导进建模软件继续做。
+- **单用户、无鉴权**：没有账号体系，不要暴露到公网。
+
+---
+
+## 九、测试
 
 ```bash
-node server/src/selfcheck.mjs   # 后端自检：项目→案例→分类→辩论→分区→思维链→素材→图片管线→附件→备忘→风格 全链路
+npm test
 ```
+
+42 项，覆盖：
+
+| 文件 | 内容 |
+|---|---|
+| `test/zoning.test.mjs` | 尺寸/面积/临街面解析、铺满不重叠、入口朝街、SVG 内容与转义 |
+| `test/massing.test.mjs` | 体块只来自可建分区、位置不重合、OBJ 顶点为米制且在基地内、六面八点闭合、异常输入夹紧 |
+| `test/crawler.test.mjs` | 实体解码、正文抽取、og:title、图片绝对化与去重 |
+| `test/security.test.mjs` | 内网号段拦截（IPv4/IPv6）、协议与账号密码拒绝、公网放行 |
+| `test/api.test.mjs` | 健康检查、安全头、项目 CRUD、分区、OBJ 坐标、`***` 不覆盖密钥、413、抓本机被拦、附件、备忘、思维链导出、级联删除、404 |
+
+`test/api.test.mjs` 会在临时目录起一个真实 HTTP 服务（`ARCHAI_DATA_DIR` 指向 `/tmp`），跑完即删，不碰你的 `server/data`。
