@@ -1,7 +1,7 @@
 // 项目仓储：项目是全部产物的根，删除时由外键级联清理。
 import { all, one, normalizeRow, run, touchProject } from '../db.mjs';
 import { HttpError, notFound } from '../http.mjs';
-import { nowIso, parseJson } from '../util.mjs';
+import { nowIso, parseJson, asText, isPlainObject } from '../util.mjs';
 import { listZonings } from './zoning.mjs';
 import { listMassings } from './massing.mjs';
 import { listDebates } from './debate.mjs';
@@ -37,6 +37,9 @@ export function getProject(id) {
 }
 
 export function createProject({ name, brief = '', site = '', siteData = {} }) {
+  if (asText(name) === null || asText(brief) === null || asText(site) === null) {
+    throw new HttpError(400, '项目名称、任务书、基地信息都必须是文本');
+  }
   const cleanName = String(name || '').trim();
   if (!cleanName) throw new HttpError(400, '项目名称不能为空');
   if (cleanName.length > 80) throw new HttpError(400, '项目名称不超过 80 字');
@@ -56,6 +59,11 @@ export function createProject({ name, brief = '', site = '', siteData = {} }) {
 
 export function updateProject(id, patch) {
   const current = getProject(id);
+  for (const field of ['name', 'brief', 'site']) {
+    if (patch[field] !== undefined && asText(patch[field]) === null) {
+      throw new HttpError(400, '项目名称、任务书、基地信息都必须是文本');
+    }
+  }
   const name = patch.name !== undefined ? String(patch.name).trim() : current.name;
   if (!name) throw new HttpError(400, '项目名称不能为空');
   if (name.length > 80) throw new HttpError(400, '项目名称不超过 80 字');
@@ -63,7 +71,12 @@ export function updateProject(id, patch) {
   const site = patch.site !== undefined ? String(patch.site).slice(0, 20000) : current.site;
   let siteData = current.site_data;
   if (patch.site_data !== undefined) {
-    siteData = patch.site_data && typeof patch.site_data === 'object' ? patch.site_data : {};
+    // 这里不能默默换成 {}：site_data 存着宽/进深/临街面，静默清空会让分区页
+    // 一打开就是默认 80×60，用户看不出是自己哪一步把数据弄丢的。
+    if (patch.site_data !== null && !isPlainObject(patch.site_data)) {
+      throw new HttpError(400, '基地数据必须是对象');
+    }
+    siteData = patch.site_data || {};
   }
   const archived = patch.archived !== undefined ? (patch.archived ? 1 : 0) : current.archived ? 1 : 0;
   const ts = nowIso();

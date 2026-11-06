@@ -122,6 +122,11 @@ export function getGatewayKey() {
 export function updateSettings(patch) {
   const current = load();
   const allowed = {};
+  // 字符串字段不能原样落盘：传个 [] 或 {} 会写进 settings.json，
+  // 之后 AI 请求体里的 model 变成数组，接口一直 400，而设置页看起来一切正常。
+  const asString = (value, fallback, max = 400) => (
+    typeof value === 'string' ? value.trim().slice(0, max) : fallback
+  );
   if (isPlainObject(patch.ai)) {
     const ai = patch.ai;
     allowed.ai = {};
@@ -131,6 +136,8 @@ export function updateSettings(patch) {
     if (allowed.ai.provider && !['mock', 'openai'].includes(allowed.ai.provider)) {
       allowed.ai.provider = current.ai.provider;
     }
+    if (allowed.ai.baseUrl !== undefined) allowed.ai.baseUrl = asString(allowed.ai.baseUrl, current.ai.baseUrl) || current.ai.baseUrl;
+    if (allowed.ai.model !== undefined) allowed.ai.model = asString(allowed.ai.model, current.ai.model, 120);
     if (allowed.ai.temperature !== undefined) {
       allowed.ai.temperature = Math.min(2, Math.max(0, Number(allowed.ai.temperature) || 0));
     }
@@ -147,16 +154,24 @@ export function updateSettings(patch) {
       if (patch.gateway[key] !== undefined) allowed.gateway[key] = patch.gateway[key];
     }
     if (allowed.gateway.useGatewayKey !== undefined) allowed.gateway.useGatewayKey = Boolean(allowed.gateway.useGatewayKey);
+    if (allowed.gateway.baseUrl !== undefined) allowed.gateway.baseUrl = asString(allowed.gateway.baseUrl, current.gateway.baseUrl) || current.gateway.baseUrl;
+    if (allowed.gateway.model !== undefined) allowed.gateway.model = asString(allowed.gateway.model, current.gateway.model, 120);
   }
   if (isPlainObject(patch.ui)) {
     allowed.ui = {};
     for (const key of ['theme', 'density', 'showGrid']) {
       if (patch.ui[key] !== undefined) allowed.ui[key] = patch.ui[key];
     }
+    for (const key of ['theme', 'density']) {
+      if (allowed.ui[key] !== undefined) allowed.ui[key] = asString(allowed.ui[key], current.ui[key], 20) || current.ui[key];
+    }
+    if (allowed.ui.showGrid !== undefined) allowed.ui.showGrid = Boolean(allowed.ui.showGrid);
   }
   if (isPlainObject(patch.style)) {
     allowed.style = {};
-    if (Array.isArray(patch.style.enabledDims)) allowed.style.enabledDims = patch.style.enabledDims.map(String);
+    if (Array.isArray(patch.style.enabledDims)) {
+      allowed.style.enabledDims = patch.style.enabledDims.filter((d) => typeof d === 'string').slice(0, 20);
+    }
   }
 
   const next = merge(current, allowed);

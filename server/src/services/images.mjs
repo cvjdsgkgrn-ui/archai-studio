@@ -1,6 +1,6 @@
 // 图片管线：提取 → 自动归类 → 按案例去重 → 故事板 → 本地缓存（离线可看）。
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { config, paths } from '../config.mjs';
@@ -189,7 +189,12 @@ export async function cacheImage(id) {
 
 export async function ensureImageFile(id) {
   const image = getImageRow(id);
-  if (image.cache_path) return image;
+  // cache_path 只是一个「曾经缓存过」的标记：缓存目录被手动清空、或换了机器恢复数据库之后，
+  // 路径还在但文件已经不在了。这时按缓存命中直接 sendFile 只会 404，得清掉标记重新下载。
+  if (image.cache_path && existsSync(image.cache_path)) return image;
+  if (image.cache_path) {
+    run("UPDATE images SET cache_path = '', status = 'remote' WHERE id = ?", id);
+  }
   await cacheImage(id);
   return getImageRow(id);
 }

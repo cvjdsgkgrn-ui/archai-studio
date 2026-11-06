@@ -10,15 +10,21 @@ const ENTITY = {
   middot: '·', times: '×',
 };
 
+// 数字实体可以是任意值，`&#x110000;` 这种越界码点会让 String.fromCodePoint 抛
+// RangeError，一个畸形字符就能把整页解析打断。越界与代理区一律退回原样/替换符。
+function fromCodePointSafe(n, fallback) {
+  if (!Number.isInteger(n) || n <= 0 || n > 0x10ffff) return fallback;
+  if (n >= 0xd800 && n <= 0xdfff) return '\ufffd';
+  return String.fromCodePoint(n);
+}
+
 export function decodeEntities(text = '') {
   return String(text).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (full, code) => {
     if (code.startsWith('#x') || code.startsWith('#X')) {
-      const n = Number.parseInt(code.slice(2), 16);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : full;
+      return fromCodePointSafe(Number.parseInt(code.slice(2), 16), full);
     }
     if (code.startsWith('#')) {
-      const n = Number.parseInt(code.slice(1), 10);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : full;
+      return fromCodePointSafe(Number.parseInt(code.slice(1), 10), full);
     }
     return ENTITY[code.toLowerCase()] ?? full;
   });

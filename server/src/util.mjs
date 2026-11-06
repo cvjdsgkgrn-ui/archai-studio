@@ -65,6 +65,15 @@ export function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+// 文本类入参：只接受字符串 / 数字 / 布尔。对象和数组返回 null，
+// 调用方据此回 400——否则 String({}) 会把 "[object Object]" 静默写进库。
+export function asText(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return null;
+}
+
 export function safeFileName(name, fallback = 'file') {
   const base = String(name || '').trim().replace(/^.*[\\/]/, '');
   const cleaned = base.replace(/[^\w.\-\u4e00-\u9fa5]+/g, '_').slice(0, 120);

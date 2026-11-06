@@ -1,5 +1,6 @@
 // 风格探索：维度定义只有这一份，前端通过 /api/v1/meta 读取，避免前后端名称不一致。
 import { all, one, run, touchProject } from '../db.mjs';
+import { notFound } from '../http.mjs';
 import { nowIso, round, clamp, parseJson } from '../util.mjs';
 import { generate, aiStatus } from '../ai.mjs';
 import { appendEntry } from './chain.mjs';
@@ -137,6 +138,8 @@ export async function createStyle(projectId, { useAI = true } = {}) {
 }
 
 export function removeStyle(id) {
+  // 和别的删除接口保持一致：不存在就 404，而不是回一个「成功了」让人以为删掉了什么。
+  if (!one('SELECT id FROM styles WHERE id = ?', id)) throw notFound('风格记录不存在');
   run('DELETE FROM styles WHERE id = ?', id);
   return { ok: true };
 }

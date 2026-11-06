@@ -33,6 +33,18 @@ function ensureProject(id) {
   return getProject(id);
 }
 
+// 文件名走请求头，浏览器会按 RFC 5987 做百分号编码；但头部也可能带裸 `%` 或半截转义，
+// decodeURIComponent 遇到这种会抛 URIError，整个上传变成 500。解不开就按原文用。
+function decodeFileName(raw) {
+  const text = String(raw || '');
+  if (!text) return '';
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 export function buildRouter(meta) {
   const r = new Router();
 
@@ -244,7 +256,7 @@ export function buildRouter(meta) {
   r.post('/api/v1/projects/:id/attachments', async (ctx) => {
     const projectId = intParam(ctx.params.id);
     ensureProject(projectId);
-    const rawName = ctx.query.get('name') || decodeURIComponent(String(ctx.req.headers['x-file-name'] || ''));
+    const rawName = ctx.query.get('name') || decodeFileName(ctx.req.headers['x-file-name']);
     const note = ctx.query.get('note') || '';
     const buffer = await readBody(ctx.req, config.uploadLimit);
     return saveAttachment(projectId, {

@@ -5,7 +5,7 @@ import { HttpError, notFound } from '../http.mjs';
 import { nowIso, clamp, round } from '../util.mjs';
 import { generate, aiStatus } from '../ai.mjs';
 import { appendEntry } from './chain.mjs';
-import { getZoning } from './zoning.mjs';
+import { getZoning, findZoning } from './zoning.mjs';
 
 const LAYERS_BY_LABEL = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -35,6 +35,24 @@ export function siteOf(zoning) {
     depth: Number(zoning?.site_d) || 60,
     area: Number(zoning?.site_area) || (Number(zoning?.site_w) || 80) * (Number(zoning?.site_d) || 60),
   };
+}
+
+// 体块比它的分区活得久：分区删掉之后，基地尺寸只能从生成时写进 rules.site 的那一份里取。
+// 早先这里一律回落到 80×60，结果导出的 OBJ 红线、轴测底图、规则里的容积率全部按假基地算，
+// 和屏幕上（前端读的正是 rules.site）显示的对不上。
+export function siteOfMassing(massing, zoning = undefined) {
+  const zone = zoning !== undefined
+    ? zoning
+    : (massing?.zoning_id ? findZoning(massing.zoning_id) : null);
+  if (zone) return siteOf(zone);
+  const saved = massing?.rules?.site;
+  const width = Number(saved?.width) || 0;
+  const depth = Number(saved?.depth) || 0;
+  if (width > 0 && depth > 0) {
+    const area = Number(saved?.area) || width * depth;
+    return { width, depth, area: area > 0 ? area : width * depth };
+  }
+  return { width: 80, depth: 60, area: 4800 };
 }
 
 export function deriveBlocks(zoning, brief = '') {
@@ -69,29 +87,42 @@ export function deriveBlocks(zoning, brief = '') {
 
 // 前端可改层数/层高/占地；这里统一夹紧到合理区间，防止导出 0 高或超高层。
 export function normalizeBlocks(blocks, site) {
-  return (Array.isArray(blocks) ? blocks : []).map((b, i) => {
-    const mW = clamp(Number(b.mW) || 6, 2, site.width);
-    const mD = clamp(Number(b.mD) || 6, 2, site.depth);
-    const ox = clamp(Number(b.ox) || 0, 0, Math.max(0, site.width - mW));
-    const oy = clamp(Number(b.oy) || 0, 0, Math.max(0, site.depth - mD));
-    const layers = Math.round(clamp(Number(b.layers) || 1, 1, 40));
-    const floorH = clamp(Number(b.floorH) || 3.6, 2.2, 8);
-    return {
-      id: String(b.id || `b${i + 1}`),
-      zone_id: String(b.zone_id || ''),
-      label: String(b.label || `体块 ${i + 1}`).slice(0, 30),
-      kind: b.kind === 'support' ? 'support' : 'volume',
-      mW: round(mW, 1),
-      mD: round(mD, 1),
-      ox: round(ox, 1),
-      oy: round(oy, 1),
-      layers,
-      floorH: round(floorH, 2),
-      mH: round(layers * floorH, 2),
-      color: String(b.color || '#c3ccd4'),
-      note: String(b.note || '').slice(0, 200),
-    };
-  });
+  // 读库/脏入参里可能混进 null，跳过而不是整个接口 500；写入侧由 assertBlocksInput 拦成 400。
+  return (Array.isArray(blocks) ? blocks : [])
+    .filter((b) => b && typeof b === 'object' && !Array.isArray(b))
+    .map((b, i) => {
+      const mW = clamp(Number(b.mW) || 6, 2, site.width);
+      const mD = clamp(Number(b.mD) || 6, 2, site.depth);
+      const ox = clamp(Number(b.ox) || 0, 0, Math.max(0, site.width - mW));
+      const oy = clamp(Number(b.oy) || 0, 0, Math.max(0, site.depth - mD));
+      const layers = Math.round(clamp(Number(b.layers) || 1, 1, 40));
+      const floorH = clamp(Number(b.floorH) || 3.6, 2.2, 8);
+      return {
+        id: String(b.id || `b${i + 1}`),
+        zone_id: String(b.zone_id || ''),
+        label: String(b.label || `体块 ${i + 1}`).slice(0, 30),
+        kind: b.kind === 'support' ? 'support' : 'volume',
+        mW: round(mW, 1),
+        mD: round(mD, 1),
+        ox: round(ox, 1),
+        oy: round(oy, 1),
+        layers,
+        floorH: round(floorH, 2),
+        mH: round(layers * floorH, 2),
+        color: String(b.color || '#c3ccd4'),
+        note: String(b.note || '').slice(0, 200),
+      };
+    });
+}
+
+// 写接口的入参校验：必须是对象数组。混进 null 时归一化会读到 b.mW 直接抛 TypeError，
+// 那会变成 500，而这本该是一次 400。
+function assertBlocksInput(blocks) {
+  if (!Array.isArray(blocks)) throw new HttpError(400, '体块数据必须是数组');
+  if (blocks.some((b) => !b || typeof b !== 'object' || Array.isArray(b))) {
+    throw new HttpError(400, '体块数据里有一项不是有效对象');
+  }
+  if (!blocks.length) throw new HttpError(400, '至少要保留一个体块，否则导出的模型是空的');
 }
 
 function safeObjName(label) {
@@ -226,7 +257,9 @@ export function buildAxo(blocks, site, name = 'massing') {
   }).join('\n');
 
   const scaleBar = 10;
-  const barPx = (scaleBar / Math.max(site.width, site.depth)) * Math.max(site.width, site.depth) * scale * ISO_COS;
+  // 轴测里 +x 在屏幕上被压成 cos30，10 m 的线段投影后只有 8.66 个绘图单位，
+  // 比例尺长度必须按投影长度算，不能再乘一次基地尺寸（那一步会自己约掉）。
+  const barPx = scaleBar * scale * ISO_COS;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="体块轴测">
   <rect width="${W}" height="${H}" fill="#f7f4ec"/>
   <text x="${pad}" y="34" font-family="Songti SC, Noto Serif CJK SC, serif" font-size="20" fill="#1f1f1b">${escapeXml(name)}</text>
@@ -307,16 +340,24 @@ async function inferHeights(blocks, brief) {
 }
 
 export async function createMassing(projectId, { zoningId = null, blocks = null, name = '', useAI = false, brief = '' } = {}) {
-  const zoning = zoningId ? getZoning(zoningId) : one('SELECT * FROM zonings WHERE project_id = ? ORDER BY id DESC', projectId);
+  // 只读一次库：getZoning 已经把 zones 归一化好了，不需要再 hydrate 一遍（那会多画一次 SVG）。
+  let zoning = zoningId ? getZoning(zoningId) : null;
+  if (!zoning) {
+    const row = one('SELECT id FROM zonings WHERE project_id = ? ORDER BY id DESC', projectId);
+    zoning = row ? getZoning(row.id) : null;
+  }
   if (!zoning) throw new HttpError(400, '还没有分区，请先在「分区」里生成一版');
-  const hydrated = getZoning(zoning.id);
-  const site = siteOf(hydrated);
+  if (Number(zoning.project_id) !== Number(projectId)) {
+    throw new HttpError(400, '这个分区属于别的项目，不能在当前项目里生成体块');
+  }
+  const site = siteOf(zoning);
 
   let nextBlocks;
   if (Array.isArray(blocks) && blocks.length) {
+    assertBlocksInput(blocks);
     nextBlocks = normalizeBlocks(blocks, site);
   } else {
-    nextBlocks = deriveBlocks(hydrated, brief).blocks;
+    nextBlocks = deriveBlocks(zoning, brief).blocks;
     if (useAI) {
       const ai = await inferHeights(nextBlocks, brief);
       if (ai) {
@@ -345,7 +386,7 @@ export async function createMassing(projectId, { zoningId = null, blocks = null,
     `INSERT INTO massings (project_id, zoning_id, name, blocks, rules, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
     projectId,
-    hydrated.id,
+    zoning.id,
     modelName,
     JSON.stringify(nextBlocks),
     JSON.stringify(rules),
@@ -383,8 +424,8 @@ export function getMassing(id) {
 
 export function updateMassing(id, patch) {
   const current = getMassing(id);
-  const zoning = current.zoning_id ? getZoning(current.zoning_id) : null;
-  const site = zoning ? siteOf(zoning) : { width: 80, depth: 60, area: 4800 };
+  const site = siteOfMassing(current);
+  if (patch.blocks !== undefined && patch.blocks !== null) assertBlocksInput(patch.blocks);
   const blocks = normalizeBlocks(Array.isArray(patch.blocks) ? patch.blocks : current.blocks, site);
   const name = patch.name !== undefined ? String(patch.name).slice(0, 80) : current.name;
   const rules = buildRules(blocks, site, name);
@@ -407,8 +448,7 @@ export function deleteMassing(id) {
 }
 
 export function massingExports(massing) {
-  const zoning = massing.zoning_id ? getZoning(massing.zoning_id) : null;
-  const site = zoning ? siteOf(zoning) : { width: 80, depth: 60, area: 4800 };
+  const site = siteOfMassing(massing);
   return {
     obj: buildObj(massing.blocks, site, massing.name),
     axo: buildAxo(massing.blocks, site, massing.name),

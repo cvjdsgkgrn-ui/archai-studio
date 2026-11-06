@@ -24,11 +24,14 @@ export function createAsset(projectId, { name, kind = 'image', path = '', url = 
   const cleanName = String(name || '').trim();
   if (!cleanName) throw new HttpError(400, '素材名称不能为空');
   const allowed = ASSET_KINDS.map((k) => k.key);
+  // 和 updateAsset 用同一套判定：不合法的类型直接退回 400，不静默改成「参考资料」，
+  // 否则用户选的值被悄悄换掉，还看不出来。
+  if (!allowed.includes(kind)) throw new HttpError(400, '素材类型不在可选范围内');
   const { lastId } = run(
     `INSERT INTO assets (project_id, name, kind, path, url, note, tags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     projectId,
     cleanName.slice(0, 120),
-    allowed.includes(kind) ? kind : 'reference',
+    kind,
     String(path || '').slice(0, 1000),
     String(url || '').slice(0, 1000),
     String(note || '').slice(0, 600),
@@ -45,16 +48,22 @@ export function updateAsset(id, patch) {
   if (!current) throw notFound('素材不存在');
   const name = patch.name !== undefined ? String(patch.name).trim() : current.name;
   if (!name) throw new HttpError(400, '素材名称不能为空');
+  // 新建时校验过 kind，改的时候也要校验：否则前端选择框会被写进一个不存在的类型，
+  // 列表里这一行的类型标签就变成空白。
+  const allowed = ASSET_KINDS.map((k) => k.key);
+  const kind = patch.kind === undefined ? current.kind : (allowed.includes(patch.kind) ? patch.kind : null);
+  if (!kind) throw new HttpError(400, '素材类型不在可选范围内');
   run(
     `UPDATE assets SET name = ?, kind = ?, path = ?, url = ?, note = ?, tags = ? WHERE id = ?`,
     name.slice(0, 120),
-    patch.kind || current.kind,
+    kind,
     patch.path !== undefined ? String(patch.path).slice(0, 1000) : current.path,
     patch.url !== undefined ? String(patch.url).slice(0, 1000) : current.url,
     patch.note !== undefined ? String(patch.note).slice(0, 600) : current.note,
     JSON.stringify(Array.isArray(patch.tags) ? patch.tags.map(String) : parseJson(current.tags, [])),
     id,
   );
+  touchProject(current.project_id);
   return hydrate(one('SELECT * FROM assets WHERE id = ?', id));
 }
 

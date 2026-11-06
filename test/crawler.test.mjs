@@ -34,6 +34,15 @@ test('解码常见 HTML 实体', () => {
   assert.equal(decodeEntities('&ldquo;引用&rdquo;'), '“引用”');
 });
 
+test('越界码点不会让整页解析崩掉', () => {
+  // String.fromCodePoint(0x110000) 会抛 RangeError，一个畸形实体就能打断抓取
+  assert.equal(decodeEntities('A&#x110000;B'), 'A&#x110000;B');
+  assert.equal(decodeEntities('A&#9999999999;B'), 'A&#9999999999;B');
+  assert.equal(decodeEntities('A&#0;B'), 'A&#0;B');
+  assert.equal(decodeEntities('&#xD800;'), '\ufffd', '代理区码点替换成替换符，不能留半个字符');
+  assert.equal(htmlToText('<p>x&#x110000;y</p>'), 'x&#x110000;y');
+});
+
 test('htmlToText 去标签并保留段落', () => {
   const text = htmlToText('<p>第一段</p><p>第二段</p><script>bad()</script>');
   assert.ok(text.includes('第一段'));

@@ -215,8 +215,29 @@ export async function renderZoning(root, state) {
     selectedZoneId = zones[0]?.id || null;
     history.value = target.id;
     dirty = false;
+    // 输入框跟着「正在编辑的这个分区」走，而不是项目的 site_data：
+    // 否则从历史里切到别的分区、或改过尺寸后刷新，输入框显示的是另一组尺寸，
+    // 一点保存就把这个分区悄悄改回那组值。
+    $('#site-w').value = current.site_w || '';
+    $('#site-d').value = current.site_d || '';
+    $('#site-a').value = '';
+    syncAreaHint();
     paint();
   };
+
+  // 面积留空时由服务端按「宽 × 进深」算；若当前基地不是按宽×进深量出来的（比如 100×50 但红线内 6000 m²），
+  // 就把服务端记着的真实面积当提示，免得用户以为一点保存面积就会变成 5000。
+  function syncAreaHint() {
+    const w = Number($('#site-w').value) || 0;
+    const d = Number($('#site-d').value) || 0;
+    const sameSite = current
+      && Math.abs(w - (Number(current.site_w) || 0)) < 0.01
+      && Math.abs(d - (Number(current.site_d) || 0)) < 0.01;
+    const stored = sameSite ? Number(current.site_area) || 0 : 0;
+    $('#site-a').placeholder = stored > 0 ? String(Math.round(stored)) : w > 0 && d > 0 ? String(Math.round(w * d)) : '自动';
+  }
+  $('#site-w').addEventListener('input', syncAreaHint);
+  $('#site-d').addEventListener('input', syncAreaHint);
 
   const paint = () => {
     if (!current) return;
@@ -234,6 +255,7 @@ export async function renderZoning(root, state) {
           <div class="btn-row" style="margin-top:12px">
             <button class="btn primary" id="save-zone">${dirty ? '保存修改 *' : '保存修改'}</button>
             <button class="btn" id="add-zone">添加分区</button>
+            <button class="btn" id="dup-zoning" title="以当前这份为起点另存一份">复制副本</button>
             <span class="spacer"></span>
             <a class="btn" href="${fileUrl.zoningSvg(current.id)}">导出 SVG</a>
             <button class="btn" id="png">导出 PNG</button>
@@ -397,21 +419,41 @@ export async function renderZoning(root, state) {
       repaint();
     });
 
+    const dup = body.querySelector('#dup-zoning');
+    if (dup) dup.addEventListener('click', async () => {
+      if (dirty) { toast('先保存修改，再复制', 'error'); return; }
+      const restore = busy(dup, '复制中…');
+      try {
+        const copy = await api.post(`/zonings/${current.id}/duplicate`);
+        await load(copy.id);
+        toast('已复制为新副本');
+      } catch (err) {
+        toast(err.message, 'error');
+        restore();
+      }
+    });
+
     const save = body.querySelector('#save-zone');
     if (save) save.addEventListener('click', async () => {
       const restore = busy(save, '保存中…');
       try {
+        const typedArea = Number($('#site-a').value);
         const updated = await api.patch(`/zonings/${current.id}`, {
           zones,
           site_w: Number($('#site-w').value) || current.site_w,
           site_d: Number($('#site-d').value) || current.site_d,
-          site_area: Number($('#site-a').value) || current.site_area,
+          // 留空就不发，交给服务端按宽×进深算；否则改了尺寸却带着旧面积，
+          // 库里会出现「宽 120、面积还是 80 时算的」这种对不上的记录。
+          ...(typedArea > 0 ? { site_area: typedArea } : {}),
         });
         current = updated;
         zones = updated.zones.map((z) => ({ ...z }));
         dirty = false;
-        toast('分区已保存，图纸已重算');
+        // 面积框是「本次显式覆盖」的入口，存完就清空，否则下次改了宽高仍带着这次的旧面积提交。
+        $('#site-a').value = '';
         paint();
+        syncAreaHint();
+        toast('分区已保存，图纸已重算');
       } catch (err) {
         toast(err.message, 'error');
         restore();

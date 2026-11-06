@@ -8,7 +8,7 @@ import path from 'node:path';
 process.env.ARCHAI_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'archai-unit-massing-'));
 
 const {
-  deriveBlocks, normalizeBlocks, buildObj, buildAxo, buildRules,
+  deriveBlocks, normalizeBlocks, buildObj, buildAxo, buildRules, siteOfMassing,
 } = await import('../server/src/services/massing.mjs');
 const { planZones } = await import('../server/src/services/zoning.mjs');
 
@@ -118,4 +118,24 @@ test('轴测图输出合法 SVG', () => {
   assert.match(svg, /^<svg/);
   assert.match(svg, /<\/svg>$/);
   assert.ok(svg.includes('polygon'));
+});
+
+test('分区没了以后，体块仍按生成时的基地尺寸导出', () => {
+  const { blocks, site } = sample();
+  const rules = buildRules(blocks, site, '测试');
+  // 没有 zoning_id 可查（分区已删），只能靠 rules.site
+  const orphan = { id: 1, zoning_id: 999, blocks, rules };
+  const kept = siteOfMassing(orphan);
+  assert.equal(kept.width, site.width, '退回默认 80 宽了，导出的红线会歪');
+  assert.equal(kept.depth, site.depth);
+  assert.equal(kept.area, site.area);
+
+  // 分区还在时以分区为准（用户可能改过基地尺寸）
+  const zoning = { site_w: 100, site_d: 80, site_area: 8000 };
+  const preferred = siteOfMassing(orphan, zoning);
+  assert.equal(preferred.width, 100);
+  assert.equal(preferred.area, 8000);
+
+  // 两条路都没有才用默认值
+  assert.deepEqual(siteOfMassing({ rules: {} }), { width: 80, depth: 60, area: 4800 });
 });

@@ -1,7 +1,7 @@
 // 案例：网页抓取或手动录入，自动分类，正文图片进故事板。
 import { all, one, normalizeRow, run, touchProject } from '../db.mjs';
 import { HttpError, notFound } from '../http.mjs';
-import { nowIso } from '../util.mjs';
+import { nowIso, asText } from '../util.mjs';
 import { classifyCase } from './classifier.mjs';
 import { fetchCase } from './crawler.mjs';
 import { addImage, listCaseImages, storyboard } from './images.mjs';
@@ -39,7 +39,11 @@ export function getCaseDetail(id) {
   return { ...item, images: listCaseImages(id), storyboard: storyboard(id) };
 }
 
-export function createCase(projectId, { title, url = '', content = '', note = '', classify = true }) {
+export async function createCase(projectId, { title, url = '', content = '', note = '', classify = true }) {
+  // 任意一个文本字段传对象都会变成 "[object Object]" 存进库，先在入口挡掉。
+  if ([title, url, content, note].some((v) => asText(v) === null)) {
+    throw new HttpError(400, '案例的标题、链接、正文、备注都必须是文本');
+  }
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle) throw new HttpError(400, '案例标题不能为空');
   const { lastId } = run(
@@ -54,7 +58,9 @@ export function createCase(projectId, { title, url = '', content = '', note = ''
     nowIso(),
   );
   touchProject(projectId);
-  if (classify) applyClassification(lastId);
+  // 之前这里没 await：接口先返回，分类结果晚一步才落库，用户看到的是空分类，
+  // 分类过程抛错时还会变成没人接的 unhandledRejection。
+  if (classify) await applyClassification(lastId).catch(() => {});
   appendEntry(projectId, {
     kind: 'case',
     title: '新增案例',
@@ -91,7 +97,7 @@ export async function createFromUrl(projectId, url) {
     throw new HttpError(400, err.message);
   }
   if (!page.title) throw new HttpError(400, '未能从该页面提取标题');
-  const cas = createCase(projectId, {
+  const cas = await createCase(projectId, {
     title: page.title,
     url: page.url,
     content: page.content,
@@ -120,12 +126,20 @@ export async function createFromUrl(projectId, url) {
 
 export function updateCase(id, patch) {
   const current = getCase(id);
+  for (const field of ['title', 'url', 'content', 'note']) {
+    if (patch[field] !== undefined && asText(patch[field]) === null) {
+      throw new HttpError(400, '案例的标题、链接、正文、备注都必须是文本');
+    }
+  }
   const title = patch.title !== undefined ? String(patch.title).trim() : current.title;
   if (!title) throw new HttpError(400, '案例标题不能为空');
+  const url = patch.url !== undefined ? String(patch.url).slice(0, 1000) : current.url;
   run(
-    `UPDATE cases SET title = ?, url = ?, content = ?, note = ?, category_shape = ?, category_function = ?, tags = ? WHERE id = ?`,
+    `UPDATE cases SET title = ?, url = ?, source = ?, content = ?, note = ?, category_shape = ?, category_function = ?, tags = ? WHERE id = ?`,
     title.slice(0, 200),
-    patch.url !== undefined ? String(patch.url).slice(0, 1000) : current.url,
+    url,
+    // 换了链接，来源域名要跟着变：旧代码只改 url，列表里一直挂着上一个站点的名字
+    sourceOf(url) || current.source,
     patch.content !== undefined ? String(patch.content).slice(0, 20000) : current.content,
     patch.note !== undefined ? String(patch.note).slice(0, 1000) : current.note,
     patch.category_shape !== undefined ? String(patch.category_shape).slice(0, 40) : current.category_shape,

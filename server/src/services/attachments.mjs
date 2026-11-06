@@ -1,7 +1,7 @@
 // 附件：原始字节上传（不走 base64），校验大小与类型，落盘 + 入库。
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { unlink, writeFile } from 'node:fs/promises';
+import { stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { config, paths } from '../config.mjs';
 import { all, one, run, touchProject } from '../db.mjs';
@@ -113,10 +113,17 @@ export async function removeAttachment(id) {
 }
 
 // 文本类附件直接读出内容，供任务书引用。
+// 只放行文本类：早先对任何附件都按 utf8 读，点一个 PDF / 压缩包进来就是一屏乱码，
+// 而且没有读之前先看大小，超大文件会整块读进内存再判断。
 export async function readAttachmentText(id) {
   const row = getAttachment(id);
+  if (row.kind !== 'text' && !TEXT_EXT.has(extOf(row.name))) {
+    throw new HttpError(400, '只有文本类附件（txt / md / csv / json）可以直接读取内容');
+  }
+  const info = await stat(row.file).catch(() => null);
+  if (!info) throw notFound('附件文件已丢失');
+  if (info.size > 2 * 1024 * 1024) throw new HttpError(413, '文本附件超过 2 MB，请下载后查看');
   const { readFile } = await import('node:fs/promises');
   const buf = await readFile(row.file);
-  if (buf.length > 2 * 1024 * 1024) throw new HttpError(413, '文本附件过大');
   return buf.toString('utf8').slice(0, 50000);
 }

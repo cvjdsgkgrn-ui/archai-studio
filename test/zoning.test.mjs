@@ -83,3 +83,16 @@ test('分区名称里的尖括号会被转义', () => {
   assert.ok(!svg.includes('<script>'));
   assert.ok(svg.includes('&lt;script&gt;'));
 });
+
+test('分区多的时候图例不会挤出画布', () => {
+  const plan = planZones({ site: '基地 120×90m，南侧临街，西侧公园', brief: '剧场、展厅、阅览、教室、办公、咖啡' });
+  const zones = plan.zones.map((z) => ({ ...z }));
+  // 补到 10 个：旧版图例固定 128 px 一列，第 8 个开始就跑到 960 宽的画布外面
+  while (zones.length < 10) {
+    zones.push({ ...zones[0], id: `extra${zones.length}`, label: `新增分区${zones.length}` });
+  }
+  const svg = buildSvg({ zones, info: plan.info, title: '图例测试' });
+  const xs = [...svg.matchAll(/translate\(([\d.]+),684\)/g)].map((m) => Number(m[1]));
+  assert.equal(xs.length, zones.length, '图例条目数与分区数不一致');
+  for (const x of xs) assert.ok(x <= 960 - 64, `图例第 ${xs.indexOf(x) + 1} 项 x=${x} 超出画布`);
+});

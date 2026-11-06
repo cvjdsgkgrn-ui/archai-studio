@@ -1,7 +1,7 @@
 // 分区：解析基地条件 → 生成不重叠的功能分区 → 出图（SVG）。
 // 坐标约定：x 自西向东、y 自北向南，均归一化到 0–100；面积按真实基地尺寸换算。
 import { all, one, run, touchProject } from '../db.mjs';
-import { notFound } from '../http.mjs';
+import { HttpError, notFound } from '../http.mjs';
 import { nowIso, clamp, round } from '../util.mjs';
 import { generate, aiStatus } from '../ai.mjs';
 import { appendEntry } from './chain.mjs';
@@ -359,6 +359,13 @@ export function buildSvg({ zones = [], info = {}, title = '功能分区', analys
   const barPx = (scaleBarLen / info.width) * sw;
   const northX = W - margin.r - 18;
   const northY = 46;
+  // 图例按分区数量分摊宽度。固定 128 px 一列时，8 个分区就会把最后一个标签挤出画布右侧，
+  // 导出 SVG 里直接看不到「后勤 / 设备」这类末位项。
+  const legendStep = Math.min(128, (W - margin.l - margin.r) / Math.max(1, zones.length));
+  const legendText = (label) => {
+    const text = String(label ?? '');
+    return text.length > 8 ? `${text.slice(0, 8)}…` : text;
+  };
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escXml(title)}">
   <defs>${hatchDefs}</defs>
@@ -379,7 +386,7 @@ export function buildSvg({ zones = [], info = {}, title = '功能分区', analys
     <line x1="${barPx.toFixed(1)}" y1="-4" x2="${barPx.toFixed(1)}" y2="4" stroke="#23231f" stroke-width="1.2"/>
     <text x="${(barPx / 2).toFixed(1)}" y="-8" text-anchor="middle" font-size="10" fill="#23231f">${scaleBarLen} m</text>
   </g>
-  ${zones.map((z, i) => `<g transform="translate(${margin.l + i * 128},${H - 16})"><rect x="0" y="-8" width="10" height="10" fill="${z.color}" stroke="#3c3c36" stroke-width="0.5"/><text x="15" y="1" font-size="10" fill="#55554c" font-family="PingFang SC, sans-serif">${escXml(z.label)}</text></g>`).join('')}
+  ${zones.map((z, i) => `<g transform="translate(${(margin.l + i * legendStep).toFixed(1)},${H - 16})"><rect x="0" y="-8" width="10" height="10" fill="${z.color || defs[z.kind]?.fill || '#c3ccd4'}" stroke="#3c3c36" stroke-width="0.5"/><text x="15" y="1" font-size="10" fill="#55554c" font-family="PingFang SC, sans-serif">${escXml(legendText(z.label))}</text></g>`).join('')}
 </svg>`;
 }
 
@@ -401,7 +408,10 @@ function guessKind(label = '') {
 function normalizeZones(list, info = {}) {
   const used = new Set();
   const area = Number(info.area) || 0;
-  return (Array.isArray(list) ? list : []).map((z, i) => {
+  // 读库时可能碰到历史脏数据（数组里混进 null），这里跳过而不是整篇 500；
+  // 写入侧由 assertZonesInput 提前拦成 400。
+  const rows = (Array.isArray(list) ? list : []).filter((z) => z && typeof z === 'object' && !Array.isArray(z));
+  return rows.map((z, i) => {
     const label = String(z.label || z.name || '未命名').slice(0, 30);
     let id = z.id ? String(z.id) : `z${i + 1}`;
     while (used.has(id)) id = `${id}-${i + 1}`;
@@ -417,13 +427,26 @@ function normalizeZones(list, info = {}) {
       floors,
       note: String(z.note || '').slice(0, 200),
       color: z.color || PALETTE[i % PALETTE.length],
-      x: clamp(z.x, 0, 100),
-      y: clamp(z.y, 0, 100),
+      // 位置必须跟着尺寸一起夹紧：只夹 x 到 0–100 的话，x=95 宽 40 的分区会画到红线外面，
+      // 而面积却是按 40 宽算的，图纸和数字对不上。
+      x: clamp(z.x, 0, 100 - w),
+      y: clamp(z.y, 0, 100 - h),
       w,
       h,
-      area: z.area ? round(Number(z.area), 1) : round((w * h) / 10000 * area, 1),
+      // 面积是派生量：只要知道基地面积就按 w/h 重算，不采信传进来的 area。
+      // 否则改了基地尺寸后，客户端带回来的旧面积会被原样写库，和图纸比例尺对不上。
+      area: area > 0 ? round((w * h) / 10000 * area, 1) : round(Number(z.area) || 0, 1),
     };
   });
+}
+
+// 写接口的入参校验：必须是对象数组，不能混进 null / 字符串 / 嵌套数组。
+// 不拦的话归一化时读 z.label 会直接抛 TypeError，变成 500。
+function assertZonesInput(zones) {
+  if (!Array.isArray(zones)) throw new HttpError(400, '分区数据必须是数组');
+  if (zones.some((z) => !z || typeof z !== 'object' || Array.isArray(z))) {
+    throw new HttpError(400, '分区数据里有一项不是有效对象');
+  }
 }
 
 // 旧分区行没有 site_w/site_d/site_area（这三列是迁移时补的，默认 0），
@@ -479,6 +502,14 @@ export function getZoning(id) {
     analysis: zoning.analysis || '',
   });
   return zoning;
+}
+
+// 取分区，不存在就返回 null。
+// 存在的理由：体块比它的分区活得久——分区删了体块还在，此时只是拿不到基地尺寸，
+// 不该让「改个名字」「导出 OBJ」这种只读操作直接 404。
+export function findZoning(id) {
+  const row = one('SELECT * FROM zonings WHERE id = ?', id);
+  return row ? hydrate(row) : null;
 }
 
 export async function createZoning(projectId, { site = '', brief = '', siteData = {}, useAI = false, name = '' } = {}) {
@@ -547,35 +578,39 @@ export async function createZoning(projectId, { site = '', brief = '', siteData 
 
 export function updateZoning(id, patch) {
   const current = getZoning(id);
+  if (patch.zones !== undefined) assertZonesInput(patch.zones);
   const zones = Array.isArray(patch.zones) ? patch.zones : current.zones;
+  const nextW = Number(patch.site_w) || 0;
+  const nextD = Number(patch.site_d) || 0;
+  const width = nextW || Number(current.site_w) || 80;
+  const depth = nextD || Number(current.site_d) || 60;
+  // 面积口径：显式给就用；只有宽或进深「真的变了」才按新尺寸重算。
+  // 判据不能只看请求里带没带尺寸——客户端每次保存都会带上当前宽高，
+  // 若按「带了就重算」处理，像 100×50 但实际用地 6000 m² 这种非矩形基地，
+  // 每存一次就被拉回 5000，用户在面积框里填的数悄悄丢了。
+  const resized = (nextW > 0 && nextW !== Number(current.site_w))
+    || (nextD > 0 && nextD !== Number(current.site_d));
+  const area = Number(patch.site_area) || (resized ? 0 : Number(current.site_area)) || round(width * depth, 1);
   const info = {
-    width: Number(patch.site_w) || current.site_w || 80,
-    depth: Number(patch.site_d) || current.site_d || 60,
-    area: Number(patch.site_area) || current.site_area || 4800,
+    width,
+    depth,
+    area,
     street: current.site_data?.street || 'south',
   };
-  const normalized = zones.map((z, i) => ({
-    id: z.id || `z${i + 1}`,
-    label: String(z.label || '未命名').slice(0, 30),
-    kind: ZONE_KINDS[z.kind] ? z.kind : 'volume',
-    x: clamp(z.x, 0, 100),
-    y: clamp(z.y, 0, 100),
-    w: clamp(z.w, 1, 100),
-    h: clamp(z.h, 1, 100),
-    floors: clamp(z.floors, 0, 30),
-    note: String(z.note || '').slice(0, 200),
-    color: z.color || PALETTE[i % PALETTE.length],
-    area: round((clamp(z.w, 0, 100) * clamp(z.h, 0, 100)) / 10000 * info.area, 1),
-  }));
+  // 与 create / 读库走同一套归一化：缺省层数、id 去重、weight 保留都只在 normalizeZones 里定义一次。
+  const normalized = normalizeZones(zones, info);
   const title = patch.name !== undefined ? String(patch.name).slice(0, 80) : current.name;
   const analysis = patch.analysis !== undefined ? String(patch.analysis).slice(0, 2000) : current.analysis;
   const svg = buildSvg({ zones: normalized, info, title, analysis });
   run(
-    `UPDATE zonings SET name = ?, analysis = ?, zones = ?, svg = ?, revision = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE zonings SET name = ?, analysis = ?, zones = ?, svg = ?, site_w = ?, site_d = ?, site_area = ?, revision = ?, updated_at = ? WHERE id = ?`,
     title,
     analysis,
     JSON.stringify(normalized),
     svg,
+    info.width,
+    info.depth,
+    info.area,
     (Number(current.revision) || 1) + 1,
     nowIso(),
     id,
@@ -590,12 +625,43 @@ export function deleteZoning(id) {
   return { ok: true, deleted: row.id };
 }
 
+// 复制是「拷贝当前这份」，不是「按任务书再生成一份」。
+// 早先这里调 createZoning({ brief: '' })，会把用户改过的分区整份丢掉，
+// 换成一堆由通用规则生成的「主体功能 / 辅助空间」。
 export function duplicateZoning(id) {
   const row = getZoning(id);
-  return createZoning(row.project_id, {
-    site: row.site_data?.raw || '',
-    brief: '',
-    siteData: row.site_data,
-    name: `${row.name} 副本`,
+  const zones = Array.isArray(row.zones) ? row.zones : [];
+  const info = {
+    width: Number(row.site_w) || 80,
+    depth: Number(row.site_d) || 60,
+    area: Number(row.site_area) || 80 * 60,
+  };
+  const title = `${row.name || '分区'} 副本`.slice(0, 80);
+  const svg = buildSvg({ zones, info, title, analysis: row.analysis || '' });
+  const ts = nowIso();
+  const { lastId } = run(
+    `INSERT INTO zonings (project_id, name, analysis, zones, svg, strategy, site_w, site_d, site_area, revision, site_data, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    row.project_id,
+    title,
+    row.analysis || '',
+    JSON.stringify(zones),
+    svg,
+    row.strategy || 'rule',
+    info.width,
+    info.depth,
+    info.area,
+    JSON.stringify(row.site_data || {}),
+    ts,
+    ts,
+  );
+  touchProject(row.project_id);
+  appendEntry(row.project_id, {
+    kind: 'zoning',
+    title: '复制分区',
+    body: `从「${row.name}」复制，共 ${zones.length} 个分区`,
+    refType: 'zoning',
+    refId: lastId,
   });
+  return getZoning(lastId);
 }

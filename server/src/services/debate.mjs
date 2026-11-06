@@ -1,7 +1,7 @@
 // 人机辩论：围绕一个设计方向，从四个维度同时给出支持与反对，再收敛。
 import { all, one, run, touchProject } from '../db.mjs';
-import { notFound } from '../http.mjs';
-import { nowIso, clamp, round, parseJson } from '../util.mjs';
+import { notFound, HttpError } from '../http.mjs';
+import { nowIso, clamp, round, parseJson, asText } from '../util.mjs';
 import { generate, aiStatus, resolveAiConfig } from '../ai.mjs';
 import { appendEntry } from './chain.mjs';
 import { casesForContext } from './cases.mjs';
@@ -104,6 +104,7 @@ function offlineResolution(direction) {
 }
 
 export async function createDebate(projectId, { direction = '', caseIds = [] } = {}) {
+  if (asText(direction) === null) throw new HttpError(400, '设计方向必须是文本');
   const dir = String(direction || '').trim().slice(0, 300);
   const cases = casesForContext(projectId, caseIds);
   let rounds;

@@ -1,7 +1,7 @@
 // 备忘录：随手的判断、疑问与 AI 回应，按时间累积，可作为项目上下文。
 import { all, one, run, touchProject } from '../db.mjs';
 import { HttpError, notFound } from '../http.mjs';
-import { nowIso, truncate } from '../util.mjs';
+import { nowIso, truncate, asText } from '../util.mjs';
 import { generate, aiStatus } from '../ai.mjs';
 
 export function listMemoranda(projectId) {
@@ -9,6 +9,7 @@ export function listMemoranda(projectId) {
 }
 
 export function addMemo(projectId, { content, role = 'user', pinned = 0 }) {
+  if (asText(content) === null) throw new HttpError(400, '备忘内容必须是文本');
   const text = String(content || '').trim();
   if (!text) throw new HttpError(400, '备忘内容不能为空');
   if (text.length > 4000) throw new HttpError(400, '单条备忘不超过 4000 字');
