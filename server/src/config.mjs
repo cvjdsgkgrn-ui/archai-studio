@@ -17,7 +17,7 @@ export const config = {
   dbFile: process.env.ARCHAI_DB || '',
   settingsFile: process.env.ARCHAI_SETTINGS || '',
   host: process.env.ARCHAI_HOST || '127.0.0.1',
-  port: intEnv('ARCHAI_PORT', 4310),
+  port: intEnv('ARCHAI_PORT', 4399),
   // 请求体上限：普通 JSON 与附件分开限制
   jsonLimit: intEnv('ARCHAI_JSON_LIMIT', 2 * 1024 * 1024),
   uploadLimit: intEnv('ARCHAI_UPLOAD_LIMIT', 30 * 1024 * 1024),
