@@ -131,7 +131,7 @@ export async function renderBrief(root, state) {
         <div class="card">
           <h3 style="font-size:13px;margin-bottom:10px">阶段进度</h3>
           ${(state.meta?.stages || []).map((s) => `
-            <div class="list-item" style="padding:7px 0;border:0;cursor:default">
+            <div class="list-item" style="padding:7px 0;border:0;cursor:default" title="${esc(s.done || '')}">
               <span class="mono faint" style="width:18px">${String(s.index).padStart(2, '0')}</span>
               <span class="main title" style="font-weight:400">${esc(s.label)}</span>
               ${stages[s.key] ? '<span class="tag green">有</span>' : '<span class="tag">—</span>'}

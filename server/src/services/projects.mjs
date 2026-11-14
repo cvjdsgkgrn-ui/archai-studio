@@ -111,6 +111,21 @@ export function deleteProject(id) {
   return { ok: true, deleted: project.id };
 }
 
+// 每阶段的「完成」口径：改这里等于改全站显示，前端只读 stages 的布尔值。
+// 与 stages.mjs 里的 done 描述一一对应，改动时两边一起改。
+export function stageDone(project, counts) {
+  return {
+    brief: Boolean(String(project.brief || '').trim()),
+    cases: Number(counts.cases) > 0,
+    debate: Number(counts.debates_resolved) > 0,
+    zoning: Number(counts.zonings_filled) > 0,
+    massing: Number(counts.massings_filled) > 0,
+    style: Number(counts.styles_filled) > 0,
+    chain: Number(counts.chain) > 0,
+    assets: Number(counts.assets) > 0,
+  };
+}
+
 export function projectOverview(id) {
   const project = getProject(id);
   const counts = one(
@@ -123,8 +138,12 @@ export function projectOverview(id) {
       (SELECT COUNT(*) FROM styles WHERE project_id = ?) AS styles,
       (SELECT COUNT(*) FROM assets WHERE project_id = ?) AS assets,
       (SELECT COUNT(*) FROM project_attachments WHERE project_id = ?) AS attachments,
-      (SELECT COUNT(*) FROM memoranda WHERE project_id = ?) AS memos`,
-    id, id, id, id, id, id, id, id, id,
+      (SELECT COUNT(*) FROM memoranda WHERE project_id = ?) AS memos,
+      (SELECT COUNT(*) FROM debates WHERE project_id = ? AND TRIM(resolution) != '') AS debates_resolved,
+      (SELECT COUNT(*) FROM zonings WHERE project_id = ? AND TRIM(zones) NOT IN ('', '[]')) AS zonings_filled,
+      (SELECT COUNT(*) FROM massings WHERE project_id = ? AND TRIM(blocks) NOT IN ('', '[]')) AS massings_filled,
+      (SELECT COUNT(*) FROM styles WHERE project_id = ? AND TRIM(dims) NOT IN ('', '[]')) AS styles_filled`,
+    id, id, id, id, id, id, id, id, id, id, id, id, id,
   );
   const zonings = listZonings(id);
   const massings = listMassings(id);
@@ -139,16 +158,7 @@ export function projectOverview(id) {
       debate: debates[0] || null,
       style: styles[0] || null,
     },
-    stages: {
-      brief: Boolean(project.brief.trim()),
-      cases: counts.cases > 0,
-      debate: counts.debates > 0,
-      zoning: counts.zonings > 0,
-      massing: counts.massings > 0,
-      style: counts.styles > 0,
-      chain: chainCount(id) > 0,
-      assets: counts.assets > 0,
-    },
+    stages: stageDone(project, { ...counts, chain: chainCount(id) }),
   };
 }
 
