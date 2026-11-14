@@ -42,7 +42,7 @@
 ```bash
 npm start          # 启动，默认 http://127.0.0.1:4399
 npm run dev        # 改动自动重启
-npm test           # 62 项测试（单测 + HTTP 集成）
+npm test           # 66 项测试（单测 + HTTP 集成）
 ```
 
 ### 环境变量
@@ -195,7 +195,7 @@ server/data/
 npm test
 ```
 
-62 项，覆盖：
+66 项，覆盖：
 
 | 文件 | 项数 | 内容 |
 |---|---|---|
@@ -204,5 +204,6 @@ npm test
 | `test/massing.test.mjs` | 8 | 体块只来自可建分区、位置不重合、OBJ 顶点为米制且在基地内、六面八点闭合、异常输入夹紧 |
 | `test/crawler.test.mjs` | 7 | 实体解码、正文抽取、og:title、图片绝对化与去重 |
 | `test/security.test.mjs` | 8 | 内网号段拦截（IPv4/IPv6）、协议与账号密码拒绝、公网放行 |
+| `test/stages.test.mjs` | 4 | 八阶段完成口径：辩论需收敛结论，分区/体块/风格需实质内容 |
 
 `test/api.test.mjs` 会在临时目录起一个真实 HTTP 服务（`ARCHAI_DATA_DIR` 指向 `/tmp`），跑完即删，不碰你的 `server/data`。
