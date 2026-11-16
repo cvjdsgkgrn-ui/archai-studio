@@ -8,6 +8,7 @@ import { appendEntry } from './chain.mjs';
 import { getZoning, findZoning } from './zoning.mjs';
 import { levelsOf, summarizeLevels, outdoorGround, DEFAULT_SLAB } from './levels.mjs';
 import { constraintHints } from './hints.mjs';
+import { toComponent, componentSummary, listComponentTypes } from './components.mjs';
 
 const LAYERS_BY_LABEL = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -399,6 +400,9 @@ export function buildRules(blocks, site, name = '') {
     })),
     heightOrder: order.map((b) => b.label),
     hints: constraintHints({ site, blocks }),
+    // 构件视角：每个体块映射成一个有类型的构件（type + 类型参数 + 实例参数 + 溯源）。
+    components: blocks.map((block, index) => toComponent(block, index)),
+    componentSummary: componentSummary(blocks),
     areaBasis: '体块 footprint = 分区边界 × 层数；不含出图间距',
     heightBasis: '层高可逐层不同；height = 各层高度之和，floorHeight 为均值',
     levelBasis: '楼面标高相对 ±0.000（OBJ 的 y=0）；地下/半地下按 GB 50352-2019 的「埋深 ÷ 净高」判定，室外地坪取高侧从严',

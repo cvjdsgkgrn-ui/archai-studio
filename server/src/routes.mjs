@@ -19,6 +19,7 @@ import {
   createMassing, listMassings, getMassing, updateMassing, deleteMassing, massingExports,
 } from './services/massing.mjs';
 import { STYLE_DIMS, createStyle, listStyles, removeStyle } from './services/style.mjs';
+import { listComponentTypes } from './services/components.mjs';
 import { listChain, appendEntry, removeEntry, exportMarkdown, CHAIN_KINDS } from './services/chain.mjs';
 import { buildPackageZip } from './services/package.mjs';
 import { listAssets, createAsset, updateAsset, removeAsset, ASSET_KINDS } from './services/assets.mjs';
@@ -64,6 +65,7 @@ export function buildRouter(meta) {
     shapeDims: SHAPE_DIMS.map((d) => d.label),
     functionDims: FUNCTION_DIMS.map((d) => d.label),
     zoneKinds: Object.entries(ZONE_KINDS).map(([key, v]) => ({ key, label: v.label })),
+    componentTypes: listComponentTypes(),
     imageGroups: GROUP_DEFS.map(({ key, label }) => ({ key, label })),
     chainKinds: CHAIN_KINDS,
     assetKinds: ASSET_KINDS,
