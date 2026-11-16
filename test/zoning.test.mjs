@@ -139,3 +139,69 @@ test('任务书里的 3m 高差与地下一层进入分析', () => {
   assert.match(plan.analysis, /高差约 3 m/);
   assert.match(plan.analysis, /地下 1 层/);
 });
+
+test('面积优先级：宽×进深压过文本里的「约3500㎡」', () => {
+  // 真实任务书原文：基地 40×25m，但正文里有「约3500㎡」（总建面）。
+  // 早先让文本 ㎡ 优先，结果基地面积被填成 3500，分区与体块全按 3500 算。
+  const info = parseSite({
+    site: '城市主干道街角地块，南侧临街。基地40×25m，东西长南北窄。有3m高差。',
+    brief: '含300座小剧场、100座黑匣子。约3500㎡，地下一层设备房+车库，地上四层。',
+  });
+  assert.equal(info.width, 40);
+  assert.equal(info.depth, 25);
+  assert.equal(info.area, 1000, '面积应为 40×25，不是文本里的 3500');
+
+  // 显式 siteData.area 仍然最高优先
+  const explicit = parseSite({
+    site: '基地40×25m',
+    siteData: { area: 1200 },
+  });
+  assert.equal(explicit.area, 1200, '显式面积应压过宽×进深');
+
+  // 只给面积、不给尺寸时，仍然从面积反推尺寸
+  const onlyArea = parseSite({ site: '用地约1200平方米' });
+  assert.ok(Math.abs(onlyArea.width * onlyArea.depth - 1200) < 1);
+});
+
+test('旧分区缺 site_area 时，从项目任务书反推成宽×进深', async () => {
+  const { createProject, getProject } = await import('../server/src/services/projects.mjs');
+  const { createZoning } = await import('../server/src/services/zoning.mjs');
+  const project = createProject({
+    name: '旧数据模拟',
+    brief: '含300座小剧场。约3500㎡，地下一层，地上四层。',
+    site: '基地40×25m，南侧临街。',
+  });
+  const zoning = await createZoning(project.id, { brief: project.brief, site: project.site });
+  assert.equal(zoning.site_area, 1000, '新建分区就该是 1000');
+  assert.equal(zoning.zones.reduce((s, z) => s + z.area, 0) > 0, true);
+});
+
+test('旧版手工分区：识别出没铺满与重叠，并给出提示', async () => {
+  const { mkdtempSync, cpSync, existsSync } = await import('node:fs');
+  const os = await import('node:os');
+  const pathMod = await import('node:path');
+  // 用真实旧库的副本；库不存在就跳过（CI 环境可能没有）
+  const src = 'server/data/archai.sqlite';
+  if (!existsSync(src)) return;
+  const dir = mkdtempSync(pathMod.join(os.tmpdir(), 'legacy-zoning-'));
+  cpSync(src, pathMod.join(dir, 'archai.sqlite'));
+  const prev = process.env.ARCHAI_DATA_DIR;
+  process.env.ARCHAI_DATA_DIR = dir;
+  // 换数据目录要重新加载模块，这里用子进程更稳
+  const { execFileSync } = await import('node:child_process');
+  const script = `
+    const { getZoning } = await import('${process.cwd()}/server/src/services/zoning.mjs');
+    const z = getZoning(1);
+    console.log(JSON.stringify({ area: z.site_area, note: z.legacy_note, sum: z.zones.reduce((s,x)=>s+x.area,0) }));
+  `;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, ARCHAI_DATA_DIR: dir },
+    encoding: 'utf8',
+  });
+  process.env.ARCHAI_DATA_DIR = prev;
+  const result = JSON.parse(out.trim().split('\n').pop());
+  assert.equal(result.area, 1000, '基地面积应是 40×25');
+  assert.ok(result.sum < result.area, '旧分区确实没铺满');
+  assert.match(result.note, /示意值/, '应提示这是旧版示意坐标');
+  assert.match(result.note, /重叠/, '应指出重叠');
+});

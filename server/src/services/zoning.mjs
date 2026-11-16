@@ -92,8 +92,13 @@ export function parseSite({ site = '', brief = '', siteData = {} } = {}) {
     depth = depth || Number(dim[2]);
   }
 
+  // 面积优先级：显式 site_data.area > 宽×进深 > 文本里第一个「数字+㎡」。
+  // 早先让文本里的 ㎡ 压过宽×进深，结果「约3500㎡」（总建面）把 40×25=1000㎡
+  // 的基地面积顶掉了——分区与体块全按 3500 算，比没面积更糟。
   const areaMatch = /(\d+(?:\.\d+)?)\s*(?:㎡|m²|m2|平方米|平米)/i.exec(text);
-  let area = Number(siteData.area) || (areaMatch ? Number(areaMatch[1]) : 0);
+  let area = Number(siteData.area) || 0;
+  if (!area && width > 0 && depth > 0) area = width * depth;
+  if (!area && areaMatch) area = Number(areaMatch[1]);
   if ((!width || !depth) && area) {
     // 未给尺寸时按 4:3 推定，保证面积口径可用
     depth = Math.sqrt(area / (4 / 3));
@@ -541,7 +546,30 @@ function hydrate(row) {
     zones: normalized,
     site_data: siteData,
     zone_count: normalized.length,
+    legacy_note: zoneFillNote(normalized, Number(filled.site_area) || 0),
   };
+}
+
+// 旧版手工分区的坐标是示意值（越界、重叠、不铺满），新版算法生成的才铺满。
+// 读出来时判一下，让界面与导出能区分「旧示意图」与「新生成的分区」。
+function zoneFillNote(zones = [], area = 0) {
+  if (!area || !zones.length) return '';
+  const sum = zones.reduce((s, z) => s + (Number(z.area) || 0), 0);
+  const ratio = sum / area;
+  if (ratio > 0.95 && ratio < 1.05) return '';
+  const overlaps = [];
+  for (let i = 0; i < zones.length; i += 1) {
+    for (let j = i + 1; j < zones.length; j += 1) {
+      const a = zones[i];
+      const b = zones[j];
+      if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) {
+        overlaps.push(`${a.label}×${b.label}`);
+      }
+    }
+  }
+  return `旧版手工分区的坐标为示意值：面积合计 ${Math.round(sum)} m² ≈ 基地的 ${Math.round(ratio * 100)}%`
+    + (overlaps.length ? `，且有 ${overlaps.length} 处重叠（${overlaps.slice(0, 3).join('、')}）` : '')
+    + '；新版算法生成的会铺满且不重叠，建议重新生成一版。';
 }
 
 export function listZonings(projectId) {

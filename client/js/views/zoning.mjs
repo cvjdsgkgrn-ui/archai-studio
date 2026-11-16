@@ -262,6 +262,7 @@ export async function renderZoning(root, state) {
             <button class="btn accent" id="to-massing">生成体块 →</button>
           </div>
           <p class="faint small" style="margin-top:8px">${esc(current.analysis || '')}</p>
+          ${current.legacy_note ? `<p class="small" style="margin-top:8px;color:#a8402f">⚠ ${esc(current.legacy_note)}</p>` : ''}
         </div>
         <aside>
           <div class="section-title" style="margin-top:0"><h2>分区清单</h2><span class="count">${zones.length}</span></div>
