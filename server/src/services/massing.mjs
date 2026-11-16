@@ -11,6 +11,7 @@ import { constraintHints } from './hints.mjs';
 import { toComponent, componentSummary, listComponentTypes } from './components.mjs';
 import { attachLevels, normalizeLevels, setLevelElevation } from './levelstore.mjs';
 import { buildProperties, psetsSummary } from './properties.mjs';
+import { buildSection } from './section.mjs';
 
 const LAYERS_BY_LABEL = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -732,6 +733,9 @@ export function massingExports(massing) {
     obj: buildObjPerFloor(massing.blocks, site, massing.name),
     objEnvelope: buildObjEnvelope(massing.blocks, site, massing.name),
     axo: buildAxo(massing.blocks, site, massing.name),
+    // 剖面：两条都出——横剖与纵剖，各自自动选能切到最多体块的切线。
+    section: buildSection(massing.blocks, site, massing.name, { direction: 'ns' }).svg,
+    sectionEw: buildSection(massing.blocks, site, massing.name, { direction: 'ew' }).svg,
     rules: buildRules(massing.blocks, site, massing.name, massing.levels || []),
   };
 }

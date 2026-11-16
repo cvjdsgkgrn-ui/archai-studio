@@ -137,6 +137,7 @@ export async function renderMassing(root, state) {
             <span class="spacer"></span>
             <a class="btn" href="${fileUrl.massingObj(current.id)}" title="逐层出块：每层按实际轮廓，能量退台">下载 OBJ（逐层）</a>
             <a class="btn ghost" href="${fileUrl.massingObjEnvelope(current.id)}" title="整体包络：每块 8 顶点 6 面，丢退台">包络 OBJ</a>
+            <a class="btn" href="${fileUrl.massingSection(current.id)}" title="剖面：切线自动选穿过体块最多的位置">剖面 SVG</a>
             <a class="btn" href="${fileUrl.massingAxo(current.id)}">轴测 SVG</a>
             <a class="btn" href="${fileUrl.massingRules(current.id)}">参数 JSON</a>
           </div>

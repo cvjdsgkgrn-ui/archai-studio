@@ -60,6 +60,7 @@ export const fileUrl = {
   massingObj: (id) => `${BASE}/massings/${id}/obj`,
   massingObjEnvelope: (id) => `${BASE}/massings/${id}/obj?mode=envelope`,
   massingAxo: (id) => `${BASE}/massings/${id}/axo`,
+  massingSection: (id, dir) => `${BASE}/massings/${id}/section${dir ? `?dir=${dir}` : ''}`,
   massingRules: (id) => `${BASE}/massings/${id}/rules`,
   zoningSvg: (id) => `${BASE}/zonings/${id}/svg`,
   chainExport: (projectId) => `${BASE}/projects/${projectId}/chain/export`,

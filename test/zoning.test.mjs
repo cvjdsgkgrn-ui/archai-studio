@@ -207,3 +207,35 @@ test('旧版手工分区：识别出没铺满与重叠，并给出提示', async
   assert.ok(result.sum > 0, '分区面积应有值');
   assert.equal(typeof result.note, 'string');
 });
+
+test('空串 / 纯空白的 site 回退到项目任务书（端到端，走真实 HTTP）', async (t) => {
+  const { mkdtempSync } = await import('node:fs');
+  const os = await import('node:os');
+  const pathMod = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const dir = mkdtempSync(pathMod.join(os.tmpdir(), 'site-fallback-'));
+  const script = `
+    const { startServer } = await import(${JSON.stringify(pathMod.resolve('server/src/app.mjs'))});
+    const s = startServer({ port: 0, host: '127.0.0.1' });
+    await new Promise((r) => s.once('listening', r));
+    const base = 'http://127.0.0.1:' + s.address().port + '/api/v1';
+    const post = async (p, b) => (await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json();
+    const p = await post('/projects', { name: 'x', brief: '含300座小剧场。约3500㎡。', site: '基地 40×25m，南侧临街。' });
+    const out = {};
+    for (const [key, body] of [['none', {}], ['empty', { site: '' }], ['blank', { site: '   ' }], ['explicit', { site: '基地 50×30m' }]]) {
+      const z = await post('/projects/' + p.id + '/zonings', body);
+      out[key] = [z.site_w, z.site_d];
+    }
+    console.log(JSON.stringify(out));
+    s.close();
+  `;
+  const raw = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, ARCHAI_DATA_DIR: dir }, encoding: 'utf8',
+  }).trim().split('\n').pop();
+  const r = JSON.parse(raw);
+
+  assert.deepEqual(r.none, [40, 25], '不传 site 应用项目任务书的 40×25');
+  assert.deepEqual(r.empty, [40, 25], '空串应回退，不落兜底 80×60');
+  assert.deepEqual(r.blank, [40, 25], '纯空白应回退');
+  assert.deepEqual(r.explicit, [50, 30], '显式传入仍应生效');
+});

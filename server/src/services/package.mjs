@@ -119,6 +119,9 @@ function collectPackage(project) {
     files.push({ name: 'model/massing.obj', data: out.obj });
     files.push({ name: 'model/massing-envelope.obj', data: out.objEnvelope });
     files.push({ name: 'model/massing-axo.svg', data: out.axo });
+    // 剖面：横剖与纵剖各一张，切线自动选能切到最多体块的位置。
+    files.push({ name: 'drawings/section-ns.svg', data: out.section });
+    files.push({ name: 'drawings/section-ew.svg', data: out.sectionEw });
     files.push({ name: 'model/rules.json', data: JSON.stringify(out.rules, null, 2) });
     files.push({ name: 'model/blocks.json', data: JSON.stringify(massing.blocks, null, 2) });
     // 属性集：按 IFC 习惯的 Pset_* 命名，带单位；与 rules.json 分工见 ADR-0006。

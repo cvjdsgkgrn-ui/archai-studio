@@ -44,7 +44,7 @@
 ```bash
 npm start          # 启动，默认 http://127.0.0.1:4399
 npm run dev        # 改动自动重启
-npm test           # 152 项测试（单测 + HTTP 集成）
+npm test           # 161 项测试（单测 + HTTP 集成）
 node tools/ui-walk.mjs  # 真实浏览器走查（需临时装 puppeteer，见脚本头注释）
 node tools/rezoning.mjs --dry  # 旧分区重算（--dry 先看，--rollback 回退）
 ```
@@ -100,6 +100,7 @@ archai-studio/
 │     ├─ levelstore.mjs 标高实体与联动（改 Level 整层跟着动）
 │     ├─ properties.mjs 属性集（Pset_* 命名，带单位）
 │     ├─ services-ground.mjs 非机动车落位 / 人防估算 / 坡道提示
+│     ├─ section.mjs 剖面（切线求交、自动选方向、悬空提示）
 │     ├─ style.mjs      六维打分（维度只有一份来源）
 │     ├─ assets.mjs     素材库
 │     ├─ attachments.mjs 附件（原始字节上传、sha256、禁止 HTML/SVG）
@@ -206,7 +207,7 @@ server/data/
 npm test
 ```
 
-152 项，覆盖：
+161 项，覆盖：
 
 | 文件 | 项数 | 内容 |
 |---|---|---|
@@ -226,6 +227,7 @@ npm test
 | `test/images.test.mjs` | 5 | 图片初判带依据、上下文进归类、强特征加权、人工改判留痕、复看统计 |
 | `test/security.test.mjs` | 8 | 内网号段拦截（IPv4/IPv6）、协议与账号密码拒绝、公网放行 |
 | `test/stages.test.mjs` | 4 | 八阶段完成口径：辩论需收敛结论，分区/体块/风格需实质内容 |
+| `test/section.test.mjs` | 8 | 切线求交、缝上只算一块、自动选方向、地面台阶、悬空提示、空切不崩 |
 | `test/rezoning.test.mjs` | 3 | 旧分区重算：试运行不改库、能回退、重算后铺满无重叠 |
 | `test/startup.test.mjs` | 3 | 数据库损坏与目录不可写给「人话 + 怎么修」；health 返回真实数据目录 |
 | `test/style.test.mjs` | 2 | 风格证据：每个命中维度带来源与原文片段；无文本依据时中性 |

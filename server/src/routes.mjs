@@ -16,9 +16,16 @@ import {
   createZoning, listZonings, getZoning, updateZoning, deleteZoning, duplicateZoning, ZONE_KINDS,
 } from './services/zoning.mjs';
 import {
-  createMassing, listMassings, getMassing, updateMassing, deleteMassing, massingExports,
+  createMassing, listMassings, getMassing, updateMassing, deleteMassing, massingExports, siteOfMassing,
 } from './services/massing.mjs';
 import { STYLE_DIMS, createStyle, listStyles, removeStyle } from './services/style.mjs';
+import { buildSection } from './services/section.mjs';
+
+// 空串 / 纯空白当作「没给」，回退到项目里的那份，避免静默使用兜底值。
+function trimOr(value, fallback) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text || fallback;
+}
 import { listComponentTypes } from './services/components.mjs';
 import { listChain, appendEntry, removeEntry, exportMarkdown, CHAIN_KINDS } from './services/chain.mjs';
 import { buildPackageZip } from './services/package.mjs';
@@ -189,8 +196,10 @@ export function buildRouter(meta) {
     const project = ensureProject(projectId);
     const body = await readJson(ctx.req, config.jsonLimit);
     return createZoning(projectId, {
-      site: body.site !== undefined ? body.site : project.site,
-      brief: body.brief !== undefined ? body.brief : project.brief,
+      // 空串也算「没给」：清空输入框再点生成时，body.site 是 ''，早先会绕过回退，
+      // 基地尺寸静默落到兜底 80×60，而项目任务书里明明写着基地尺寸。
+      site: trimOr(body.site, project.site),
+      brief: trimOr(body.brief, project.brief),
       siteData: body.site_data || project.site_data || {},
       useAI: Boolean(body.use_ai),
       name: body.name || '',
@@ -236,6 +245,14 @@ export function buildRouter(meta) {
       return downloadResponse(out.objEnvelope, `${massing.name || 'massing'}-包络.obj`, 'text/plain; charset=utf-8');
     }
     return downloadResponse(out.obj, `${massing.name || 'massing'}.obj`, 'text/plain; charset=utf-8');
+  });
+  r.get('/api/v1/massings/:id/section', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const site = siteOfMassing(massing);
+    // ?dir=ew 拿东西向；默认自动选能切到最多体块的方向。
+    const dir = ctx.query.get('dir');
+    const out = buildSection(massing.blocks, site, massing.name || '剖面', dir ? { direction: dir } : {});
+    return downloadResponse(out.svg, `${massing.name || 'massing'}-剖面-${out.direction}.svg`, 'image/svg+xml; charset=utf-8');
   });
   r.get('/api/v1/massings/:id/axo', (ctx) => {
     const massing = getMassing(intParam(ctx.params.id));
