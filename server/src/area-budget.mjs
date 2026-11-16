@@ -180,11 +180,12 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
   const placed = sliceRect(work, geometryItems, axis);
   const placedById = new Map(placed.map((zone) => [zone.label, zone]));
 
-  // 地面配套先算：分区要从开放空间里切非机动车区，用到 services.zone。
-  // 这里用原始 hints 值，不依赖后面才算出的 budget 结果。
-  const services = serviceHints({
+  // 分区要先从开放空间里切非机动车区，所以这里只算「切多大」需要的那部分。
+  // 完整的 messages 等地下/地上目标算准之后再算（见下方 servicesFinal），
+  // 否则人防会按含地下的总建面估，数字偏大。
+  const servicesGeom = serviceHints({
     totalGfa: Number(hints.totalGfa) || 0,
-    aboveGroundGfa: Number(hints.totalGfa) ? Math.max(0, Number(hints.totalGfa) - (Number(hints.basementGfa) || 0)) : 0,
+    aboveGroundGfa: 0,
     openArea,
     parkingSpaces: Number(hints.parkingSpaces) || 18,
     hasBasement: Boolean(hints.hasBasement),
@@ -199,7 +200,7 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
 
   // 非机动车区从开放空间（广场带）里切，不占建筑基底。
   // 切不出来时保留广场并在分析里说明——不静默吞掉需求。
-  const bikeArea = services.zone?.ok ? services.zone.allocated : 0;
+  const bikeArea = servicesGeom.zone?.ok ? servicesGeom.zone.allocated : 0;
   if (bikeArea > 0 && entry.w > 0) {
     const bikeW = round(clamp((bikeArea / area) * 10000 / entry.h, 0, entry.w), 2);
     const restW = round(entry.w - bikeW, 2);
@@ -214,7 +215,7 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
       h: entry.h,
       area: round((bikeW * entry.h) / 10000 * area, 1),
       color: '#ced8c9',
-      note: `约 ${services.bikes.slots} 位，占地 ${bikeArea} ㎡（需求 ${services.bikes.area.min}–${services.bikes.area.max} ㎡）`,
+      note: `约 ${servicesGeom.bikes.slots} 位，占地 ${bikeArea} ㎡（需求 ${servicesGeom.bikes.area.min}–${servicesGeom.bikes.area.max} ㎡）`,
     };
     if (restW > 1) {
       zones[0] = {
@@ -314,6 +315,14 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
   const capacityGapGfa = round(aboveGroundTarget - capacityGfa, 1);
   const theater = budgetItems.find((item) => item.anchor);
   const splitLevel = hints.splitLevel !== false;
+  // 现在地上目标算准了，重算一份带 messages 的：人防按地上建面估才准。
+  const services = serviceHints({
+    totalGfa: totalGfaRequired || achievedGfa,
+    aboveGroundGfa: aboveGroundTarget,
+    openArea,
+    parkingSpaces: baselineSpaces,
+    hasBasement: Boolean(hints.hasBasement),
+  });
 
   const parts = [
     `面积预算：基地 ${width}×${depth} m（${area} m²）${setbacks ? `，退线后可建范围 ${round(insetWidth, 1)}×${round(insetDepth, 1)} m（${insetArea} m²）` : ''}，室外檐下广场 ${openArea} m²，可建基底 ${buildableArea} m²`,
@@ -336,6 +345,8 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
   }
   const shortItems = budgetItems.filter((item) => !item.meetsMinimum).map((item) => item.label);
   if (shortItems.length) parts.push(`${shortItems.join('、')}低于各自下限（按单层地面分配；地上四层的竖向叠放未建模）`);
+  // 地面配套（非机动车 / 人防 / 坡道）：这几轮加的功能，之前只在 budget 里算了却没拼进分析句。
+  for (const message of services.messages) parts.push(message);
 
   return {
     info: { width, depth, area, insetArea, openArea, buildableArea, maxFloors },

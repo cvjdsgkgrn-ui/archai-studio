@@ -115,7 +115,8 @@ export async function renderSettings(root, state) {
 
         <section class="settings-section" id="about">
           <h2>关于</h2>
-          <p class="desc">ArchAI Studio ${esc(state.meta?.version || '')} · 本地运行，数据保存在 <span class="mono">server/data</span>。项目文件与图纸不会上传到任何服务器。</p>
+          <p class="desc">ArchAI Studio ${esc(state.meta?.version || '')} · 本地运行，数据保存在 <span class="mono" title="${esc(health?.dataDir || '')}">${esc(health?.dataDir || 'server/data')}</span>。项目文件与图纸不会上传到任何服务器。</p>
+          ${health?.dataDir ? `<p class="faint small">备份就是把上面这个目录整个复制走（里面的 <span class="mono">archai.sqlite</span> 是全部数据）；迁移到别的机器时把目录放回原位，或设 <span class="mono">ARCHAI_DATA_DIR</span> 指过去。</p>` : ''}
           <p class="faint small">服务状态：${health?.ok ? `正常 · 已运行 ${Math.round((health.uptime || 0) / 60)} 分钟` : '未连接'} ${health?.ai ? `· ${health.ai.provider === 'mock' ? '离线模式' : '已接入模型'}` : ''}</p>
         </section>
       </form>

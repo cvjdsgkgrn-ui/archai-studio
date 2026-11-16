@@ -44,7 +44,7 @@
 ```bash
 npm start          # 启动，默认 http://127.0.0.1:4399
 npm run dev        # 改动自动重启
-npm test           # 145 项测试（单测 + HTTP 集成）
+npm test           # 149 项测试（单测 + HTTP 集成）
 ```
 
 ### 环境变量
@@ -204,7 +204,7 @@ server/data/
 npm test
 ```
 
-145 项，覆盖：
+149 项，覆盖：
 
 | 文件 | 项数 | 内容 |
 |---|---|---|
@@ -224,6 +224,7 @@ npm test
 | `test/images.test.mjs` | 5 | 图片初判带依据、上下文进归类、强特征加权、人工改判留痕、复看统计 |
 | `test/security.test.mjs` | 8 | 内网号段拦截（IPv4/IPv6）、协议与账号密码拒绝、公网放行 |
 | `test/stages.test.mjs` | 4 | 八阶段完成口径：辩论需收敛结论，分区/体块/风格需实质内容 |
+| `test/startup.test.mjs` | 3 | 数据库损坏与目录不可写给「人话 + 怎么修」；health 返回真实数据目录 |
 | `test/style.test.mjs` | 2 | 风格证据：每个命中维度带来源与原文片段；无文本依据时中性 |
 | `test/area-budget.test.mjs` | 11 | 面积预算原型：任务书预填、300 座区间、含地下硬约束、车库/设备估算、铺满不重叠、确定性 |
 

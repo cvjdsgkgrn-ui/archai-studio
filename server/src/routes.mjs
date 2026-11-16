@@ -56,6 +56,8 @@ export function buildRouter(meta) {
     uptime: Math.round(process.uptime()),
     ai: aiStatus(),
     db: 'sqlite',
+    // 数据实际落在哪：设置页要能显示真路径，而不是写死 server/data。
+    dataDir: config.dataDir,
   }));
 
   r.get('/api/v1/meta', () => ({

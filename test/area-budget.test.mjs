@@ -135,3 +135,20 @@ test('地下估算：车位数 × 单车位面积 + 设备房 + 辅助', () => {
   assert.equal(basement.garageGfa, 576);
   assert.equal(basement.totalGfa, 950);
 });
+
+test('地面配套进分析句，且人防按地上建面估（不是含地下的总建面）', () => {
+  // 回归：这两条曾经断链——services.messages 算出来了却没拼进 analysis；
+  // 人防还按含地下的总建面估，得到 70–350 而不是 51–255。
+  const result = buildAreaBudget({
+    site: { width: 40, depth: 25, area: 1000 },
+    hints: { ...hints(), basementGfa: 950 },
+  });
+  assert.match(result.analysis, /非机动车约 \d+ 位/, '分析句应含非机动车');
+  assert.match(result.analysis, /人防可能占用/, '分析句应含人防');
+  assert.match(result.analysis, /需要坡道|未建模/, '分析句应含坡道提示');
+
+  // 地上目标 2550 × 2%–10% = 51–255
+  assert.equal(result.budget.services.defense.min, 51);
+  assert.equal(result.budget.services.defense.max, 255);
+  assert.match(result.analysis, /人防可能占用 51–255/);
+});

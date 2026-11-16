@@ -6,17 +6,42 @@ import path from 'node:path';
 import { paths, config } from './config.mjs';
 import { nowIso } from './util.mjs';
 
-mkdirSync(path.dirname(paths.db), { recursive: true });
-mkdirSync(config.dataDir, { recursive: true });
+// 打开数据库最常见的两种失败：目录建不了、文件不是数据库。
+// 默认会甩一整屏 JS 堆栈，用户看不出「是我的库坏了」还是「程序坏了」。
+function openDatabase(file) {
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    mkdirSync(config.dataDir, { recursive: true });
+  } catch (err) {
+    console.error(`无法创建数据目录：${config.dataDir}`);
+    console.error(`  ${err.message}`);
+    console.error('  换一个可写目录：ARCHAI_DATA_DIR=/path/to/dir npm start');
+    process.exit(1);
+  }
+  try {
+    const database = new DatabaseSync(file);
+    database.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA synchronous = NORMAL;
+    `);
+    return database;
+  } catch (err) {
+    const corrupt = /not a database|malformed|file is encrypted/i.test(err.message);
+    console.error(corrupt
+      ? `数据库文件损坏，打不开：${file}`
+      : `数据库打不开：${file}`);
+    console.error(`  ${err.message}`);
+    if (corrupt) {
+      console.error('  从备份恢复：把 data/backups/ 里的 .sqlite 复制回来覆盖这个文件。');
+      console.error('  确认真没救、且接受丢数据，再删掉它让程序重建一个空库。');
+    }
+    process.exit(1);
+  }
+}
 
-export const db = new DatabaseSync(paths.db);
-
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
-  PRAGMA busy_timeout = 5000;
-  PRAGMA synchronous = NORMAL;
-`);
+export const db = openDatabase(paths.db);
 
 export const all = (sql, ...params) => db.prepare(sql).all(...params);
 export const one = (sql, ...params) => db.prepare(sql).get(...params);
