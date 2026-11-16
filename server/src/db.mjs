@@ -260,6 +260,8 @@ function migrateV2() {
   ensureColumn('assets', 'url', "TEXT DEFAULT ''");
   ensureColumn('assets', 'tags', "TEXT DEFAULT '[]'");
 
+  // 标高实体：放在 massings 上而不是 rules 里——rules 每次重算，Level 不能跟着被覆盖。
+  ensureColumn('massings', 'levels', "TEXT DEFAULT '[]'");
   ensureColumn('project_attachments', 'mime', "TEXT DEFAULT ''");
   ensureColumn('project_attachments', 'sha256', "TEXT DEFAULT ''");
   ensureColumn('memoranda', 'pinned', 'INTEGER DEFAULT 0');

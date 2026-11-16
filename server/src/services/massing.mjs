@@ -9,6 +9,7 @@ import { getZoning, findZoning } from './zoning.mjs';
 import { levelsOf, summarizeLevels, outdoorGround, DEFAULT_SLAB } from './levels.mjs';
 import { constraintHints } from './hints.mjs';
 import { toComponent, componentSummary, listComponentTypes } from './components.mjs';
+import { attachLevels, normalizeLevels, setLevelElevation } from './levelstore.mjs';
 
 const LAYERS_BY_LABEL = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -121,6 +122,8 @@ export function normalizeBlocks(blocks, site) {
         heights,
         mH: round(heights.reduce((sum, h) => sum + h, 0), 2),
         baseElev: round(clamp(Number(b.baseElev) || 0, -60, 60), 2),
+        // 保留 Level 引用：丢了它，改 Level 标高时块会被当成「没挂过」重新挂到新 Level 上。
+        levelId: String(b.levelId || '').slice(0, 12),
         slabThickness: round(clamp(Number(b.slabThickness) || DEFAULT_SLAB, 0.1, 0.6), 2),
         color: String(b.color || '#c3ccd4'),
         note: String(b.note || '').slice(0, 200),
@@ -348,7 +351,7 @@ function escapeXml(text) {
   return String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export function buildRules(blocks, site, name = '') {
+export function buildRules(blocks, site, name = '', levels = []) {
   const footprint = blocks.reduce((s, b) => s + b.mW * b.mD, 0);
   const gfa = blocks.reduce((s, b) => s + b.mW * b.mD * b.layers, 0);
   const maxHeight = Math.max(0, ...blocks.map((b) => b.mH));
@@ -403,6 +406,11 @@ export function buildRules(blocks, site, name = '') {
     // 构件视角：每个体块映射成一个有类型的构件（type + 类型参数 + 实例参数 + 溯源）。
     components: blocks.map((block, index) => toComponent(block, index)),
     componentSummary: componentSummary(blocks),
+    // 标高实体：构件引用 Level，改 Level 标高时整层跟着动。
+    levels: levels.length ? levels : [],
+    levelBasisNote: levels.length
+      ? `构件通过 levelId 引用标高；改 Level 标高会联动所有引用它的构件（${levels.length} 个标高）`
+      : '这批体块还没挂 Level，楼面标高来自各自的 baseElev',
     areaBasis: '体块 footprint = 分区边界 × 层数；不含出图间距',
     heightBasis: '层高可逐层不同；height = 各层高度之和，floorHeight 为均值',
     levelBasis: '楼面标高相对 ±0.000（OBJ 的 y=0）；地下/半地下按 GB 50352-2019 的「埋深 ÷ 净高」判定，室外地坪取高侧从严',
@@ -472,16 +480,21 @@ export async function createMassing(projectId, { zoningId = null, blocks = null,
   }
 
   const modelName = String(name || `${zoning.name || '体块'} 灰盒`).slice(0, 80);
-  const rules = buildRules(nextBlocks, site, modelName);
+  // 生成时按 baseElev 自动挂 Level：之后改 Level 标高就能整层联动。
+  const attached = attachLevels(nextBlocks, []);
+  nextBlocks = attached.blocks;
+  const levels = attached.levels;
+  const rules = buildRules(nextBlocks, site, modelName, levels);
   const ts = nowIso();
   const { lastId } = run(
-    `INSERT INTO massings (project_id, zoning_id, name, blocks, rules, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO massings (project_id, zoning_id, name, blocks, rules, levels, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     projectId,
     zoning.id,
     modelName,
     JSON.stringify(nextBlocks),
     JSON.stringify(rules),
+    JSON.stringify(levels),
     ts,
     ts,
   );
@@ -499,9 +512,18 @@ export async function createMassing(projectId, { zoningId = null, blocks = null,
 function hydrate(row) {
   let blocks = [];
   let rules = {};
+  let levels = [];
   try { blocks = JSON.parse(row.blocks || '[]'); } catch { blocks = []; }
   try { rules = JSON.parse(row.rules || '{}'); } catch { rules = {}; }
-  return { ...row, blocks, rules, total_floor_area: rules?.summary?.gfa || 0 };
+  try { levels = JSON.parse(row.levels || '[]'); } catch { levels = []; }
+  // 旧记录没有 levels 列：按 baseElev 现推一份，读出来就能用，不要求用户重建数据。
+  if (!Array.isArray(levels)) levels = [];
+  if (!levels.length) {
+    const attached = attachLevels(blocks, []);
+    blocks = attached.blocks;
+    levels = attached.levels;
+  }
+  return { ...row, blocks, rules, levels, total_floor_area: rules?.summary?.gfa || 0 };
 }
 
 export function listMassings(projectId) {
@@ -518,14 +540,21 @@ export function updateMassing(id, patch) {
   const current = getMassing(id);
   const site = siteOfMassing(current);
   if (patch.blocks !== undefined && patch.blocks !== null) assertBlocksInput(patch.blocks);
-  const blocks = normalizeBlocks(Array.isArray(patch.blocks) ? patch.blocks : current.blocks, site);
+  let blocks = normalizeBlocks(Array.isArray(patch.blocks) ? patch.blocks : current.blocks, site);
+  // Level 可以先改：改完再拿它去解析构件的 baseElev，这样「改标高整层跟着动」才成立。
+  const levels = patch.levels !== undefined
+    ? normalizeLevels(patch.levels, blocks)
+    : normalizeLevels(current.levels, blocks);
+  const attached = attachLevels(blocks, levels);
+  blocks = attached.blocks;
   const name = patch.name !== undefined ? String(patch.name).slice(0, 80) : current.name;
-  const rules = buildRules(blocks, site, name);
+  const rules = buildRules(blocks, site, name, attached.levels);
   run(
-    'UPDATE massings SET name = ?, blocks = ?, rules = ?, updated_at = ? WHERE id = ?',
+    'UPDATE massings SET name = ?, blocks = ?, rules = ?, levels = ?, updated_at = ? WHERE id = ?',
     name,
     JSON.stringify(blocks),
     JSON.stringify(rules),
+    JSON.stringify(attached.levels),
     nowIso(),
     id,
   );

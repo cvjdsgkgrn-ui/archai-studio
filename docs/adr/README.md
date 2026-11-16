@@ -17,3 +17,4 @@
 - 退线进分区几何；间距、日照、消防车道留给人（ADR-0002）
 - 日照与消防车道做几何提示、不下判定；防火间距仍留给人（ADR-0003）
 - 构件类型只有 mass / slab / wall / column 四个，现有体块默认映射 mass（ADR-0004）
+- 标高是独立实体，构件用 levelId 引用；存 massings.levels 而非 rules（ADR-0005）
