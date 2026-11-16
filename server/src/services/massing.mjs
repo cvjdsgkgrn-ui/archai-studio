@@ -10,6 +10,7 @@ import { levelsOf, summarizeLevels, outdoorGround, DEFAULT_SLAB } from './levels
 import { constraintHints } from './hints.mjs';
 import { toComponent, componentSummary, listComponentTypes } from './components.mjs';
 import { attachLevels, normalizeLevels, setLevelElevation } from './levelstore.mjs';
+import { buildProperties, psetsSummary } from './properties.mjs';
 
 const LAYERS_BY_LABEL = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -408,6 +409,10 @@ export function buildRules(blocks, site, name = '', levels = []) {
     componentSummary: componentSummary(blocks),
     // 标高实体：构件引用 Level，改 Level 标高时整层跟着动。
     levels: levels.length ? levels : [],
+    propertySets: (() => {
+      const props = buildProperties({ blocks, levels, site, projectName: name });
+      return { schema: props.schema, units: props.units, summary: psetsSummary(props) };
+    })(),
     levelBasisNote: levels.length
       ? `构件通过 levelId 引用标高；改 Level 标高会联动所有引用它的构件（${levels.length} 个标高）`
       : '这批体块还没挂 Level，楼面标高来自各自的 baseElev',

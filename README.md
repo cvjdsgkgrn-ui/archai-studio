@@ -43,7 +43,7 @@
 ```bash
 npm start          # 启动，默认 http://127.0.0.1:4399
 npm run dev        # 改动自动重启
-npm test           # 126 项测试（单测 + HTTP 集成）
+npm test           # 131 项测试（单测 + HTTP 集成）
 ```
 
 ### 环境变量
@@ -95,6 +95,7 @@ archai-studio/
 │     ├─ hints.mjs      日照影长与消防车道的几何提示（不下判定）
 │     ├─ components.mjs 构件类型（mass/slab/wall/column）与类型参数映射
 │     ├─ levelstore.mjs 标高实体与联动（改 Level 整层跟着动）
+│     ├─ properties.mjs 属性集（Pset_* 命名，带单位）
 │     ├─ style.mjs      六维打分（维度只有一份来源）
 │     ├─ assets.mjs     素材库
 │     ├─ attachments.mjs 附件（原始字节上传、sha256、禁止 HTML/SVG）
@@ -201,7 +202,7 @@ server/data/
 npm test
 ```
 
-126 项，覆盖：
+131 项，覆盖：
 
 | 文件 | 项数 | 内容 |
 |---|---|---|
@@ -216,6 +217,7 @@ npm test
 | `test/hints.test.mjs` | 5 | 冬至影长系数、日照提示、消防车道空隙、留给人清单 |
 | `test/components.test.mjs` | 5 | 构件类型注册表、block 无损映射、参数夹紧与默认值、类型汇总 |
 | `test/levelstore.test.mjs` | 6 | Level 命名/合并/挂载、改标高整层联动、旧数据兼容、夹紧与去重 |
+| `test/properties.test.mjs` | 5 | Pset 命名与单位、Level 引用、缺失不编造、地下面积提示、摘要 |
 | `test/images.test.mjs` | 3 | 图片初判带依据、人工改判留痕、复看统计 |
 | `test/security.test.mjs` | 8 | 内网号段拦截（IPv4/IPv6）、协议与账号密码拒绝、公网放行 |
 | `test/stages.test.mjs` | 4 | 八阶段完成口径：辩论需收敛结论，分区/体块/风格需实质内容 |

@@ -31,7 +31,7 @@ test('映射无损：尺寸、层数、标高、总高、溯源都在', () => {
   assert.equal(component.id, 'b1');
   assert.equal(component.name, '剧场');
   assert.deepEqual(component.instanceParams, { w: 20, d: 15, floors: 2, elevation: -1.5, height: 7.2 });
-  assert.deepEqual(component.source, { blockId: 'b1', zoneId: 'p1', kind: 'volume' });
+  assert.deepEqual(component.source, { blockId: 'b1', zoneId: 'p1', kind: 'volume', levelId: '' });
 });
 
 test('类型参数取默认值，且数值被夹紧', () => {

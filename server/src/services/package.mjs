@@ -5,6 +5,7 @@ import { listZonings } from './zoning.mjs';
 import { listMassings, massingExports } from './massing.mjs';
 import { listStyles } from './style.mjs';
 import { exportMarkdown } from './chain.mjs';
+import { buildProperties } from './properties.mjs';
 
 const CRC_TABLE = (() => {
   const table = new Int32Array(256);
@@ -119,6 +120,16 @@ function collectPackage(project) {
     files.push({ name: 'model/massing-axo.svg', data: out.axo });
     files.push({ name: 'model/rules.json', data: JSON.stringify(out.rules, null, 2) });
     files.push({ name: 'model/blocks.json', data: JSON.stringify(massing.blocks, null, 2) });
+    // 属性集：按 IFC 习惯的 Pset_* 命名，带单位；与 rules.json 分工见 ADR-0006。
+    files.push({
+      name: 'model/properties.json',
+      data: JSON.stringify(buildProperties({
+        blocks: massing.blocks,
+        levels: massing.levels || [],
+        site: massing.rules?.site || {},
+        projectName: project.name,
+      }), null, 2),
+    });
   } else {
     missing.push('体块模型与轴测（先在第 5 步生成体块）');
   }
@@ -179,6 +190,7 @@ function collectPackage(project) {
     massing && '| model/massing-axo.svg | 体块轴测 | 等距投影，单位米 |',
     massing && '| model/rules.json | 参数化规则 | 体块尺寸、层数、层高、退让建议、面积口径 |',
     massing && '| model/blocks.json | 体块原始数据 | 未归一化，便于二次处理 |',
+    massing && '| model/properties.json | 构件属性集 | Pset_Common/Geometry/FireSafety/Material，带单位；schema archai-properties/1 |',
     style && '| analysis/style.json | 风格评分 | 六维 0–10，含依据片段或语义标注 |',
     '| analysis/chain.md | 思维链 | 带时间戳的推导条目 |',
     '| indicators.csv | 指标表 | 与上方一致，可直接贴进汇报 |',

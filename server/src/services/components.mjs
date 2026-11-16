@@ -128,6 +128,8 @@ export function toComponent(block = {}, index = 0) {
       blockId: String(block.id || ''),
       zoneId: String(block.zone_id || ''),
       kind: block.kind || 'volume',
+      // 挂在哪一个标高上：属性集要靠它对出 Level 名与标高值。
+      levelId: String(block.levelId || ''),
     },
   };
 }
