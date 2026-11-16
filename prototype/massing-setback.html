@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 · 体块退台（抛弃式）</title>
+<style>
+  :root{--paper:#f7f4ec;--ink:#23231f;--muted:#6f6b5f;--line:#d9d3c3;--accent:#b0392b;--card:#fffdf7;--soft:#efeadd;--ok:#4b6b4a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 "PingFang SC","Noto Sans CJK SC",-apple-system,sans-serif}
+  .page{max-width:1180px;margin:0 auto;padding:32px 24px 64px}
+  .kicker{color:var(--accent);font-size:12px;letter-spacing:.16em;text-transform:uppercase;margin:0 0 8px}
+  h1{font-family:"Songti SC","Noto Serif CJK SC",serif;font-size:32px;font-weight:600;margin:0 0 8px}
+  .question{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);padding:14px 18px;margin:18px 0 24px;max-width:920px}
+  .question strong{color:var(--accent)}
+  .note{color:var(--muted);font-size:13px}
+  .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:20px;align-items:start}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:16px;margin-bottom:16px}
+  .card h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 12px}
+  .totals{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+  .totals div{background:var(--soft);padding:8px 10px}
+  .totals b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+  .totals span{font-size:11px;color:var(--muted)}
+  .change{min-height:38px;background:#fbf3e8;border:1px dashed #d8b9a0;padding:8px 12px;font-size:13px;color:#6b4432;margin-bottom:14px}
+  .block{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+  .block-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .swatch{width:10px;height:10px;display:inline-block;border:1px solid #555}
+  .block-head b{font-size:16px}
+  .block-meta{color:var(--muted);font-size:12px}
+  table.floors{width:100%;border-collapse:collapse;margin:10px 0 8px}
+  table.floors th,table.floors td{text-align:left;padding:5px 6px;border-bottom:1px solid #eee7d8;font-size:13px}
+  table.floors th{color:var(--muted);font-weight:500;font-size:11px;letter-spacing:.06em}
+  table.floors td.num,table.floors th.num{text-align:right;font-variant-numeric:tabular-nums}
+  input[type=number]{width:74px;padding:4px 6px;border:1px solid var(--line);background:#fff;font:inherit;font-variant-numeric:tabular-nums;text-align:right}
+  button{font:inherit;font-size:13px;padding:6px 10px;cursor:pointer;border:1px solid #b9b2a2;background:#fffdf7;color:var(--ink)}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.ghost{background:transparent}
+  button:disabled{opacity:.45;cursor:default}
+  .btn-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .preview svg{width:100%;height:auto;display:block;background:#fbf8f1;border:1px solid var(--line)}
+  pre.obj{max-height:340px;overflow:auto;background:#22211d;color:#e8e1cf;padding:12px;font-size:11.5px;line-height:1.5;margin:0}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+  .tabs button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+  .scenario{border:1px solid var(--line);background:var(--card);padding:14px}
+  .scenario p{margin:0 0 10px}
+  .steps{display:grid;gap:6px}
+  .steps button{text-align:left}
+  .steps button.done{color:var(--muted);border-style:dashed}
+  .legal{color:var(--ok);font-size:12px}
+  footer{margin-top:28px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+</style>
+</head>
+<body>
+<div class="page">
+  <p class="kicker">Prototype · throwaway · 2026-11-16</p>
+  <h1>体块退台</h1>
+  <p class="note">这不是产品功能，是一个用来回答设计问题的抛弃式原型；双击打开即可，不写数据库。</p>
+
+  <div class="question">
+    <strong>要回答的问题：</strong>把「每层收进多少」加进体块之后，
+    <u>GFA 口径该按各层实际 footprint 累加，还是仍按首层 × 层数</u>？
+    OBJ 的 8 顶点 6 面还能不能保住？<br>
+    <span class="note">范围：只做退台（逐层收进/悬挑）；不做开洞、柱网。用两个体块跑边界情况。</span>
+  </div>
+
+  <div class="grid">
+    <section>
+      <div class="card">
+        <h2>当前状态</h2>
+        <div class="totals" id="totals"></div>
+        <div class="change" id="change">还没有改动。</div>
+        <div id="blocks"></div>
+      </div>
+
+      <div class="card">
+        <h2>自由试</h2>
+        <div class="btn-row" id="free"></div>
+        <p class="note" style="margin:10px 0 0">直接改每层「收进」也会立刻更新状态；负数是悬挑（往外挑）。</p>
+      </div>
+
+      <div class="card">
+        <h2>引导场景</h2>
+        <div class="tabs" id="tabs"></div>
+        <div class="scenario" id="scenario"></div>
+      </div>
+    </section>
+
+    <section class="preview">
+      <div class="card">
+        <h2>立面（每层轮廓宽度 + 收进量）</h2>
+        <div id="svg"></div>
+        <p class="note" style="margin-top:8px">收进让上层变窄；悬挑让上层比下层更宽。虚线是首层轮廓。</p>
+      </div>
+      <div class="card">
+        <h2>导出的 OBJ 片段（真实坐标）</h2>
+        <pre class="obj" id="obj"></pre>
+        <p class="note" style="margin-top:8px">退台后每层用量出来的轮廓重新出 8 顶点 6 面？还是整体一个 8 点包络？——这正是要在下面选的。</p>
+      </div>
+      <div class="card">
+        <h2>GFA 口径对比</h2>
+        <div id="gfa"></div>
+        <p class="note" style="margin-top:8px">两种口径差多少，直接看数字。</p>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    抛弃式原型：纯函数在页面内的 <code>&lt;script id="logic"&gt;</code> 里，验证完可以整段搬进真实模块；
+    页面外壳不进入产品。
+  </footer>
+</div>
+
+<script id="logic">
+// ===== 可搬走的纯逻辑：退台状态 =====
+// 不碰 DOM；页面只调用这里的函数。
+const MassingSetback = (() => {
+  const MIN_H = 2.2;
+  const MAX_H = 8;
+  const INITIAL = {
+    site: { width: 40, depth: 25 },
+    blocks: [
+      {
+        id: 'theater', label: '剧场', ox: 0, oy: 0, w: 20, d: 15,
+        floors: [
+          { height: 6, insetN: 0, insetS: 0, insetE: 0, insetW: 0 },
+          { height: 4.5, insetN: 1, insetS: 0, insetE: 1, insetW: 1 },
+          { height: 4, insetN: 2, insetS: 1, insetE: 2, insetW: 2 },
+          { height: 3.6, insetN: 3, insetS: 2, insetE: 3, insetW: 3 },
+        ],
+        color: '#c3ccd4',
+      },
+      {
+        id: 'blackbox', label: '黑匣子', ox: 22, oy: 0, w: 12, d: 12,
+        floors: [
+          { height: 5, insetN: 0, insetS: 0, insetE: 0, insetW: 0 },
+          { height: 5, insetN: 0, insetS: 0, insetE: 0, insetW: 0 },
+        ],
+        color: '#d8cbb6',
+      },
+    ],
+    lastChange: '',
+  };
+
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(n) * 100) / 100));
+  const sum = (list) => list.reduce((t, n) => t + Number(n || 0), 0);
+
+  function init() { return clone(INITIAL); }
+
+  // 每层实际轮廓：首层轮廓按四边收进量收；收进为负就是悬挑（往外）。
+  function footprintOf(block, floor) {
+    const w = block.w - floor.insetW - floor.insetE;
+    const d = block.d - floor.insetN - floor.insetS;
+    return {
+      w: Math.max(0.5, Math.round(w * 100) / 100),
+      d: Math.max(0.5, Math.round(d * 100) / 100),
+      x: block.ox + floor.insetW,
+      z: block.oy + floor.insetN,
+    };
+  }
+
+  function setInset(state, blockId, index, side, value) {
+    const next = clone(state);
+    const block = next.blocks.find((b) => b.id === blockId);
+    if (!block || !block.floors[index]) return state;
+    const floor = block.floors[index];
+    const before = floor[side];
+    // 收进不能把该边收到 0 以下太多；负数就是悬挑，给个 6 m 上限防止飞出基地。
+    floor[side] = clamp(value, -6, Math.min(block.w, block.d) - 0.5);
+    next.lastChange = `${block.label} 第 ${index + 1} 层 ${side} 边：${before} → ${floor[side]} m`;
+    return next;
+  }
+
+  // 整体退台：第 i 层四边各收 step × i。
+  function applySetback(state, blockId, step) {
+    const next = clone(state);
+    const block = next.blocks.find((b) => b.id === blockId);
+    if (!block) return state;
+    block.floors = block.floors.map((floor, i) => ({
+      ...floor,
+      insetN: clamp(step * i, -6, block.d - 1),
+      insetS: clamp(step * i, -6, block.d - 1),
+      insetE: clamp(step * i, -6, block.w - 1),
+      insetW: clamp(step * i, -6, block.w - 1),
+    }));
+    next.lastChange = `${block.label}：按每层退 ${step} m 重排`;
+    return next;
+  }
+
+  function setHeight(state, blockId, index, value) {
+    const next = clone(state);
+    const block = next.blocks.find((b) => b.id === blockId);
+    if (!block || !block.floors[index]) return state;
+    const before = block.floors[index].height;
+    block.floors[index].height = clamp(value, MIN_H, MAX_H);
+    next.lastChange = `${block.label} 第 ${index + 1} 层层高：${before} → ${block.floors[index].height} m`;
+    return next;
+  }
+
+  function reset() {
+    const next = clone(INITIAL);
+    next.lastChange = '已回到初始状态';
+    return next;
+  }
+
+  // 汇总：两种 GFA 口径都算，差额直接可见。
+  function derive(state) {
+    const blocks = state.blocks.map((block) => {
+      let top = 0;
+      const floors = block.floors.map((floor, index) => {
+        const fp = footprintOf(block, floor);
+        const area = Math.round(fp.w * fp.d * 100) / 100;
+        const bottom = top;
+        top = Math.round((top + floor.height) * 100) / 100;
+        return { index, ...floor, ...fp, area, bottom, top };
+      });
+      const baseArea = Math.round(block.w * block.d * 100) / 100;
+      // 口径 A：各层实际 footprint 累加（真实退台）
+      const gfaActual = Math.round(sum(floors.map((f) => f.area)) * 100) / 100;
+      // 口径 B：首层 × 层数（旧口径，忽略退台）
+      const gfaPrism = Math.round(baseArea * floors.length * 100) / 100;
+      const tip = block.w * block.d > 0 && floors.some((f) => f.area < baseArea - 0.01);
+      return {
+        ...block, floors, totalHeight: top, baseArea,
+        gfaActual, gfaPrism, setback: tip,
+        shrink: Math.round((1 - gfaActual / Math.max(1, gfaPrism)) * 1000) / 10,
+      };
+    });
+    const gfaActual = Math.round(sum(blocks.map((b) => b.gfaActual)) * 100) / 100;
+    const gfaPrism = Math.round(sum(blocks.map((b) => b.gfaPrism)) * 100) / 100;
+    const maxH = Math.max(0, ...blocks.map((b) => b.totalHeight));
+    const farActual = Math.round((gfaActual / Math.max(1, state.site.width * state.site.depth)) * 100) / 100;
+    return { blocks, gfaActual, gfaPrism, farActual, maxH, diff: Math.round((gfaPrism - gfaActual) * 100) / 100 };
+  }
+
+  function slug(text) {
+    return String(text || 'block').replace(/\s+/g, '_').replace(/[^\w\u4e00-\u9fa5-]/g, '') || 'block';
+  }
+
+  // OBJ 方案 A：每层按实际轮廓出 8 顶点 6 面（面数涨，但几何是真的）。
+  function toObjPerFloor(state) {
+    const { blocks } = derive(state);
+    const site = state.site;
+    const lines = [
+      '# 原型：体块退台（逐层出块）',
+      '# 单位：米；原点：基地西南角；+x 向东，+z 向北，+y 向上',
+      `# 基地：${site.width} × ${site.depth} m`,
+      '',
+      'o site_boundary',
+      'v 0 0 0', `v ${site.width} 0 0`, `v ${site.width} 0 ${site.depth}`, `v 0 0 ${site.depth}`,
+      'l 1 2 3 4 1', '',
+    ];
+    let offset = 4;
+    for (const block of blocks) {
+      block.floors.forEach((floor, index) => {
+        const x0 = floor.x; const x1 = floor.x + floor.w;
+        const z0 = floor.z; const z1 = floor.z + floor.d;
+        const y0 = floor.bottom; const y1 = floor.top;
+        lines.push(`o ${slug(block.label)}_F${index + 1}`);
+        for (const [x, y, z] of [
+          [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+          [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+        ]) lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+        for (const f of [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]]) {
+          lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
+        }
+        offset += 8;
+        lines.push('');
+      });
+    }
+    return lines.join('\n');
+  }
+
+  // OBJ 方案 B：整个体块一个大包络（只用首层轮廓 + 总高），保持 8 点 6 面。
+  function toObjEnvelope(state) {
+    const { blocks } = derive(state);
+    const site = state.site;
+    const lines = [
+      '# 原型：体块退台（整体包络）',
+      '# 单位：米；原点：基地西南角；+x 向东，+z 向北，+y 向上',
+      `# 基地：${site.width} × ${site.depth} m`,
+      '# 注意：包络会丢掉退台，GFA 只能用「首层 × 层数」',
+      '',
+      'o site_boundary',
+      'v 0 0 0', `v ${site.width} 0 0`, `v ${site.width} 0 ${site.depth}`, `v 0 0 ${site.depth}`,
+      'l 1 2 3 4 1', '',
+    ];
+    let offset = 4;
+    for (const block of blocks) {
+      const x0 = block.ox; const x1 = block.ox + block.w;
+      const z0 = block.oy; const z1 = block.oy + block.d;
+      const h = block.totalHeight;
+      lines.push(`o ${slug(block.label)}`);
+      for (const [x, y, z] of [
+        [x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1],
+        [x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1],
+      ]) lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+      for (const f of [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]]) {
+        lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
+      }
+      offset += 8;
+      lines.push('');
+    }
+    return lines.join('\n');
+  }
+
+  // 立面：每层画一个宽度 = 该层 w 的矩形，水平居中在体块中线上。
+  function toSvg(state) {
+    const { blocks } = derive(state);
+    const site = state.site;
+    const W = 720; const H = 420; const pad = 36;
+    const maxH = Math.max(1, ...blocks.map((b) => b.totalHeight));
+    const scale = Math.min((W - pad * 2) / Math.max(1, site.width), (H - pad * 2) / Math.max(1, maxH));
+    const ox = pad + ((W - pad * 2) - site.width * scale) / 2;
+    const oy = H - pad;
+    const px = (x) => ox + x * scale;
+    const py = (y) => oy - y * scale;
+    const parts = [`<rect x="0" y="0" width="${W}" height="${H}" fill="#fbf8f1"/>`];
+    parts.push(`<line x1="${pad}" y1="${oy}" x2="${W - pad}" y2="${oy}" stroke="#8b8578" stroke-width="1"/>`);
+    for (const block of blocks) {
+      const cx = block.ox + block.w / 2;
+      // 首层轮廓虚线
+      const bx0 = px(block.ox); const bx1 = px(block.ox + block.w);
+      parts.push(`<rect x="${bx0.toFixed(1)}" y="${py(block.totalHeight).toFixed(1)}" width="${(bx1 - bx0).toFixed(1)}" height="${(oy - py(block.totalHeight)).toFixed(1)}" fill="none" stroke="#c0b9a8" stroke-width="1" stroke-dasharray="4 4"/>`);
+      block.floors.forEach((floor, index) => {
+        const x0 = px(cx - floor.w / 2);
+        const x1 = px(cx + floor.w / 2);
+        const yTop = py(floor.top);
+        const yBot = py(floor.bottom);
+        const shade = index % 2 === 0 ? block.color : '#b7c0c6';
+        const setback = floor.w < block.w - 0.01;
+        parts.push(`<rect x="${x0.toFixed(1)}" y="${yTop.toFixed(1)}" width="${(x1 - x0).toFixed(1)}" height="${(yBot - yTop).toFixed(1)}" fill="${shade}" stroke="${setback ? '#a8402f' : '#4a4a42'}" stroke-width="0.9"/>`);
+        parts.push(`<text x="${(x0 + 4).toFixed(1)}" y="${((yTop + yBot) / 2 + 4).toFixed(1)}" font-size="10" fill="#23231f">${floor.w.toFixed(1)}m</text>`);
+      });
+      const top = py(block.totalHeight) - 8;
+      parts.push(`<text x="${px(cx).toFixed(1)}" y="${top.toFixed(1)}" text-anchor="middle" font-size="12" fill="#23231f">${block.label} · ${block.totalHeight.toFixed(1)} m</text>`);
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="体块退台立面">${parts.join('')}</svg>`;
+  }
+
+  return {
+    MIN_H, MAX_H, init, setInset, applySetback, setHeight, reset, derive,
+    toObjPerFloor, toObjEnvelope, toSvg,
+  };
+})();
+</script>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let state = MassingSetback.init();
+let activeScenario = null;
+let stepIndex = 0;
+
+const SIDES = [['insetN', '北'], ['insetS', '南'], ['insetE', '东'], ['insetW', '西']];
+
+const SCENARIOS = [
+  {
+    id: 'step',
+    title: '剧场：每层退 1.2 m',
+    intro: '四边各退 1.2 m。看 GFA 从「首层×层数」掉到「各层累加」差多少，以及 OBJ 面数怎么变。',
+    steps: [
+      { label: '剧场四边统一退 1.2 m', run: (s) => MassingSetback.applySetback(s, 'theater', 1.2) },
+      { label: '把第 2 层北边退到 3 m', run: (s) => MassingSetback.setInset(s, 'theater', 1, 'insetN', 3) },
+      { label: '把第 4 层改成悬挑 −2 m（往外）', run: (s) => MassingSetback.setInset(s, 'theater', 3, 'insetN', -2) },
+    ],
+  },
+  {
+    id: 'compare',
+    title: '黑匣子：不退 vs 退到底',
+    intro: '同一个体积，退台把 GFA 砍掉多少？口径 A 与 B 的差额就是答案。',
+    steps: [
+      { label: '黑匣子四边退 2 m', run: (s) => MassingSetback.applySetback(s, 'blackbox', 2) },
+      { label: '黑匣子四边退 4 m（快收没了）', run: (s) => MassingSetback.applySetback(s, 'blackbox', 4) },
+      { label: '两个体块都退回 0（对照）', run: (s) => MassingSetback.applySetback(s, 'blackbox', 0) },
+    ],
+  },
+  {
+    id: 'edge',
+    title: '边界：退过头',
+    intro: '把一层收到只剩 0.5 m 宽，看状态模型是夹紧、报错还是静默接受。',
+    steps: [
+      { label: '剧场第 3 层西边退到 18 m', run: (s) => MassingSetback.setInset(s, 'theater', 2, 'insetW', 18) },
+      { label: '剧场第 3 层东边也退到 18 m', run: (s) => MassingSetback.setInset(s, 'theater', 2, 'insetE', 18) },
+    ],
+  },
+];
+
+function totalsHtml(d) {
+  return `
+    <div><span>GFA（各层累加）</span><b>${Math.round(d.gfaActual)}<small> m²</small></b></div>
+    <div><span>GFA（首层×层数）</span><b>${Math.round(d.gfaPrism)}<small> m²</small></b></div>
+    <div><span>两者差</span><b>${Math.round(d.diff)}<small> m²</small></b></div>
+    <div><span>容积率</span><b>${d.farActual}</b></div>`;
+}
+
+function blocksHtml(d) {
+  return d.blocks.map((block) => `
+    <div class="block">
+      <div class="block-head">
+        <span class="swatch" style="background:${block.color}"></span>
+        <b>${block.label}</b>
+        <span class="block-meta">首层 ${block.w}×${block.d} m · ${block.floors.length} 层 · 总高 ${block.totalHeight.toFixed(1)} m
+          ${block.setback ? `· GFA 比实体少 <b>${block.shrink}%</b>` : '· 无退台'}</span>
+      </div>
+      <table class="floors">
+        <thead><tr><th>层</th><th class="num">层高</th><th class="num">实际宽</th><th class="num">北</th><th class="num">南</th><th class="num">东</th><th class="num">西</th><th class="num">本层面积</th></tr></thead>
+        <tbody>
+          ${block.floors.map((floor) => `<tr>
+            <td>第 ${floor.index + 1} 层</td>
+            <td class="num"><input type="number" min="2.2" max="8" step="0.1" value="${floor.height}" data-h="${block.id}:${floor.index}"></td>
+            <td class="num">${floor.w.toFixed(1)} × ${floor.d.toFixed(1)}</td>
+            ${SIDES.map(([key]) => `<td class="num"><input type="number" min="-6" max="${Math.max(block.w, block.d) - 0.5}" step="0.1" value="${floor[key]}" data-i="${block.id}:${floor.index}:${key}"></td>`).join('')}
+            <td class="num">${Math.round(floor.area)} m²</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+      <div class="btn-row">
+        <button data-setback="${block.id}:0">不退</button>
+        <button data-setback="${block.id}:1">每层退 1</button>
+        <button data-setback="${block.id}:2">每层退 2</button>
+      </div>
+    </div>`).join('');
+}
+
+function scenarioHtml() {
+  if (!activeScenario) return '<p class="note">选一个场景开始；开始时会重置到初始状态，保证每次跑法一致。</p>';
+  const sc = SCENARIOS.find((x) => x.id === activeScenario);
+  const done = stepIndex >= sc.steps.length;
+  return `
+    <p>${sc.intro}</p>
+    <div class="steps">
+      ${sc.steps.map((step, i) => {
+        if (i < stepIndex) return `<button class="done" disabled>✓ ${step.label}</button>`;
+        if (i === stepIndex) return `<button data-step="${i}">${step.label}</button>`;
+        return `<button disabled>${step.label}</button>`;
+      }).join('')}
+    </div>
+    <p class="${done ? 'legal' : 'note'}" style="margin:10px 0 0">${done ? '场景完成。看总数、立面与两份 OBJ。' : '按顺序点下一步；每点一次状态都会重算。'}</p>`;
+}
+
+function render() {
+  const d = MassingSetback.derive(state);
+  $('#totals').innerHTML = totalsHtml(d);
+  $('#change').textContent = state.lastChange || '还没有改动。';
+  $('#blocks').innerHTML = blocksHtml(d);
+  $('#svg').innerHTML = MassingSetback.toSvg(state);
+  $('#obj').textContent = [MassingSetback.toObjPerFloor(state), '', '# ===== 另一种口径：整体包络 =====', MassingSetback.toObjEnvelope(state)].join('\n');
+  const perFloorFaces = (MassingSetback.toObjPerFloor(state).match(/^f /gm) || []).length;
+  const envelopeFaces = (MassingSetback.toObjEnvelope(state).match(/^f /gm) || []).length;
+  $('#gfa').innerHTML = `<table class="floors"><thead><tr><th>口径</th><th class="num">GFA</th><th class="num">OBJ 面数</th></tr></thead><tbody>
+    <tr><td>各层实际 footprint 累加</td><td class="num">${Math.round(d.gfaActual)} m²</td><td class="num">${perFloorFaces}</td></tr>
+    <tr><td>首层 × 层数（包络）</td><td class="num">${Math.round(d.gfaPrism)} m²</td><td class="num">${envelopeFaces}</td></tr>
+    <tr><td><b>差额</b></td><td class="num"><b>${Math.round(d.diff)} m²</b></td><td class="num">—</td></tr>
+  </tbody></table>`;
+  $('#tabs').innerHTML = SCENARIOS.map((sc) => `<button data-scenario="${sc.id}" class="${activeScenario === sc.id ? 'active' : ''}">${sc.title}</button>`).join('');
+  $('#scenario').innerHTML = scenarioHtml();
+  $('#free').innerHTML = `
+    <button class="primary" data-free="reset">重置</button>
+    <button data-free="step1">全部每层退 1</button>
+    <button data-free="step2">全部每层退 2</button>
+    <button data-free="flat">全部不退</button>`;
+  wire();
+}
+
+function wire() {
+  document.querySelectorAll('[data-h]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const [id, idx] = input.dataset.h.split(':');
+      state = MassingSetback.setHeight(state, id, Number(idx), Number(input.value));
+      render();
+    });
+  });
+  document.querySelectorAll('[data-i]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const [id, idx, side] = input.dataset.i.split(':');
+      state = MassingSetback.setInset(state, id, Number(idx), side, Number(input.value));
+      render();
+    });
+  });
+  document.querySelectorAll('[data-setback]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [id, step] = btn.dataset.setback.split(':');
+      state = MassingSetback.applySetback(state, id, Number(step));
+      render();
+    });
+  });
+  document.querySelectorAll('[data-free]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.free;
+      if (mode === 'reset') state = MassingSetback.reset();
+      else if (mode === 'step1') { state = MassingSetback.applySetback(state, 'theater', 1); state = MassingSetback.applySetback(state, 'blackbox', 1); }
+      else if (mode === 'step2') { state = MassingSetback.applySetback(state, 'theater', 2); state = MassingSetback.applySetback(state, 'blackbox', 2); }
+      else if (mode === 'flat') { state = MassingSetback.applySetback(state, 'theater', 0); state = MassingSetback.applySetback(state, 'blackbox', 0); }
+      render();
+    });
+  });
+  document.querySelectorAll('[data-scenario]').forEach((btn) => {
+    btn.addEventListener('click', () => { activeScenario = btn.dataset.scenario; stepIndex = 0; state = MassingSetback.reset(); render(); });
+  });
+  document.querySelectorAll('[data-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sc = SCENARIOS.find((x) => x.id === activeScenario);
+      const step = sc?.steps[stepIndex];
+      if (!step) return;
+      state = step.run(state);
+      stepIndex += 1;
+      render();
+    });
+  });
+}
+
+render();
+</script>
+</body>
+</html>
