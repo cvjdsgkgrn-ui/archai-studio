@@ -11,15 +11,16 @@ const STREETS = [
 
 function attachmentRow(a) {
   const ext = (a.name.split('.').pop() || '').slice(0, 4).toLowerCase();
-  const canInsert = ['text', 'txt'].includes(a.kind) || /\.(txt|md|csv)$/i.test(a.name);
+  const canInsert = ['text', 'txt', 'pdf'].includes(a.kind) || /\.(txt|md|csv|pdf)$/i.test(a.name);
+  const insertLabel = a.kind === 'pdf' || /\.pdf$/i.test(a.name) ? '抽取正文' : '插入正文';
   return `<div class="att-item" data-att="${a.id}">
     <span class="att-icon">${esc(ext || 'file')}</span>
     <div class="main">
       <div class="name"><a href="${fileUrl.attachment(a.id)}" target="_blank" rel="noopener">${esc(a.name)}</a></div>
-      <div class="meta">${esc(a.kind)} · ${fmtBytes(a.size)} · ${fmtDate(a.created_at)}</div>
+      <div class="meta">${esc(a.kind)} · ${fmtBytes(a.size)} · ${fmtDate(a.created_at)}${a.kind === 'image' ? ' · 图片文字需 OCR' : ''}</div>
     </div>
     <div class="btn-row">
-      ${canInsert ? `<button class="btn sm" type="button" data-insert="${a.id}">插入正文</button>` : ''}
+      ${canInsert ? `<button class="btn sm" type="button" data-insert="${a.id}">${insertLabel}</button>` : ''}
       <a class="btn ghost sm" href="${fileUrl.attachment(a.id, true)}">下载</a>
       <button class="btn ghost icon sm danger" type="button" data-remove="${a.id}" title="删除附件" aria-label="删除附件">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" stroke-width="1.3"/></svg>
@@ -98,7 +99,7 @@ export async function renderBrief(root, state) {
           <div class="card-head">
             <div>
               <h3>任务书附件</h3>
-              <div class="sub">图片、PDF、Word、文本都可以；文本附件可一键插入正文。</div>
+              <div class="sub">图片、PDF、Word、文本都可以；文本附件与文字型 PDF 可一键插入正文。</div>
             </div>
             <span class="spacer"></span>
             <label class="btn sm">
@@ -232,9 +233,14 @@ export async function renderBrief(root, state) {
       const id = btn.dataset.insert;
       try {
         const res = await fetch(fileUrl.attachmentText(id));
-        const text = await res.text();
+        const payload = await res.text();
+        if (!res.ok) {
+          let message = payload;
+          try { message = JSON.parse(payload).error || payload; } catch { /* 保持原文 */ }
+          throw new Error(message);
+        }
         const brief = form.querySelector('[name="brief"]');
-        brief.value = `${brief.value.trim()}\n\n${text}`.trim();
+        brief.value = `${brief.value.trim()}\n\n${payload}`.trim();
         markDirty();
         toast('已插入正文，记得保存');
       } catch (err) { toast(err.message, 'error'); }

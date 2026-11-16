@@ -91,10 +91,27 @@ export async function renderStyle(root, state) {
           </div>
         </div>
         <div class="resolution" style="margin-top:22px">${esc(s.suggestion || '')}</div>
-        ${s.dims.some((d) => d.hits?.length) ? `<div class="tag-row" style="margin-top:14px">
-          ${s.dims.filter((d) => d.hits?.length).map((d) => `<span class="tag">${esc(d.label)} · ${esc(d.hits.slice(0, 4).join(' / '))}</span>`).join('')}
-        </div>` : ''}
-        <p class="faint small" style="margin-top:14px">分数为 0–10 的相对倾向，不是评价。</p>
+        <div style="margin-top:16px">
+          ${s.dims.map((d) => {
+            const evidence = Array.isArray(d.evidence) ? d.evidence : [];
+            if (evidence.length) {
+              return `<details style="margin:6px 0;border-top:1px solid var(--line);padding-top:6px">
+                <summary style="cursor:pointer;font-size:13px">${esc(d.label)} 的依据（${evidence.length}）</summary>
+                <ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted)">
+                  ${evidence.map((item) => `<li><span class="tag" style="margin-right:6px">${esc(item.source || '文本')}</span>${esc(item.text || '')}</li>`).join('')}
+                </ul>
+              </details>`;
+            }
+            if (d.basis === 'semantic') {
+              return `<div class="faint small" style="margin:6px 0;border-top:1px solid var(--line);padding-top:6px">${esc(d.label)}：由模型按语义判断，没有可核对的原文依据</div>`;
+            }
+            if (d.hits?.length) {
+              return `<div class="tag-row" style="margin-top:6px"><span class="tag">${esc(d.label)} · ${esc(d.hits.slice(0, 4).join(' / '))}</span></div>`;
+            }
+            return '';
+          }).join('')}
+        </div>
+        <p class="faint small" style="margin-top:14px">分数为 0–10 的相对倾向，不是评价；依据可点开核对。</p>
       </div>`;
   };
 

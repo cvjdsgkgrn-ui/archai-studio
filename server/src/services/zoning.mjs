@@ -2,7 +2,9 @@
 // 坐标约定：x 自西向东、y 自北向南，均归一化到 0–100；面积按真实基地尺寸换算。
 import { all, one, run, touchProject } from '../db.mjs';
 import { HttpError, notFound } from '../http.mjs';
-import { nowIso, clamp, round } from '../util.mjs';
+import { nowIso, clamp, round, sliceRect, cnNumber } from '../util.mjs';
+import { buildAreaBudget, parseBudgetHints } from '../area-budget.mjs';
+import { normalizeSetbacks, parseSetbacksFromText, buildableRect, checkConstraints } from './constraints.mjs';
 import { generate, aiStatus } from '../ai.mjs';
 import { appendEntry } from './chain.mjs';
 
@@ -30,6 +32,54 @@ const PROGRAMS = [
   { kw: ['报告厅', '多功能', '会议'], label: '多功能厅', kind: 'volume', weight: 18, floors: 2 },
   { kw: ['体育', '健身', '运动'], label: '运动空间', kind: 'volume', weight: 24, floors: 2 },
 ];
+
+// 场地竖向的最小模型：只记「高差多少、低侧在哪、±0.000 暂按哪侧、地下几层什么用途」。
+// 不推断地形，也不做挡土墙/结构计算；人工给 siteData.vertical 时优先用人工值。
+function normalizeVertical(input, street) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const drop = Number(input.drop);
+  const basement = input.basement && typeof input.basement === 'object' ? input.basement : null;
+  const floors = Number(basement?.floors);
+  const uses = Array.isArray(basement?.uses)
+    ? basement.uses.filter((use) => typeof use === 'string').slice(0, 6)
+    : [];
+  if (!(drop > 0) && !(floors > 0)) return null;
+  return {
+    drop: drop > 0 ? round(drop, 2) : null,
+    lowSide: typeof input.lowSide === 'string' ? input.lowSide : (street || 'south'),
+    datum: input.datum === 'low' ? 'low' : 'high',
+    basement: floors > 0 ? { floors: Math.round(floors), uses } : null,
+    note: typeof input.note === 'string' ? input.note.slice(0, 160) : '',
+  };
+}
+
+function parseVertical(text, street) {
+  const source = String(text || '');
+  const dropMatch = /(?:高差|落差)\s*(?:约|为|：|:)?\s*(\d+(?:\.\d+)?)\s*(?:m|米)/i.exec(source)
+    || /(\d+(?:\.\d+)?)\s*(?:m|米)\s*(?:的)?\s*(?:高差|落差)/i.exec(source);
+  const floorMatch = /地下\s*([一二三四五六七八九十\d]+)\s*层/.exec(source);
+  const uses = ['设备房', '机房', '车库', '停车库', '库房'].filter((use) => source.includes(use));
+  return normalizeVertical({
+    drop: dropMatch ? Number(dropMatch[1]) : null,
+    lowSide: street || 'south',
+    datum: 'high',
+    basement: floorMatch ? { floors: cnNumber(floorMatch[1]), uses } : null,
+    note: '±0.000 暂按高侧；低侧为临街侧，需现场确认',
+  }, street);
+}
+
+function verticalSentence(vertical) {
+  if (!vertical) return '';
+  const parts = [];
+  if (vertical.drop) parts.push(`高差约 ${vertical.drop} m`);
+  parts.push(`低侧为${streetName(vertical.lowSide)}`);
+  parts.push(`±0.000 暂按${vertical.datum === 'low' ? '低侧' : '高侧'}`);
+  if (vertical.basement) {
+    const uses = vertical.basement.uses.length ? `（${vertical.basement.uses.join('、')}）` : '';
+    parts.push(`地下 ${vertical.basement.floors} 层${uses}`);
+  }
+  return `场地竖向：${parts.join('，')}。`;
+}
 
 export function parseSite({ site = '', brief = '', siteData = {} } = {}) {
   const text = `${site}\n${brief}`;
@@ -74,6 +124,9 @@ export function parseSite({ site = '', brief = '', siteData = {} } = {}) {
   if (has(['地铁', '车站', '交通'])) features.push('transit');
   if (has(['坡', '山'])) features.push('slope');
 
+  const vertical = normalizeVertical(siteData.vertical, street || 'south') || parseVertical(text, street || 'south');
+  const setbacks = normalizeSetbacks(siteData.setbacks, { width, depth }) || parseSetbacksFromText(text);
+
   return {
     width: round(width, 1),
     depth: round(depth, 1),
@@ -83,6 +136,9 @@ export function parseSite({ site = '', brief = '', siteData = {} } = {}) {
     features,
     hasWater: features.includes('water'),
     hasGreen: features.includes('green'),
+    vertical,
+    setbacks: setbacks && !setbacks.invalid ? setbacks : null,
+    setbacksInvalid: Boolean(setbacks?.invalid),
     raw: String(site || '').slice(0, 400),
   };
 }
@@ -102,40 +158,6 @@ function pickPrograms(brief) {
 
 function sumWeight(items) {
   return items.reduce((s, i) => s + (Number(i.weight) || 1), 0);
-}
-
-// 递归切分：每次按权重把矩形切两半，保证分区互不重叠且铺满。
-function sliceRect(rect, items, axis) {
-  if (items.length === 1) return [{ ...items[0], ...rect }];
-  if (items.length === 0) return [];
-
-  const total = sumWeight(items);
-  let acc = 0;
-  let cut = 1;
-  for (let i = 0; i < items.length - 1; i += 1) {
-    acc += Number(items[i].weight) || 1;
-    if (acc >= total / 2) { cut = i + 1; break; }
-    cut = i + 1;
-  }
-  const groupA = items.slice(0, cut);
-  const groupB = items.slice(cut);
-  if (!groupB.length) return [{ ...items[0], ...rect }];
-
-  const ratio = sumWeight(groupA) / total;
-  const nextAxis = axis === 'x' ? 'y' : 'x';
-
-  if (axis === 'x') {
-    const wa = rect.w * ratio;
-    return [
-      ...sliceRect({ x: rect.x, y: rect.y, w: wa, h: rect.h }, groupA, nextAxis),
-      ...sliceRect({ x: rect.x + wa, y: rect.y, w: rect.w - wa, h: rect.h }, groupB, nextAxis),
-    ];
-  }
-  const ha = rect.h * ratio;
-  return [
-    ...sliceRect({ x: rect.x, y: rect.y, w: rect.w, h: ha }, groupA, nextAxis),
-    ...sliceRect({ x: rect.x, y: rect.y + ha, w: rect.w, h: rect.h - ha }, groupB, nextAxis),
-  ];
 }
 
 function bandRect(street) {
@@ -164,6 +186,35 @@ const roundZone = (z) => ({
 
 export function planZones({ brief = '', site = '', siteData = {} } = {}) {
   const info = parseSite({ site, brief, siteData });
+  // 任务书带总建面时，先分面积预算再切几何；没有总建面的旧任务书仍走固定 weight。
+  // 基地面积必须按宽×进深算：brief 里的「3500㎡」是总建面，不能被 parseSite 当成基地面积。
+  const hints = parseBudgetHints(`${site}\n${brief}`);
+  if (hints.totalGfa) {
+    const budgetInfo = { ...info, area: round(info.width * info.depth, 1) };
+    const budget = buildAreaBudget({ site: budgetInfo, hints, setbacks: info.setbacks });
+    const zones = budget.zones.map((zone, index) => ({
+      ...zone,
+      color: zone.color || PALETTE[index % PALETTE.length],
+      note: zone.note || (zone.kind === 'volume' ? '按面积预算落位，需结合结构跨度与消防分区深化' : '按面积预算落位'),
+    }));
+    const entry = zones.find((zone) => zone.kind === 'plaza');
+    if (entry && /檐下广场/.test(`${site}\n${brief}`)) entry.label = '室外檐下广场';
+    const vertical = budgetInfo.vertical ? verticalSentence(budgetInfo.vertical) : '';
+    const rect = buildableRect(budgetInfo, budgetInfo.setbacks);
+    const constraints = checkConstraints({ site: budgetInfo, setbacks: budgetInfo.setbacks });
+    const setbackNote = budgetInfo.setbacks
+      ? `退线：北 ${budgetInfo.setbacks.north} / 南 ${budgetInfo.setbacks.south} / 东 ${budgetInfo.setbacks.east} / 西 ${budgetInfo.setbacks.west} m，可建范围 ${rect.w}×${rect.d} m（${rect.area} m²）。`
+      : '';
+    const conflictNote = constraints.conflicts.length ? `硬约束冲突：${constraints.conflicts.join('；')}。` : '';
+    return {
+      info: budgetInfo,
+      zones,
+      analysis: `${budget.analysis}${setbackNote}${conflictNote}${vertical}`,
+      budget: budget.budget,
+      constraints: { ...constraints, setbacks: budgetInfo.setbacks || null },
+    };
+  }
+
   const programs = pickPrograms(brief);
 
   const zones = [];
@@ -261,6 +312,7 @@ function buildAnalysis(info, zones) {
   if (footprint > 0) {
     parts.push(`建筑基底约 ${round(footprint, 0)} m²，按建议层数估算建筑面积约 ${round(gfa, 0)} m²，容积率约 ${round(gfa / info.area, 2)}`);
   }
+  if (info.vertical) parts.push(verticalSentence(info.vertical).replace(/。$/, ''));
   parts.push('分区为概念阶段的布局示意，退距、消防车道、日照与结构跨度需在方案深化时按当地规范复核');
   return parts.join('；') + '。';
 }
@@ -513,8 +565,9 @@ export function findZoning(id) {
 }
 
 export async function createZoning(projectId, { site = '', brief = '', siteData = {}, useAI = false, name = '' } = {}) {
-  const info = parseSite({ site, brief, siteData });
   let base = planZones({ brief, site, siteData });
+  // planZones 在预算路径里会把 base 面积改成宽×进深，落库与出图都用这一份，避免 3500 被写成基地面积。
+  const info = base.info;
 
   let strategy = 'rule';
   if (useAI) {
@@ -548,6 +601,8 @@ export async function createZoning(projectId, { site = '', brief = '', siteData 
 
   const title = name || `${info.width}×${info.depth} m 分区`;
   const svg = buildSvg({ zones: base.zones, info, title, analysis: base.analysis });
+  // 竖向信息要跟着分区一起落库，体块阶段才能从 site_data 读到同一份高差/地下层。
+  const storedSiteData = info.vertical ? { ...(siteData || {}), vertical: info.vertical } : (siteData || {});
   const ts = nowIso();
   const { lastId } = run(
     `INSERT INTO zonings (project_id, name, analysis, zones, svg, strategy, site_w, site_d, site_area, revision, site_data, created_at, updated_at)
@@ -561,7 +616,7 @@ export async function createZoning(projectId, { site = '', brief = '', siteData 
     info.width,
     info.depth,
     info.area,
-    JSON.stringify(siteData || {}),
+    JSON.stringify(storedSiteData),
     ts,
     ts,
   );

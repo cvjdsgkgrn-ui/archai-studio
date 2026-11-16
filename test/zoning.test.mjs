@@ -96,3 +96,46 @@ test('分区多的时候图例不会挤出画布', () => {
   assert.equal(xs.length, zones.length, '图例条目数与分区数不一致');
   for (const x of xs) assert.ok(x <= 960 - 64, `图例第 ${xs.indexOf(x) + 1} 项 x=${x} 超出画布`);
 });
+
+const DRILL_BRIEF = '城市街角综合文化建筑：含300座小剧场、100座黑匣子、排练厅、咖啡厅、室外檐下广场。约3500㎡，地下一层设备房+车库，地上四层。临街有高差约3m。';
+
+test('带总建面的任务书走面积预算：剧场 550–900、3500 硬约束可见', () => {
+  const plan = planZones({
+    site: '基地 40×25m，南侧临街，西侧公园',
+    brief: DRILL_BRIEF,
+  });
+  // 3500 是总建面，不能被当成基地面积。
+  assert.equal(plan.info.area, 1000);
+
+  const theater = plan.zones.find((zone) => zone.label === '剧场');
+  assert.ok(theater, '缺少剧场分区');
+  assert.ok(theater.area >= 550 && theater.area <= 900, `剧场 ${theater.area}㎡ 不在 550–900`);
+
+  assert.match(plan.analysis, /3500/);
+  assert.match(plan.analysis, /未分配/);
+  assert.match(plan.analysis, /容量不是瓶颈/);
+
+  const total = plan.zones.reduce((sum, zone) => sum + zone.area, 0);
+  assert.ok(Math.abs(total - 1000) < 20, `分区面积合计 ${total} 与基地 1000㎡ 不符`);
+});
+
+test('总建面压到 1200 时报超出硬约束，不偷偷缩放', () => {
+  const plan = planZones({
+    site: '基地 40×25m，南侧临街',
+    brief: DRILL_BRIEF.replace('3500㎡', '1200㎡'),
+  });
+  assert.match(plan.analysis, /超出硬约束/);
+});
+
+
+test('任务书里的 3m 高差与地下一层进入分析', () => {
+  const plan = planZones({
+    site: '基地 40×25m，南侧临街，西侧公园',
+    brief: DRILL_BRIEF,
+  });
+  assert.equal(plan.info.vertical.drop, 3);
+  assert.equal(plan.info.vertical.basement.floors, 1);
+  assert.match(plan.analysis, /场地竖向/);
+  assert.match(plan.analysis, /高差约 3 m/);
+  assert.match(plan.analysis, /地下 1 层/);
+});

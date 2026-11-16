@@ -20,6 +20,7 @@ import {
 } from './services/massing.mjs';
 import { STYLE_DIMS, createStyle, listStyles, removeStyle } from './services/style.mjs';
 import { listChain, appendEntry, removeEntry, exportMarkdown, CHAIN_KINDS } from './services/chain.mjs';
+import { buildPackageZip } from './services/package.mjs';
 import { listAssets, createAsset, updateAsset, removeAsset, ASSET_KINDS } from './services/assets.mjs';
 import {
   listAttachments, saveAttachment, removeAttachment, getAttachment, readAttachmentText,
@@ -112,6 +113,18 @@ export function buildRouter(meta) {
     const projectId = intParam(ctx.params.id);
     const project = ensureProject(projectId);
     return downloadResponse(exportMarkdown(projectId, project.name), `${project.name}-思维链.md`, 'text/markdown; charset=utf-8');
+  });
+
+  // ---------- 成果包 ----------
+  r.get('/api/v1/projects/:id/package', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    const project = ensureProject(projectId);
+    const pack = buildPackageZip(project);
+    return rawResponse(pack.zip, 'application/zip', {
+      'Content-Disposition': `attachment; filename="package.zip"; filename*=UTF-8''${encodeURIComponent(pack.name)}`,
+      'Cache-Control': 'no-store',
+      'X-Package-Missing': encodeURIComponent(pack.missing.join(' | ')),
+    });
   });
 
   // ---------- 案例 ----------

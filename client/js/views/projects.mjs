@@ -1,5 +1,5 @@
 // 项目索引页：新建、打开、删除。
-import { api } from '../api.mjs';
+import { api, fileUrl } from '../api.mjs';
 import { $, $$, esc, fmtDate, relTime, toast, confirmDialog, busy, emptyState } from '../ui.mjs';
 import { navigate } from '../nav.mjs';
 
@@ -15,6 +15,9 @@ function projectCard(p, i) {
       <span>${p.zoning_count || 0} 分区</span>
       <span class="spacer"></span>
       <span>${relTime(p.updated_at || p.created_at)}</span>
+      <a class="btn ghost icon sm" href="${fileUrl.package(p.id)}" title="导出成果包" aria-label="导出成果包" data-pack="${p.id}">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9m0 0l-3-3m3 3l3-3M4 15h12" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+      </a>
       <button class="btn ghost icon sm del" type="button" data-del="${p.id}" title="删除项目" aria-label="删除项目">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 6h10M8 6V4h4v2M7 6l.6 10h4.8L13 6" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
       </button>

@@ -137,5 +137,36 @@ test('分区没了以后，体块仍按生成时的基地尺寸导出', () => {
   assert.equal(preferred.area, 8000);
 
   // 两条路都没有才用默认值
-  assert.deepEqual(siteOfMassing({ rules: {} }), { width: 80, depth: 60, area: 4800 });
+  assert.deepEqual(siteOfMassing({ rules: {} }), { width: 80, depth: 60, area: 4800, vertical: null });
+});
+
+
+test('体块 rules 与 OBJ 带竖向说明', () => {
+  const site = {
+    width: 40, depth: 25, area: 1000,
+    vertical: { drop: 3, lowSide: 'south', datum: 'high', basement: { floors: 1, uses: ['设备房', '车库'] } },
+  };
+  const blocks = normalizeBlocks([
+    { label: '剧场', kind: 'volume', mW: 20, mD: 15, ox: 0, oy: 0, layers: 2, floorH: 4 },
+  ], site);
+  const rules = buildRules(blocks, site, '测试');
+  assert.equal(rules.site.vertical.drop, 3);
+  assert.equal(rules.site.vertical.basement.floors, 1);
+
+  const obj = buildObj(blocks, site, '测试');
+  assert.match(obj, /# 竖向：高差约 3 m/);
+  assert.match(obj, /地下 1 层/);
+});
+
+test('体块 footprint 与分区面积一致，6% 不再吃面积', () => {
+  const { zoning, blocks, site } = sample();
+  const zoneFootprint = zoning.zones
+    .filter((zone) => zone.kind === 'volume' || zone.kind === 'support')
+    .reduce((sum, zone) => sum + zone.area, 0);
+  const blockFootprint = blocks.reduce((sum, block) => sum + block.mW * block.mD, 0);
+  assert.ok(Math.abs(blockFootprint - zoneFootprint) < 2, `体块 ${blockFootprint}㎡ 与分区 ${zoneFootprint}㎡ 不一致`);
+
+  const rules = buildRules(blocks, site, '测试');
+  assert.ok(Math.abs(rules.summary.footprint - zoneFootprint) < 2);
+  assert.match(rules.areaBasis, /不含出图间距/);
 });

@@ -107,3 +107,51 @@ export function csvEscape(value) {
   const s = String(value ?? '');
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
+
+// 递归二分切分：每次按权重把矩形切两半，保证切出来的块互不重叠且铺满。
+// 分区与面积预算原型共用这一份，避免两个算法各自漂移。
+export function sliceRect(rect, items, axis) {
+  if (items.length === 1) return [{ ...items[0], ...rect }];
+  if (items.length === 0) return [];
+
+  const weightSum = (list) => list.reduce((s, item) => s + (Number(item.weight) || 1), 0);
+  const total = weightSum(items);
+  let acc = 0;
+  let cut = 1;
+  for (let i = 0; i < items.length - 1; i += 1) {
+    acc += Number(items[i].weight) || 1;
+    if (acc >= total / 2) { cut = i + 1; break; }
+    cut = i + 1;
+  }
+  const groupA = items.slice(0, cut);
+  const groupB = items.slice(cut);
+  if (!groupB.length) return [{ ...items[0], ...rect }];
+
+  const ratio = weightSum(groupA) / total;
+  const nextAxis = axis === 'x' ? 'y' : 'x';
+
+  if (axis === 'x') {
+    const wa = rect.w * ratio;
+    return [
+      ...sliceRect({ x: rect.x, y: rect.y, w: wa, h: rect.h }, groupA, nextAxis),
+      ...sliceRect({ x: rect.x + wa, y: rect.y, w: rect.w - wa, h: rect.h }, groupB, nextAxis),
+    ];
+  }
+  const ha = rect.h * ratio;
+  return [
+    ...sliceRect({ x: rect.x, y: rect.y, w: rect.w, h: ha }, groupA, nextAxis),
+    ...sliceRect({ x: rect.x, y: rect.y + ha, w: rect.w, h: rect.h - ha }, groupB, nextAxis),
+  ];
+}
+
+
+// 中文数字 1–99（「四层」「十二层」）。任务书与预填共用，避免两份各写一遍。
+export function cnNumber(text) {
+  const raw = String(text ?? '').trim();
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const digits = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (raw === '十') return 10;
+  const ten = /^([一二三四五六七八九])?十([一二三四五六七八九])?$/.exec(raw);
+  if (ten) return (digits[ten[1]] || 1) * 10 + (digits[ten[2]] || 0);
+  return digits[raw] || 0;
+}

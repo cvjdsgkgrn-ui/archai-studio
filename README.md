@@ -42,7 +42,7 @@
 ```bash
 npm start          # 启动，默认 http://127.0.0.1:4399
 npm run dev        # 改动自动重启
-npm test           # 66 项测试（单测 + HTTP 集成）
+npm test           # 101 项测试（单测 + HTTP 集成）
 ```
 
 ### 环境变量
@@ -128,6 +128,7 @@ archai-studio/
 | 风格 | `GET/POST /projects/:id/styles`、`DELETE /styles/:id` |
 | 素材 | `GET/POST /projects/:id/assets`、`PATCH/DELETE /assets/:id` |
 | 附件 | `GET/POST /projects/:id/attachments`、`GET /attachments/:id/file`、`/text`、`DELETE /attachments/:id` |
+| 成果包 | `GET /projects/:id/package`（zip：图纸 + 模型 + 风格 + 思维链 + 指标 + 清单） |
 | 备忘 | `GET/POST /projects/:id/memoranda`、`POST /projects/:id/memoranda/ask`、`PATCH/DELETE /memoranda/:id` |
 
 附件上传走原始字节（`POST .../attachments?name=xxx.pdf`，body 直接是文件内容），不经 base64，省内存也省体积。
@@ -181,8 +182,8 @@ server/data/
 
 ## 八、已知局限（如实）
 
-- **图片自动分组的准确度有限**：靠 alt / URL 关键词猜「场地图/体块图/平面图/空间图/细部图」，建筑站点的 alt 常是版权描述，会有不少进「未归类」。前端可以手动改组，但没有视觉模型就不装作认得。
-- **PDF 只留档不解析**：附件按原样保存，不做文字抽取。要把 PDF 里的任务书读进正文，得再接解析或 OCR。
+- **图片自动分组的准确度有限**：靠 URL / alt / 正文关键词加权初判，命中词会写进依据；无关键词进「未归类」。人工改组后标「人」并留改判记录，复看能看出错在哪。没有视觉模型就不装作认得。
+- **PDF 只解析文字型**：文字型 PDF 用内置 zlib 抽内容流，正文可插入任务书；扫描件/图片仍需 OCR（当前零依赖做不到，会明确报状态）。
 - **分区算法是确定性启发式**：按基地比例、面积、临街面做递归二分切分，保证铺满且不重叠，但它不懂建筑规范，间距、消防、日照都要你自己判断。AI 只在「功能构成」上给建议，几何仍然由算法算，所以同样的输入永远出同样的图。
 - **体块是灰盒**：只有体量，没有开洞、没有结构。它存在的意义是让尺寸和关系可以被验证，以及导进建模软件继续做。
 - **单用户、无鉴权**：没有账号体系，不要暴露到公网。
@@ -195,15 +196,21 @@ server/data/
 npm test
 ```
 
-66 项，覆盖：
+101 项，覆盖：
 
 | 文件 | 项数 | 内容 |
 |---|---|---|
 | `test/api.test.mjs` | 31 | 健康检查、安全头、项目 CRUD、分区、OBJ 坐标、`***` 不覆盖密钥、413、抓本机被拦、附件、备忘、思维链导出、级联删除、404 |
-| `test/zoning.test.mjs` | 8 | 尺寸/面积/临街面解析、铺满不重叠、入口朝街、SVG 内容与转义 |
-| `test/massing.test.mjs` | 8 | 体块只来自可建分区、位置不重合、OBJ 顶点为米制且在基地内、六面八点闭合、异常输入夹紧 |
-| `test/crawler.test.mjs` | 7 | 实体解码、正文抽取、og:title、图片绝对化与去重 |
+| `test/zoning.test.mjs` | 11 | 尺寸/面积/临街面解析、铺满不重叠、入口朝街、面积预算接入、竖向分析、SVG 内容与转义 |
+| `test/massing.test.mjs` | 10 | 体块只来自可建分区、位置不重合、OBJ 顶点为米制且在基地内、六面八点闭合、面积口径、竖向说明、异常输入夹紧 |
+| `test/crawler.test.mjs` | 8 | 实体解码、正文抽取、og:title、图片绝对化与去重、首页/文章页识别 |
+| `test/pdftext.test.mjs` | 4 | 文字型 PDF 抽正文、十六进制/ToUnicode、中文空格归一、无文字/加密状态 |
+| `test/package.test.mjs` | 3 | 成果包 zip 结构/CRC、齐全时含全部件、缺件点名 |
+| `test/constraints.test.mjs` | 6 | 退线解析/归一化、可建范围、覆盖率冲突、分区扣退线 |
+| `test/images.test.mjs` | 3 | 图片初判带依据、人工改判留痕、复看统计 |
 | `test/security.test.mjs` | 8 | 内网号段拦截（IPv4/IPv6）、协议与账号密码拒绝、公网放行 |
 | `test/stages.test.mjs` | 4 | 八阶段完成口径：辩论需收敛结论，分区/体块/风格需实质内容 |
+| `test/style.test.mjs` | 2 | 风格证据：每个命中维度带来源与原文片段；无文本依据时中性 |
+| `test/area-budget.test.mjs` | 11 | 面积预算原型：任务书预填、300 座区间、含地下硬约束、车库/设备估算、铺满不重叠、确定性 |
 
 `test/api.test.mjs` 会在临时目录起一个真实 HTTP 服务（`ARCHAI_DATA_DIR` 指向 `/tmp`），跑完即删，不碰你的 `server/data`。

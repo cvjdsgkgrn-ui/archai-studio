@@ -62,4 +62,5 @@ export const fileUrl = {
   massingRules: (id) => `${BASE}/massings/${id}/rules`,
   zoningSvg: (id) => `${BASE}/zonings/${id}/svg`,
   chainExport: (projectId) => `${BASE}/projects/${projectId}/chain/export`,
+  package: (projectId) => `${BASE}/projects/${projectId}/package`,
 };

@@ -59,12 +59,40 @@ export function fingerprint(src) {
   return hashHex(normalizeUrl(src));
 }
 
+// URL 里的英文关键词权重最高，其次是 alt，最后是上下文；命中词一起返回，便于复核。
+function scoreGroups({ alt = '', context = '', src = '' }) {
+  const hay = [
+    { text: String(src).toLowerCase(), weight: 3, where: 'URL' },
+    { text: String(alt).toLowerCase(), weight: 2, where: 'alt' },
+    { text: String(context).toLowerCase(), weight: 1, where: '正文' },
+  ];
+  return GROUP_DEFS.map((group) => {
+    const matched = [];
+    let score = 0;
+    for (const field of hay) {
+      for (const keyword of group.kw) {
+        if (!field.text.includes(keyword.toLowerCase())) continue;
+        if (matched.some((item) => item.keyword === keyword)) continue;
+        score += field.weight;
+        matched.push({ keyword, where: field.where });
+      }
+    }
+    return { label: group.label, score, matched };
+  }).sort((a, b) => b.score - a.score);
+}
+
 export function autoTag({ alt = '', context = '', src = '' }) {
-  const text = `${alt} ${context} ${src}`.toLowerCase();
-  const found = GROUP_DEFS.filter((g) => g.kw.some((k) => text.includes(k.toLowerCase())));
+  const ranked = scoreGroups({ alt, context, src });
+  const best = ranked[0];
+  const tags = ranked.filter((item) => item.score > 0).map((item) => item.label);
+  const confident = best && best.score >= 2;
   return {
-    tags: found.map((g) => g.label),
-    group_type: found[0]?.label || '未归类',
+    tags,
+    group_type: confident ? best.label : '未归类',
+    reason: confident
+      ? best.matched.slice(0, 3).map((item) => `${item.keyword}（${item.where}）`).join('、')
+      : '没有足够的关键词线索',
+    confidence: Math.min(1, (best?.score || 0) / 6),
   };
 }
 
@@ -75,11 +103,11 @@ export function addImage({ projectId, caseId, src, alt = '', context = '', sort 
   const dup = one('SELECT * FROM images WHERE case_id = ? AND fingerprint = ?', caseId, fp);
   if (dup) return { image: hydrate(dup), duplicate: true };
 
-  const { tags, group_type } = autoTag({ alt, context, src });
+  const { tags, group_type, reason } = autoTag({ alt, context, src });
   const nextSort = sort ?? ((one('SELECT COALESCE(MAX(sort), -1) AS s FROM images WHERE case_id = ?', caseId)?.s || -1) + 1);
   const { lastId } = run(
-    `INSERT INTO images (case_id, project_id, url, alt, context, auto_tags, group_type, sort, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'remote')`,
+    `INSERT INTO images (case_id, project_id, url, alt, context, auto_tags, group_type, sort, status, group_source, group_reason, group_history)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'remote', 'auto', ?, '[]')`,
     caseId,
     projectId,
     src,
@@ -88,6 +116,7 @@ export function addImage({ projectId, caseId, src, alt = '', context = '', sort 
     JSON.stringify(tags),
     group_type,
     nextSort,
+    String(reason || '').slice(0, 200),
   );
   return { image: getImage(lastId), duplicate: false };
 }
@@ -96,9 +125,17 @@ function hydrate(row) {
   if (!row) return row;
   let tags = [];
   try { tags = JSON.parse(row.auto_tags || '[]'); } catch { tags = []; }
+  let history = [];
+  try { history = JSON.parse(row.group_history || '[]'); } catch { history = []; }
   // 本地缓存路径属于服务端细节，不返回给前端
   const { cache_path, ...rest } = row;
-  return { ...rest, auto_tags: tags, cached: Boolean(cache_path) };
+  return {
+    ...rest,
+    auto_tags: tags,
+    group_history: history,
+    group_source: row.group_source || 'auto',
+    cached: Boolean(cache_path),
+  };
 }
 
 function getImageRow(id) {
@@ -122,13 +159,56 @@ export function storyboard(caseId) {
     .filter((g) => g.images.length);
   const ungrouped = images.filter((i) => !GROUP_DEFS.some((g) => g.label === i.group_type));
   if (ungrouped.length) groups.push({ key: 'other', label: '未归类', images: ungrouped });
-  return { case_id: caseId, total: images.length, groups };
+  const ungroupedCount = ungrouped.length;
+  return {
+    case_id: caseId,
+    total: images.length,
+    groups,
+    ungrouped: ungroupedCount,
+    judging: regroupCandidates(caseId),
+  };
 }
 
-export function setImageGroup(id, groupType) {
+// 人工改判时留一条历史：从哪个组改到哪个组、什么时候、依据是什么。
+export function setImageGroup(id, groupType, { reason = '' } = {}) {
   if (!GROUP_LABELS.includes(groupType)) throw new Error('未知的图组');
-  run('UPDATE images SET group_type = ? WHERE id = ?', groupType, id);
+  const row = getImageRow(id);
+  const history = (() => {
+    try { return JSON.parse(row.group_history || '[]'); } catch { return []; }
+  })();
+  history.push({
+    from: row.group_type || '未归类',
+    to: groupType,
+    at: new Date().toISOString(),
+    source: 'person',
+    reason: String(reason || '').slice(0, 200),
+  });
+  run(
+    'UPDATE images SET group_type = ?, group_source = ?, group_reason = ?, group_history = ? WHERE id = ?',
+    groupType,
+    'person',
+    String(reason || '').slice(0, 200),
+    JSON.stringify(history.slice(-20)),
+    id,
+  );
   return getImage(id);
+}
+
+// 复看：一张图最近一次人工改判之后，同案例里还有多少张没被改过。
+export function regroupCandidates(caseId) {
+  const images = listCaseImages(caseId);
+  const corrected = images.filter((image) => image.group_source === 'person');
+  const pending = images.filter((image) => image.group_source !== 'person');
+  return {
+    case_id: caseId,
+    total: images.length,
+    corrected: corrected.length,
+    pending: pending.length,
+    lastCorrections: corrected
+      .flatMap((image) => image.group_history.map((item) => ({ ...item, image_id: image.id, url: image.url })))
+      .slice(-10)
+      .reverse(),
+  };
 }
 
 export function updateImage(id, patch) {
@@ -137,7 +217,10 @@ export function updateImage(id, patch) {
   if (!GROUP_LABELS.includes(groupType)) throw new Error('未知的图组');
   const alt = patch.alt !== undefined ? String(patch.alt).slice(0, 300) : current.alt;
   const sort = patch.sort !== undefined ? Number(patch.sort) || 0 : current.sort;
-  run('UPDATE images SET group_type = ?, alt = ?, sort = ? WHERE id = ?', groupType, alt, sort, id);
+  if (patch.group_type !== undefined && groupType !== current.group_type) {
+    return setImageGroup(id, groupType, { reason: '在故事板里手动改判' });
+  }
+  run('UPDATE images SET alt = ?, sort = ? WHERE id = ?', alt, sort, id);
   return getImage(id);
 }
 

@@ -241,6 +241,10 @@ function migrateV2() {
   ensureColumn('images', 'bytes', 'INTEGER DEFAULT 0');
   ensureColumn('images', 'fetched_at', 'TEXT');
   ensureColumn('images', 'status', "TEXT DEFAULT 'remote'");
+  // 归类来源与改判记录：自动猜的、人工改的、以及改之前是什么（#6 复看用）。
+  ensureColumn('images', 'group_source', "TEXT DEFAULT 'auto'");
+  ensureColumn('images', 'group_reason', "TEXT DEFAULT ''");
+  ensureColumn('images', 'group_history', "TEXT DEFAULT '[]'");
 
   ensureColumn('debates', 'confidence', 'REAL DEFAULT 0');
   ensureColumn('debates', 'model', "TEXT DEFAULT ''");

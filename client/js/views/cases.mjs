@@ -25,12 +25,20 @@ function caseRow(c) {
 }
 
 function imageCard(img) {
+  const source = img.group_source === 'person' ? '人工' : '自动';
+  const clue = img.group_source === 'person'
+    ? (img.group_history?.slice(-1)[0]
+      ? `${img.group_history.slice(-1)[0].from} → ${img.group_history.slice(-1)[0].to}`
+      : '已人工确认')
+    : (img.group_reason || '无关键词线索');
+  const title = `${source}判定 · ${clue}`;
   return `<figure class="thumb" data-img="${img.id}">
     <img src="${fileUrl.image(img.id)}" alt="${esc(img.alt || '案例图片')}" loading="lazy">
     <div class="thumb-tools">
-      <select data-group="${img.id}" aria-label="图片分组">
+      <select data-group="${img.id}" aria-label="图片分组" title="${esc(title)}">
         ${['场地图', '体块图', '平面图', '空间图', '细部图', '未归类'].map((g) => `<option ${g === img.group_type ? 'selected' : ''}>${g}</option>`).join('')}
       </select>
+      <span class="tag" style="font-size:10px" title="${esc(title)}">${img.group_source === 'person' ? '人' : '机'}</span>
       <a href="${fileUrl.image(img.id)}" target="_blank" rel="noopener" title="查看原图">看</a>
       <button type="button" data-img-del="${img.id}" title="移除">×</button>
     </div>
@@ -39,7 +47,17 @@ function imageCard(img) {
 
 function storyboardHtml(sb) {
   if (!sb?.groups?.length) return '<p class="faint small">这篇案例没有提取到图片。</p>';
-  return sb.groups.map((g) => `
+  const judging = sb.judging || {};
+  const head = `<div class="tag-row" style="margin-bottom:10px">
+    <span class="tag">共 ${sb.total} 张</span>
+    <span class="tag ${sb.ungrouped ? '' : 'green'}">未归类 ${sb.ungrouped ?? 0}</span>
+    <span class="tag">人工改判 ${judging.corrected ?? 0}</span>
+    <span class="tag">待复核 ${judging.pending ?? 0}</span>
+  </div>
+  ${sb.ungrouped
+    ? '<p class="faint small" style="margin:0 0 10px">未归类的图：下拉里选一个组，改过的会标「人」，下次复看能看出当初错在哪。</p>'
+    : ''}`;
+  return head + sb.groups.map((g) => `
     <div class="storyboard-group">
       <h4>${esc(g.label)} <span class="count">${g.images.length}</span></h4>
       <div class="thumbs">${g.images.map(imageCard).join('')}</div>

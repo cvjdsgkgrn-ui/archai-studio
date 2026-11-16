@@ -34,6 +34,7 @@ export function siteOf(zoning) {
     width: Number(zoning?.site_w) || 80,
     depth: Number(zoning?.site_d) || 60,
     area: Number(zoning?.site_area) || (Number(zoning?.site_w) || 80) * (Number(zoning?.site_d) || 60),
+    vertical: zoning?.site_data?.vertical || null,
   };
 }
 
@@ -50,21 +51,22 @@ export function siteOfMassing(massing, zoning = undefined) {
   const depth = Number(saved?.depth) || 0;
   if (width > 0 && depth > 0) {
     const area = Number(saved?.area) || width * depth;
-    return { width, depth, area: area > 0 ? area : width * depth };
+    return { width, depth, area: area > 0 ? area : width * depth, vertical: saved?.vertical || null };
   }
-  return { width: 80, depth: 60, area: 4800 };
+  return { width: 80, depth: 60, area: 4800, vertical: null };
 }
 
 export function deriveBlocks(zoning, brief = '') {
   const site = siteOf(zoning);
   const buildable = (zoning.zones || []).filter((z) => z.kind === 'volume' || z.kind === 'support');
   const blocks = buildable.map((zone, i) => {
-    // 体块在分区内退让 6%，留出间距，便于读图
-    const inset = 0.06;
-    const w = (zone.w / 100) * site.width * (1 - inset * 2);
-    const d = (zone.h / 100) * site.depth * (1 - inset * 2);
-    const ox = (zone.x / 100) * site.width + (zone.w / 100) * site.width * inset;
-    const oy = (zone.y / 100) * site.depth + (zone.h / 100) * site.depth * inset;
+    // 体块直接落在分区边界上：早先的 6% 退让只是出图间距（便于读图），
+    // 却把建筑面积砍掉约 23%，导致体块 GFA 与分区估算对不上（#13）。
+    // 真正的建筑退距应作为显式输入，而不是统一乘在几何上。
+    const w = (zone.w / 100) * site.width;
+    const d = (zone.h / 100) * site.depth;
+    const ox = (zone.x / 100) * site.width;
+    const oy = (zone.y / 100) * site.depth;
     const block = {
       id: zone.id || `b${i + 1}`,
       zone_id: zone.id || '',
@@ -131,10 +133,15 @@ function safeObjName(label) {
 
 // OBJ：原点在基地西南角，+x 向东、+z 向北、+y 向上，单位米。
 export function buildObj(blocks, site, name = 'massing') {
+  const vertical = site.vertical;
+  const verticalLine = vertical
+    ? `# 竖向：${vertical.drop ? `高差约 ${vertical.drop} m，` : ''}低侧 ${vertical.lowSide || '未定'}，±0.000 按${vertical.datum === 'low' ? '低侧' : '高侧'}${vertical.basement ? `，地下 ${vertical.basement.floors} 层${vertical.basement.uses?.length ? `（${vertical.basement.uses.join('、')}）` : ''}` : ''}`
+    : null;
   const lines = [
     `# ArchAI Studio · ${name}`,
     '# 单位：米；原点：基地西南角；+x 向东，+z 向北，+y 向上',
     `# 基地：${round(site.width, 1)} × ${round(site.depth, 1)} m`,
+    ...(verticalLine ? [verticalLine] : []),
     '',
     'o site_boundary',
     `v 0 0 0`,
@@ -263,7 +270,7 @@ export function buildAxo(blocks, site, name = 'massing') {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="体块轴测">
   <rect width="${W}" height="${H}" fill="#f7f4ec"/>
   <text x="${pad}" y="34" font-family="Songti SC, Noto Serif CJK SC, serif" font-size="20" fill="#1f1f1b">${escapeXml(name)}</text>
-  <text x="${pad}" y="54" font-family="PingFang SC, sans-serif" font-size="11" fill="#6a6a60">体块轴测 · 基地 ${round(site.width, 1)} × ${round(site.depth, 1)} m · 最高 ${round(maxH, 1)} m · 单位：米</text>
+  <text x="${pad}" y="54" font-family="PingFang SC, sans-serif" font-size="11" fill="#6a6a60">体块轴测 · 基地 ${round(site.width, 1)} × ${round(site.depth, 1)} m · 最高 ${round(maxH, 1)} m${site.vertical?.drop ? ` · 高差 ${site.vertical.drop} m` : ''} · 单位：米</text>
   <polygon points="${ground}" fill="#e9e4d7" stroke="#b0392b" stroke-width="1" stroke-dasharray="8 4"/>
   ${parts}
   <g transform="translate(${pad},${H - 34})">
@@ -296,7 +303,12 @@ export function buildRules(blocks, site, name = '') {
   return {
     project: name,
     unit: 'm',
-    site: { width: round(site.width, 1), depth: round(site.depth, 1), area: round(site.area, 1) },
+    site: {
+      width: round(site.width, 1),
+      depth: round(site.depth, 1),
+      area: round(site.area, 1),
+      vertical: site.vertical || null,
+    },
     summary: {
       blocks: blocks.length,
       footprint: round(footprint, 1),
@@ -317,6 +329,7 @@ export function buildRules(blocks, site, name = '') {
       note: b.note || '',
     })),
     heightOrder: order.map((b) => b.label),
+    areaBasis: '体块 footprint = 分区边界 × 层数；不含出图间距',
     tip: order.length > 1
       ? `以 ${order[0].label} 作为体量统领，${order.slice(1).map((b) => b.label).join('、')} 依次退让；高度落差 ${round(order[0].mH - order[order.length - 1].mH, 1)} m。`
       : `${order[0]?.label || '体块'} 为唯一体量。`,

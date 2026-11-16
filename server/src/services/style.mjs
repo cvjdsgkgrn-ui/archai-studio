@@ -21,12 +21,55 @@ function enabledDims() {
   return STYLE_DIMS.filter((d) => !list.length || list.includes(d.label));
 }
 
+// 证据统一结构：{ source, kind, keyword, text }。离线走关键词，AI 走模型给的片段但必须能在原文里找到。
+function corpusSources({ brief = '', site = '', cases = [] } = {}) {
+  return [
+    { kind: 'brief', label: '任务书', text: String(brief || '') },
+    { kind: 'site', label: '基地', text: String(site || '') },
+    ...cases.map((item, index) => ({
+      kind: 'case',
+      label: String(item.title || `案例 ${index + 1}`).slice(0, 40),
+      text: String(item.content || ''),
+    })),
+  ].filter((source) => source.text.trim());
+}
+
+function snippet(text, keyword, width = 32) {
+  const lower = text.toLowerCase();
+  const index = lower.indexOf(String(keyword).toLowerCase());
+  if (index < 0) return '';
+  const start = Math.max(0, index - width);
+  const end = Math.min(text.length, index + String(keyword).length + width);
+  const body = text.slice(start, end).replace(/\s+/g, ' ').trim();
+  return `${start > 0 ? '…' : ''}${body}${end < text.length ? '…' : ''}`;
+}
+
 export function scoreStyle({ brief = '', site = '', cases = [] } = {}) {
-  const corpus = [brief, site, ...cases.map((c) => `${c.title || ''} ${c.content || ''}`)].join(' ').toLowerCase();
+  const sources = corpusSources({ brief, site, cases });
   const dims = enabledDims();
   const rows = dims.map((d) => {
-    const hits = d.kw.filter((k) => corpus.includes(k.toLowerCase()));
-    return { key: d.key, label: d.label, hits, score: Math.min(10, hits.length * 2.4) };
+    const evidence = [];
+    const seen = new Set();
+    for (const source of sources) {
+      for (const keyword of d.kw) {
+        const key = `${source.label}:${keyword}`;
+        if (seen.has(key)) continue;
+        if (!source.text.toLowerCase().includes(keyword.toLowerCase())) continue;
+        seen.add(key);
+        evidence.push({ source: source.label, kind: source.kind, keyword, text: snippet(source.text, keyword) });
+        if (evidence.length >= 3) break;
+      }
+      if (evidence.length >= 3) break;
+    }
+    const hits = [...new Set(evidence.map((item) => item.keyword))];
+    return {
+      key: d.key,
+      label: d.label,
+      hits,
+      score: Math.min(10, hits.length * 2.4),
+      evidence,
+      basis: evidence.length ? 'keyword' : 'none',
+    };
   });
   const max = Math.max(0, ...rows.map((r) => r.score));
   if (max === 0) {
@@ -40,13 +83,14 @@ export function scoreStyle({ brief = '', site = '', cases = [] } = {}) {
   return {
     dims: sorted,
     leading: sorted.filter((r) => r.score === max && r.score >= 4.8).map((r) => r.label).slice(0, 2),
-    note: `依据 ${sorted.reduce((s, r) => s + r.hits.length, 0)} 处文本线索，按关键词命中计分；这是提示而非结论。`,
+    note: `依据 ${sorted.reduce((s, r) => s + r.evidence.length, 0)} 处文本线索，按关键词命中计分；这是提示而非结论。`,
   };
 }
 
 async function scoreWithAI({ brief, site, cases }) {
   if (aiStatus().provider === 'mock') return null;
   const dims = enabledDims();
+  const sources = corpusSources({ brief, site, cases });
   const corpus = cases.map((c) => `${c.title}：${String(c.content || '').slice(0, 200)}`).join('\n');
   const data = await generate({
     task: 'style',
@@ -59,19 +103,42 @@ async function scoreWithAI({ brief, site, cases }) {
 基地：${site.slice(0, 500)}
 案例：${corpus.slice(0, 900)}
 
-只返回 JSON：{"dims":{"维度名":分数},"leading":["最高分维度"],"suggestion":"一句深化建议"}`,
+每个维度给 0–2 条原文依据；没有原文依据时 evidence 给空数组，不要编造。
+只返回 JSON：{"dims":{"维度名":{"score":数字,"evidence":[{"source":"任务书|基地|案例标题","text":"原文片段，最多 60 字"}]}},"leading":["最高分维度"],"suggestion":"一句深化建议"}`,
   });
   if (!data?.dims) return null;
-  return {
-    dims: dims.map((d) => ({
+  const rows = dims.map((d) => {
+    const raw = data.dims[d.label];
+    const score = round(clamp(Number(typeof raw === 'number' ? raw : raw?.score) || 0, 0, 10), 1);
+    const claimed = Array.isArray(raw?.evidence) ? raw.evidence : [];
+    const evidence = [];
+    for (const item of claimed) {
+      const text = String(item?.text || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!text) continue;
+      // 只采信能在原文里找到的片段；模型编的句子一律丢掉。
+      const hit = sources.find((source) => source.text.includes(text))
+        || sources.find((source) => source.label === String(item?.source || '') && source.text.includes(text));
+      if (!hit) continue;
+      evidence.push({ source: hit.label, kind: hit.kind, keyword: '', text });
+      if (evidence.length >= 2) break;
+    }
+    return {
       key: d.key,
       label: d.label,
       hits: [],
-      score: round(clamp(Number(data.dims[d.label]) || 0, 0, 10), 1),
-    })).sort((a, b) => b.score - a.score),
+      score,
+      evidence,
+      basis: evidence.length ? 'ai-text' : 'semantic',
+    };
+  }).sort((a, b) => b.score - a.score);
+  const semantic = rows.filter((row) => row.basis === 'semantic').length;
+  return {
+    dims: rows,
     leading: Array.isArray(data.leading) ? data.leading.filter((l) => dims.some((d) => d.label === l)).slice(0, 2) : [],
     suggestion: String(data.suggestion || '').slice(0, 300),
-    note: '由 AI 按语义评分，分数是相对倾向，不构成风格定论。',
+    note: semantic
+      ? `由 AI 按语义评分；其中 ${semantic} 个维度没有可核对的原文依据，已标注「由模型按语义判断」。`
+      : '由 AI 按语义评分，证据片段已与任务书/基地/案例原文核对。',
   };
 }
 

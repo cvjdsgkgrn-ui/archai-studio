@@ -8,7 +8,7 @@ import path from 'node:path';
 process.env.ARCHAI_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'archai-unit-crawl-'));
 
 const {
-  decodeEntities, htmlToText, extractTitle, extractContent, absoluteImageList,
+  decodeEntities, htmlToText, extractTitle, extractContent, absoluteImageList, looksLikeIndexPage,
 } = await import('../server/src/services/crawler.mjs');
 
 const PAGE = `<!doctype html><html><head>
@@ -77,4 +77,23 @@ test('图片列表去重且限制数量', () => {
   const html = Array.from({ length: 40 }, (_, i) => `<img src="/x/${i % 10}.jpg?v=${i}">`).join('');
   const list = absoluteImageList(html, 'https://example.com/');
   assert.ok(list.length <= 10, '同一张图不应重复计入');
+});
+
+
+test('首页/列表页被识别，文章页不被误杀', () => {
+  const nav = Array.from({ length: 24 }, (_, index) => `<a href="/p/${index}">项目 ${index}</a>`).join('');
+  const index = looksLikeIndexPage({
+    html: `<html><body><nav>${nav}</nav><h1>谷德设计网</h1><p>gooood 首页</p></body></html>`,
+    content: '谷德设计网 gooood 首页',
+    title: '谷德设计网 - gooood',
+  });
+  assert.equal(index, true);
+
+  const articleText = '建筑'.repeat(400);
+  const article = looksLikeIndexPage({
+    html: `<html><body><article><h1>街角小剧场</h1><p>${articleText}</p></article></body></html>`,
+    content: articleText,
+    title: '街角小剧场 | gooood',
+  });
+  assert.equal(article, false, '文章页被误判成列表页');
 });

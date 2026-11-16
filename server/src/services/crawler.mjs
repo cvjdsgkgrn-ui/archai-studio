@@ -75,6 +75,16 @@ export function extractContent(html = '') {
   return htmlToText(cleaned).slice(0, 20000);
 }
 
+// 首页/列表页的典型特征：链接很多、正文很短、标题是站点名。只做保守判定，
+// 宁可让真正的文章页通过，也不把文章页误杀成「列表页」。
+export function looksLikeIndexPage({ html = '', content = '', title = '' } = {}) {
+  const textLength = String(content).replace(/\s+/g, '').length;
+  const links = (String(html).match(/<a\b/gi) || []).length;
+  const hasArticle = /<article\b|<main\b/i.test(String(html));
+  const genericTitle = /首页|官网|gooood|谷德|设计网/i.test(String(title));
+  return textLength < 500 && links >= 20 && (!hasArticle || genericTitle);
+}
+
 export function hostOf(url) {
   try { return new URL(url).hostname.toLowerCase(); } catch { return ''; }
 }
@@ -114,6 +124,9 @@ export async function fetchCase(url) {
   const title = extractTitle(html) || url;
   const content = extractContent(html);
   if (!content && !title) throw new Error('页面没有可提取的正文');
+  if (looksLikeIndexPage({ html, content, title })) {
+    throw new Error('这看起来是列表页/首页，不是单篇文章。请打开具体文章再复制链接（例如标题下的「阅读全文」）。');
+  }
   return {
     url: res.url,
     title: title.slice(0, 200),

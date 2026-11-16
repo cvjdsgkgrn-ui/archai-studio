@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 · 体块层高梯度（抛弃式）</title>
+<style>
+  :root {
+    --paper: #f7f4ec;
+    --ink: #23231f;
+    --muted: #6f6b5f;
+    --line: #d9d3c3;
+    --accent: #b0392b;
+    --card: #fffdf7;
+    --soft: #efeadd;
+    --ok: #4b6b4a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.6 "PingFang SC", "Noto Sans CJK SC", -apple-system, sans-serif;
+  }
+  .page { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+  .kicker { color: var(--accent); font-size: 12px; letter-spacing: .16em; text-transform: uppercase; margin: 0 0 8px; }
+  h1 { font-family: "Songti SC", "Noto Serif CJK SC", serif; font-size: 32px; font-weight: 600; margin: 0 0 8px; }
+  .question {
+    background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+    padding: 14px 18px; margin: 18px 0 24px; max-width: 900px;
+  }
+  .question strong { color: var(--accent); }
+  .note { color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 4px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  .card h2 { font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+  .totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+  .totals div { background: var(--soft); padding: 8px 10px; }
+  .totals b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .totals span { font-size: 11px; color: var(--muted); }
+  .change {
+    min-height: 38px; background: #fbf3e8; border: 1px dashed #d8b9a0;
+    padding: 8px 12px; font-size: 13px; color: #6b4432; margin-bottom: 14px;
+  }
+  .block { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  .block-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .swatch { width: 10px; height: 10px; display: inline-block; border: 1px solid #555; }
+  .block-head b { font-size: 16px; }
+  .block-meta { color: var(--muted); font-size: 12px; }
+  table.floors { width: 100%; border-collapse: collapse; margin: 10px 0 8px; }
+  table.floors th, table.floors td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eee7d8; font-size: 13px; }
+  table.floors th { color: var(--muted); font-weight: 500; font-size: 11px; letter-spacing: .06em; }
+  table.floors td.num, table.floors th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type="number"] {
+    width: 74px; padding: 4px 6px; border: 1px solid var(--line); background: #fff;
+    font: inherit; font-variant-numeric: tabular-nums; text-align: right;
+  }
+  button {
+    font: inherit; font-size: 13px; padding: 6px 10px; cursor: pointer;
+    border: 1px solid #b9b2a2; background: #fffdf7; color: var(--ink);
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: .45; cursor: default; }
+  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .preview svg { width: 100%; height: auto; display: block; background: #fbf8f1; border: 1px solid var(--line); }
+  pre.obj {
+    max-height: 300px; overflow: auto; background: #22211d; color: #e8e1cf;
+    padding: 12px; font-size: 11.5px; line-height: 1.5; margin: 0;
+  }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .scenario { border: 1px solid var(--line); background: var(--card); padding: 14px; }
+  .scenario p { margin: 0 0 10px; }
+  .steps { display: grid; gap: 6px; }
+  .steps button { text-align: left; }
+  .steps button.done { color: var(--muted); border-style: dashed; }
+  .legal { color: var(--ok); font-size: 12px; }
+  .illegal { color: var(--accent); font-size: 12px; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <p class="kicker">Prototype · throwaway · 2026-11-16</p>
+  <h1>体块层高梯度</h1>
+  <p class="note">这不是产品功能，是一个用来回答设计问题的抛弃式原型；双击打开即可，不写数据库。</p>
+
+  <div class="question">
+    <strong>要回答的问题：</strong>把体块从「一个层高数字」改成「每层一个高度」之后，
+    OBJ 还能保持米制、可导入，轴测与 GFA 仍然自洽吗？<br>
+    <span class="note">范围：只做层高梯度，不做开洞/退台/柱网；用两个体块（剧场 + 黑匣子）跑边界情况。</span>
+  </div>
+
+  <div class="grid">
+    <section>
+      <div class="card">
+        <h2>当前状态</h2>
+        <div class="totals" id="totals"></div>
+        <div class="change" id="change">还没有改动。</div>
+        <div id="blocks"></div>
+      </div>
+
+      <div class="card">
+        <h2>自由试</h2>
+        <div class="btn-row" id="free"></div>
+        <p class="note" style="margin:10px 0 0">直接改每层高度也会立刻更新状态；改完看右边的 OBJ 与立面。</p>
+      </div>
+
+      <div class="card">
+        <h2>引导场景</h2>
+        <div class="tabs" id="tabs"></div>
+        <div class="scenario" id="scenario"></div>
+      </div>
+    </section>
+
+    <section class="preview">
+      <div class="card">
+        <h2>立面 / 体块预览（按层高累计）</h2>
+        <div id="svg"></div>
+        <p class="note" style="margin-top:8px">原型用立面代替轴测，方便看清每层高度；OBJ 仍按真实三维坐标生成。</p>
+      </div>
+      <div class="card">
+        <h2>导出的 OBJ 片段（真实坐标）</h2>
+        <pre class="obj" id="obj"></pre>
+        <p class="note" style="margin-top:8px">每个体块仍是 8 个外围顶点 + 6 个面；楼层用 <code>l</code> 线框表达，不改导入约定。</p>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    抛弃式原型：纯函数在页面内的 <code>&lt;script id="logic"&gt;</code> 里，验证完可以整段搬进真实模块；
+    页面外壳不进入产品。
+  </footer>
+</div>
+
+<script id="logic">
+// ===== 可搬走的纯逻辑：层高梯度状态 =====
+// 不碰 DOM、不读页面；页面只调用这里的函数。
+const MassingDepth = (() => {
+  const MIN_H = 2.2;
+  const MAX_H = 8;
+  const INITIAL = {
+    site: { width: 40, depth: 25 },
+    blocks: [
+      { id: 'theater', label: '剧场', ox: 0, oy: 0, w: 20, d: 15, heights: [6, 4.5, 4, 3.6], color: '#c3ccd4' },
+      { id: 'blackbox', label: '黑匣子', ox: 22, oy: 0, w: 12, d: 12, heights: [5, 5], color: '#d8cbb6' },
+    ],
+    lastChange: '',
+  };
+
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const clamp = (n) => Math.min(MAX_H, Math.max(MIN_H, Math.round(Number(n) * 10) / 10));
+  const sum = (list) => list.reduce((total, n) => total + Number(n || 0), 0);
+
+  function init() {
+    return clone(INITIAL);
+  }
+
+  function setHeight(state, blockId, index, value) {
+    const next = clone(state);
+    const block = next.blocks.find((item) => item.id === blockId);
+    if (!block || !block.heights[index]) return state;
+    const before = block.heights[index];
+    block.heights[index] = clamp(value);
+    next.lastChange = `${block.label} 第 ${index + 1} 层：${before} m → ${block.heights[index]} m`;
+    return next;
+  }
+
+  // base = 首层层高，step = 每层递减（负数就是逐层变高）。
+  function applyGradient(state, blockId, { base, step }) {
+    const next = clone(state);
+    const block = next.blocks.find((item) => item.id === blockId);
+    if (!block) return state;
+    block.heights = block.heights.map((_, index) => clamp(Number(base) - Number(step) * index));
+    next.lastChange = `${block.label}：按首层 ${base} m、每层 ${step >= 0 ? '递减' : '递增'} ${Math.abs(step)} m 重排`;
+    return next;
+  }
+
+  function equalize(state, blockId, height) {
+    const next = clone(state);
+    const block = next.blocks.find((item) => item.id === blockId);
+    if (!block) return state;
+    block.heights = block.heights.map(() => clamp(height));
+    next.lastChange = `${block.label}：全部改成 ${clamp(height)} m`;
+    return next;
+  }
+
+  function equalizeAll(state, height) {
+    const next = clone(state);
+    next.blocks.forEach((block) => { block.heights = block.heights.map(() => clamp(height)); });
+    next.lastChange = `全部体块：每层 ${clamp(height)} m`;
+    return next;
+  }
+
+  function reset() {
+    const next = clone(INITIAL);
+    next.lastChange = '已回到初始状态';
+    return next;
+  }
+
+  function derive(state) {
+    const blocks = state.blocks.map((block) => {
+      let top = 0;
+      const floors = block.heights.map((height, index) => {
+        top = Math.round((top + height) * 100) / 100;
+        return { index, height, top };
+      });
+      const footprint = block.w * block.d;
+      return {
+        ...block,
+        floors,
+        totalHeight: top,
+        footprint,
+        gfa: footprint * block.heights.length,
+        volume: footprint * top,
+      };
+    });
+    const footprint = sum(blocks.map((block) => block.footprint));
+    const gfa = sum(blocks.map((block) => block.gfa));
+    const volume = sum(blocks.map((block) => block.volume));
+    const maxHeight = Math.max(0, ...blocks.map((block) => block.totalHeight));
+    const issues = [];
+    blocks.forEach((block) => {
+      if (block.totalHeight > 40) issues.push(`${block.label} 总高 ${block.totalHeight} m 超过 40 m，需要拆分或退台`);
+      block.floors.forEach((floor) => {
+        if (floor.height < MIN_H || floor.height > MAX_H) issues.push(`${block.label} 第 ${floor.index + 1} 层超出 ${MIN_H}–${MAX_H} m`);
+      });
+    });
+    return { blocks, footprint, gfa, volume, maxHeight, issues };
+  }
+
+  function slug(text) {
+    return String(text || 'block').replace(/\s+/g, '_').replace(/[^\w\u4e00-\u9fa5-]/g, '') || 'block';
+  }
+
+  // OBJ：原点西南角，+x 东、+z 北、+y 上，单位米。
+  // 外围仍是 8 顶点 6 面；每层另加 4 个顶点 + 一个 l 环，线框表达层高梯度。
+  function toObj(state) {
+    const { blocks } = derive(state);
+    const site = state.site;
+    const lines = [
+      '# 原型：体块层高梯度',
+      '# 单位：米；原点：基地西南角；+x 向东，+z 向北，+y 向上',
+      `# 基地：${site.width} × ${site.depth} m`,
+      '',
+      'o site_boundary',
+      'v 0 0 0',
+      `v ${site.width} 0 0`,
+      `v ${site.width} 0 ${site.depth}`,
+      `v 0 0 ${site.depth}`,
+      'l 1 2 3 4 1',
+      '',
+    ];
+    let offset = 4;
+    for (const block of blocks) {
+      const x0 = block.ox;
+      const x1 = block.ox + block.w;
+      const z0 = block.oy;
+      const z1 = block.oy + block.d;
+      const h = block.totalHeight;
+      const corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+      lines.push(`o ${slug(block.label)}`);
+      for (const [x, z] of corners) lines.push(`v ${x.toFixed(2)} 0.00 ${z.toFixed(2)}`);
+      for (const [x, z] of corners) lines.push(`v ${x.toFixed(2)} ${h.toFixed(2)} ${z.toFixed(2)}`);
+      // 底面 / 顶面 / 四面
+      lines.push(`f ${offset + 1} ${offset + 2} ${offset + 3} ${offset + 4}`);
+      lines.push(`f ${offset + 8} ${offset + 7} ${offset + 6} ${offset + 5}`);
+      lines.push(`f ${offset + 1} ${offset + 5} ${offset + 6} ${offset + 2}`);
+      lines.push(`f ${offset + 2} ${offset + 6} ${offset + 7} ${offset + 3}`);
+      lines.push(`f ${offset + 3} ${offset + 7} ${offset + 8} ${offset + 4}`);
+      lines.push(`f ${offset + 4} ${offset + 8} ${offset + 5} ${offset + 1}`);
+      let lineIndex = offset + 8;
+      for (const floor of block.floors) {
+        lines.push(`# 第 ${floor.index + 1} 层：层高 ${floor.height.toFixed(2)} m，顶标高 ${floor.top.toFixed(2)} m`);
+        for (const [x, z] of corners) lines.push(`v ${x.toFixed(2)} ${floor.top.toFixed(2)} ${z.toFixed(2)}`);
+        lines.push(`l ${lineIndex + 1} ${lineIndex + 2} ${lineIndex + 3} ${lineIndex + 4} ${lineIndex + 1}`);
+        lineIndex += 4;
+      }
+      offset = lineIndex;
+      lines.push('');
+    }
+    return lines.join('\n');
+  }
+
+  // 立面预览：屏幕 x 用体块 x 位置，屏幕 y 用累计高度；每层一条横线。
+  function toSvg(state) {
+    const { blocks } = derive(state);
+    const site = state.site;
+    const W = 720;
+    const H = 420;
+    const pad = 36;
+    const maxH = Math.max(1, ...blocks.map((block) => block.totalHeight));
+    const scaleX = (W - pad * 2) / Math.max(1, site.width);
+    const scaleY = (H - pad * 2) / Math.max(1, maxH);
+    const scale = Math.min(scaleX, scaleY);
+    const ox = pad + ((W - pad * 2) - site.width * scale) / 2;
+    const oy = H - pad;
+    const px = (x) => ox + x * scale;
+    const py = (y) => oy - y * scale;
+    const parts = [];
+    parts.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="#fbf8f1"/>`);
+    parts.push(`<line x1="${pad}" y1="${oy}" x2="${W - pad}" y2="${oy}" stroke="#8b8578" stroke-width="1"/>`);
+    parts.push(`<text x="${pad}" y="${H - 12}" font-size="11" fill="#6f6b5f">0 m</text>`);
+    for (const block of blocks) {
+      const x0 = px(block.ox);
+      const x1 = px(block.ox + block.w);
+      let previous = 0;
+      block.floors.forEach((floor, index) => {
+        const yTop = py(floor.top);
+        const yBottom = py(previous);
+        const shade = index % 2 === 0 ? block.color : '#b7c0c6';
+        parts.push(`<rect x="${x0.toFixed(1)}" y="${yTop.toFixed(1)}" width="${(x1 - x0).toFixed(1)}" height="${(yBottom - yTop).toFixed(1)}" fill="${shade}" stroke="#4a4a42" stroke-width="0.8"/>`);
+        parts.push(`<text x="${(x0 + 4).toFixed(1)}" y="${((yTop + yBottom) / 2 + 4).toFixed(1)}" font-size="10" fill="#23231f">${floor.height.toFixed(1)}</text>`);
+        previous = floor.top;
+      });
+      parts.push(`<text x="${((x0 + x1) / 2).toFixed(1)}" y="${(py(block.totalHeight) - 8).toFixed(1)}" text-anchor="middle" font-size="12" fill="#23231f">${block.label} · ${block.totalHeight.toFixed(1)} m</text>`);
+    }
+    parts.push(`<text x="${pad}" y="${pad - 8}" font-size="12" fill="#6f6b5f">立面（米制）；每格是一个自然层，数字为该层层高</text>`);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="体块层高立面">${parts.join('')}</svg>`;
+  }
+
+  return {
+    MIN_H, MAX_H, init, setHeight, applyGradient, equalize, equalizeAll, reset, derive, toObj, toSvg,
+  };
+})();
+</script>
+
+<script>
+// ===== 页面外壳：只负责渲染与事件，不进入产品 =====
+const $ = (selector) => document.querySelector(selector);
+let state = MassingDepth.init();
+let activeScenario = null;
+let stepIndex = 0;
+
+const SCENARIOS = [
+  {
+    id: 'theater',
+    title: '剧场：下重上轻',
+    intro: '剧场首层要高（舞台/池座），上层逐步压到 3.6–4 m。看总高、GFA 与 OBJ 的层线是否还说得通。',
+    steps: [
+      { label: '把剧场第 1 层改成 6.0 m', run: (s) => MassingDepth.setHeight(s, 'theater', 0, 6) },
+      { label: '按 6.0 起、每层减 0.65 m 重排', run: (s) => MassingDepth.applyGradient(s, 'theater', { base: 6, step: 0.65 }) },
+      { label: '把剧场第 4 层压到 2.2 m 边界', run: (s) => MassingDepth.setHeight(s, 'theater', 3, 2.2) },
+    ],
+  },
+  {
+    id: 'compare',
+    title: '黑匣子：等层高 vs 渐变',
+    intro: '同样 4 层、同样 footprint，层高变化只改体积与 OBJ 层线，不改 GFA。确认这个口径是不是你想要的。',
+    steps: [
+      { label: '黑匣子全部改成 5.0 m', run: (s) => MassingDepth.equalize(s, 'blackbox', 5) },
+      { label: '黑匣子改成下轻上重（3.6 起、每层 +0.4）', run: (s) => MassingDepth.applyGradient(s, 'blackbox', { base: 3.6, step: -0.4 }) },
+      { label: '全部体块等层高 3.6 m', run: (s) => MassingDepth.equalizeAll(s, 3.6) },
+    ],
+  },
+  {
+    id: 'edge',
+    title: '边界：不可能的高度',
+    intro: '把一层压到 1 m、或抬到 12 m，看状态模型是拒绝、夹紧还是静默接受。原型现在选择「夹紧到 2.2–8 m 并写明」。',
+    steps: [
+      { label: '把剧场第 2 层输入 1.0 m', run: (s) => MassingDepth.setHeight(s, 'theater', 1, 1) },
+      { label: '把剧场第 2 层输入 12.0 m', run: (s) => MassingDepth.setHeight(s, 'theater', 1, 12) },
+      { label: '把剧场第 3 层输入 2.2 m（合法下限）', run: (s) => MassingDepth.setHeight(s, 'theater', 2, 2.2) },
+    ],
+  },
+];
+
+function totalsHtml(d) {
+  return `
+    <div><span>基底</span><b>${Math.round(d.footprint)}<small> m²</small></b></div>
+    <div><span>估算 GFA</span><b>${Math.round(d.gfa)}<small> m²</small></b></div>
+    <div><span>总体积</span><b>${Math.round(d.volume)}<small> m³</small></b></div>
+    <div><span>最高点</span><b>${d.maxHeight.toFixed(1)}<small> m</small></b></div>`;
+}
+
+function blocksHtml(d) {
+  return d.blocks.map((block) => `
+    <div class="block">
+      <div class="block-head">
+        <span class="swatch" style="background:${block.color}"></span>
+        <b>${block.label}</b>
+        <span class="block-meta">${block.w} × ${block.d} m · ${block.heights.length} 层 · 总高 ${block.totalHeight.toFixed(1)} m · GFA ${Math.round(block.gfa)} m²</span>
+      </div>
+      <table class="floors">
+        <thead><tr><th>层</th><th class="num">层高 m</th><th class="num">顶标高 m</th><th>备注</th></tr></thead>
+        <tbody>
+          ${block.floors.map((floor) => `<tr>
+            <td>第 ${floor.index + 1} 层</td>
+            <td class="num"><input type="number" min="${MassingDepth.MIN_H}" max="${MassingDepth.MAX_H}" step="0.1" value="${floor.height}" data-block="${block.id}" data-floor="${floor.index}"></td>
+            <td class="num">${floor.top.toFixed(2)}</td>
+            <td class="block-meta">${floor.index === 0 ? '首层 / 入口' : floor.index === block.floors.length - 1 ? '顶层' : ''}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+      <div class="btn-row">
+        <button data-equal="${block.id}:3.6">等层高 3.6</button>
+        <button data-gradient="${block.id}:down">下重上轻</button>
+        <button data-gradient="${block.id}:up">下轻上重</button>
+      </div>
+    </div>`).join('');
+}
+
+function scenarioHtml() {
+  if (!activeScenario) {
+    return '<p class="note">选一个场景开始；开始时会重置到初始状态，保证每次跑法一致。</p>';
+  }
+  const scenario = SCENARIOS.find((item) => item.id === activeScenario);
+  const done = stepIndex >= scenario.steps.length;
+  return `
+    <p>${scenario.intro}</p>
+    <div class="steps">
+      ${scenario.steps.map((step, index) => {
+        if (index < stepIndex) return `<button class="done" disabled>✓ ${step.label}</button>`;
+        if (index === stepIndex) return `<button data-step="${index}">${step.label}</button>`;
+        return `<button disabled>${step.label}</button>`;
+      }).join('')}
+    </div>
+    <p class="${done ? 'legal' : 'note'}" style="margin:10px 0 0">${done ? '场景完成。看状态、立面与 OBJ；可以继续自由试。' : '按顺序点下一步；每点一次状态都会重算。'}</p>`;
+}
+
+function render() {
+  const d = MassingDepth.derive(state);
+  $('#totals').innerHTML = totalsHtml(d);
+  $('#change').textContent = state.lastChange || '还没有改动。';
+  $('#blocks').innerHTML = blocksHtml(d);
+  $('#svg').innerHTML = MassingDepth.toSvg(state);
+  $('#obj').textContent = MassingDepth.toObj(state);
+  $('#tabs').innerHTML = SCENARIOS.map((scenario) => `<button data-scenario="${scenario.id}" class="${activeScenario === scenario.id ? 'active' : ''}">${scenario.title}</button>`).join('');
+  $('#scenario').innerHTML = scenarioHtml();
+  $('#free').innerHTML = `
+    <button class="primary" data-free="reset">重置</button>
+    <button data-free="equal">全部等层高 3.6</button>
+    <button data-free="gradient-down">全部下重上轻</button>
+    <button data-free="gradient-up">全部下轻上重</button>`;
+  wire();
+}
+
+function wire() {
+  document.querySelectorAll('input[data-block]').forEach((input) => {
+    input.addEventListener('change', () => {
+      state = MassingDepth.setHeight(state, input.dataset.block, Number(input.dataset.floor), Number(input.value));
+      render();
+    });
+  });
+  document.querySelectorAll('[data-equal]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const [blockId, height] = button.dataset.equal.split(':');
+      state = MassingDepth.equalize(state, blockId, Number(height));
+      render();
+    });
+  });
+  document.querySelectorAll('[data-gradient]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const [blockId, mode] = button.dataset.gradient.split(':');
+      state = mode === 'down'
+        ? MassingDepth.applyGradient(state, blockId, { base: 6, step: 0.65 })
+        : MassingDepth.applyGradient(state, blockId, { base: 3.6, step: -0.4 });
+      render();
+    });
+  });
+  document.querySelectorAll('[data-free]').forEach((button) => {
+    button.addEventListener('click', () => {
+      if (button.dataset.free === 'reset') state = MassingDepth.reset();
+      else if (button.dataset.free === 'equal') state = MassingDepth.equalizeAll(state, 3.6);
+      else if (button.dataset.free === 'gradient-down') {
+        state = MassingDepth.applyGradient(state, 'theater', { base: 6, step: 0.65 });
+        state = MassingDepth.applyGradient(state, 'blackbox', { base: 6, step: 0.65 });
+      } else if (button.dataset.free === 'gradient-up') {
+        state = MassingDepth.applyGradient(state, 'theater', { base: 3.6, step: -0.4 });
+        state = MassingDepth.applyGradient(state, 'blackbox', { base: 3.6, step: -0.4 });
+      }
+      render();
+    });
+  });
+  document.querySelectorAll('[data-scenario]').forEach((button) => {
+    button.addEventListener('click', () => {
+      activeScenario = button.dataset.scenario;
+      stepIndex = 0;
+      state = MassingDepth.reset();
+      render();
+    });
+  });
+  document.querySelectorAll('[data-step]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const scenario = SCENARIOS.find((item) => item.id === activeScenario);
+      const step = scenario?.steps[stepIndex];
+      if (!step) return;
+      state = step.run(state);
+      stepIndex += 1;
+      render();
+    });
+  });
+}
+
+render();
+</script>
+</body>
+</html>

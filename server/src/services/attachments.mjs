@@ -8,6 +8,7 @@ import { all, one, run, touchProject } from '../db.mjs';
 import { HttpError, notFound } from '../http.mjs';
 import { nowIso, extOf, safeFileName } from '../util.mjs';
 import { appendEntry } from './chain.mjs';
+import { extractPdfText } from './pdftext.mjs';
 
 const TYPE_BY_EXT = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -117,8 +118,23 @@ export async function removeAttachment(id) {
 // 而且没有读之前先看大小，超大文件会整块读进内存再判断。
 export async function readAttachmentText(id) {
   const row = getAttachment(id);
-  if (row.kind !== 'text' && !TEXT_EXT.has(extOf(row.name))) {
-    throw new HttpError(400, '只有文本类附件（txt / md / csv / json）可以直接读取内容');
+  const ext = extOf(row.name);
+  // 文字型 PDF：用内置 zlib 解内容流，抽出 Tj/TJ 文本；扫描件明确报需要 OCR。
+  if (row.kind === 'pdf' || ext === '.pdf') {
+    const info = await stat(row.file).catch(() => null);
+    if (!info) throw notFound('附件文件已丢失');
+    if (info.size > 20 * 1024 * 1024) throw new HttpError(413, 'PDF 超过 20 MB，请先拆分或下载后查看');
+    const { readFile } = await import('node:fs/promises');
+    const buf = await readFile(row.file);
+    const result = extractPdfText(buf);
+    if (result.status === 'ok') return result.text;
+    throw new HttpError(422, result.note || 'PDF 里没有可抽取的文字，可能需要 OCR');
+  }
+  if (row.kind === 'image' || /^image\//.test(row.mime || '') || /\.(png|jpe?g|webp|gif)$/i.test(row.name)) {
+    throw new HttpError(422, '图片里的文字需要 OCR；当前零依赖版本做不到，请改贴文字或接入外部 OCR。');
+  }
+  if (row.kind !== 'text' && !TEXT_EXT.has(ext)) {
+    throw new HttpError(400, '只有文本类附件（txt / md / csv / json）或文字型 PDF 可以读取内容');
   }
   const info = await stat(row.file).catch(() => null);
   if (!info) throw notFound('附件文件已丢失');
