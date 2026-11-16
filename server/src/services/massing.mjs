@@ -7,6 +7,7 @@ import { generate, aiStatus } from '../ai.mjs';
 import { appendEntry } from './chain.mjs';
 import { getZoning, findZoning } from './zoning.mjs';
 import { levelsOf, summarizeLevels, outdoorGround, DEFAULT_SLAB } from './levels.mjs';
+import { constraintHints } from './hints.mjs';
 
 const LAYERS_BY_LABEL = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -397,12 +398,16 @@ export function buildRules(blocks, site, name = '') {
       note: b.note || '',
     })),
     heightOrder: order.map((b) => b.label),
+    hints: constraintHints({ site, blocks }),
     areaBasis: '体块 footprint = 分区边界 × 层数；不含出图间距',
     heightBasis: '层高可逐层不同；height = 各层高度之和，floorHeight 为均值',
     levelBasis: '楼面标高相对 ±0.000（OBJ 的 y=0）；地下/半地下按 GB 50352-2019 的「埋深 ÷ 净高」判定，室外地坪取高侧从严',
-    tip: order.length > 1
-      ? `以 ${order[0].label} 作为体量统领，${order.slice(1).map((b) => b.label).join('、')} 依次退让；高度落差 ${round(order[0].mH - order[order.length - 1].mH, 1)} m。`
-      : `${order[0]?.label || '体块'} 为唯一体量。`,
+    tip: [
+      order.length > 1
+        ? `以 ${order[0].label} 作为体量统领，${order.slice(1).map((b) => b.label).join('、')} 依次退让；高度落差 ${round(order[0].mH - order[order.length - 1].mH, 1)} m。`
+        : `${order[0]?.label || '体块'} 为唯一体量。`,
+      ...constraintHints({ site, blocks }).messages,
+    ].join(' '),
   };
 }
 

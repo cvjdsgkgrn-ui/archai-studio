@@ -43,7 +43,7 @@
 ```bash
 npm start          # 启动，默认 http://127.0.0.1:4399
 npm run dev        # 改动自动重启
-npm test           # 110 项测试（单测 + HTTP 集成）
+npm test           # 115 项测试（单测 + HTTP 集成）
 ```
 
 ### 环境变量
@@ -92,6 +92,7 @@ archai-studio/
 │     ├─ zoning.mjs     基地解析 → 递归二分切分 → 分区 + SVG + 分析
 │     ├─ massing.mjs    分区 → 米制体块 → OBJ / 轴测 / 建造规则
 │     ├─ levels.mjs     楼层标高与地下/半地下判定（埋深 ÷ 净高）
+│     ├─ hints.mjs      日照影长与消防车道的几何提示（不下判定）
 │     ├─ style.mjs      六维打分（维度只有一份来源）
 │     ├─ assets.mjs     素材库
 │     ├─ attachments.mjs 附件（原始字节上传、sha256、禁止 HTML/SVG）
@@ -198,7 +199,7 @@ server/data/
 npm test
 ```
 
-110 项，覆盖：
+115 项，覆盖：
 
 | 文件 | 项数 | 内容 |
 |---|---|---|
@@ -210,6 +211,7 @@ npm test
 | `test/package.test.mjs` | 3 | 成果包 zip 结构/CRC、齐全时含全部件、缺件点名 |
 | `test/constraints.test.mjs` | 6 | 退线解析/归一化、可建范围、覆盖率冲突、分区扣退线 |
 | `test/levels.test.mjs` | 5 | 室外地坪取侧、1/2 与 1/3 阈值、−1.5 m 判半地下、逐层累计 |
+| `test/hints.test.mjs` | 5 | 冬至影长系数、日照提示、消防车道空隙、留给人清单 |
 | `test/images.test.mjs` | 3 | 图片初判带依据、人工改判留痕、复看统计 |
 | `test/security.test.mjs` | 8 | 内网号段拦截（IPv4/IPv6）、协议与账号密码拒绝、公网放行 |
 | `test/stages.test.mjs` | 4 | 八阶段完成口径：辩论需收敛结论，分区/体块/风格需实质内容 |
