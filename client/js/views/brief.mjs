@@ -11,8 +11,8 @@ const STREETS = [
 
 function attachmentRow(a) {
   const ext = (a.name.split('.').pop() || '').slice(0, 4).toLowerCase();
-  const canInsert = ['text', 'txt', 'pdf'].includes(a.kind) || /\.(txt|md|csv|pdf)$/i.test(a.name);
-  const insertLabel = a.kind === 'pdf' || /\.pdf$/i.test(a.name) ? '抽取正文' : '插入正文';
+  const canInsert = ['text', 'txt', 'pdf', 'docx'].includes(a.kind) || /\.(txt|md|csv|pdf|docx)$/i.test(a.name);
+  const insertLabel = ['pdf', 'docx'].includes(a.kind) || /\.(pdf|docx)$/i.test(a.name) ? '抽取正文' : '插入正文';
   return `<div class="att-item" data-att="${a.id}">
     <span class="att-icon">${esc(ext || 'file')}</span>
     <div class="main">
@@ -99,7 +99,7 @@ export async function renderBrief(root, state) {
           <div class="card-head">
             <div>
               <h3>任务书附件</h3>
-              <div class="sub">图片、PDF、Word、文本都可以；文本附件与文字型 PDF 可一键插入正文。</div>
+              <div class="sub">图片、PDF、Word、文本都可以；文本附件、文字型 PDF 与 .docx 可一键抽正文（扫描件与 .doc 会明确提示做不到）。</div>
             </div>
             <span class="spacer"></span>
             <label class="btn sm">

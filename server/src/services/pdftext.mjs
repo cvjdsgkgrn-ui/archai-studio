@@ -205,3 +205,46 @@ export function extractPdfText(buffer) {
   }
   return { status: 'ok', text, pages, note: '' };
 }
+
+
+// docx：本身就是 zip，word/document.xml 里的 <w:t> 就是文字。
+// 零依赖：复用上面的 inflateRaw，不需要完整 zip 解析——只找 document.xml。
+export function extractDocxText(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) {
+    return { status: 'invalid', text: '', note: '不是有效的 docx 文件' };
+  }
+  if (buffer.readUInt32LE(0) !== 0x04034b50) {
+    return { status: 'invalid', text: '', note: '不是有效的 docx（不是 zip 容器）' };
+  }
+  const target = 'word/document.xml';
+  let offset = 0;
+  let hit = null;
+  while ((offset = buffer.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]), offset)) !== -1) {
+    const nameLen = buffer.readUInt16LE(offset + 26);
+    const extraLen = buffer.readUInt16LE(offset + 28);
+    const method = buffer.readUInt16LE(offset + 8);
+    const compSize = buffer.readUInt32LE(offset + 18);
+    const name = buffer.toString('utf8', offset + 30, offset + 30 + nameLen);
+    const start = offset + 30 + nameLen + extraLen;
+    if (name === target) { hit = { start, method, compSize }; break; }
+    offset = start + compSize;
+  }
+  if (!hit) return { status: 'no-text', text: '', note: 'docx 里找不到 word/document.xml' };
+
+  let data = buffer.subarray(hit.start, hit.start + hit.compSize);
+  if (hit.method === 8) {
+    try { data = inflateRawSync(data); } catch { return { status: 'invalid', text: '', note: 'docx 内容解压失败' }; }
+  } else if (hit.method !== 0) {
+    return { status: 'unsupported', text: '', note: `docx 用了不支持的压缩方式 ${hit.method}` };
+  }
+
+  const xml = data.toString('utf8');
+  // 按段落切：每段里把 <w:t> 拼起来，段落之间换行。表格单元格也在段落里，会自然带出。
+  const paragraphs = xml.split(/<w:p[ >]/).map((chunk) => {
+    const runs = [...chunk.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map((m) => m[1]);
+    return runs.join('');
+  }).filter((line) => line.trim());
+  const text = paragraphs.join('\n').replace(/\u0000/g, '').trim().slice(0, 50000);
+  if (!text) return { status: 'no-text', text: '', note: 'docx 里没有可抽取的文字' };
+  return { status: 'ok', text, paragraphs: paragraphs.length, note: '' };
+}

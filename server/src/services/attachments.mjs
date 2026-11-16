@@ -8,7 +8,7 @@ import { all, one, run, touchProject } from '../db.mjs';
 import { HttpError, notFound } from '../http.mjs';
 import { nowIso, extOf, safeFileName } from '../util.mjs';
 import { appendEntry } from './chain.mjs';
-import { extractPdfText } from './pdftext.mjs';
+import { extractPdfText, extractDocxText } from './pdftext.mjs';
 
 const TYPE_BY_EXT = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -129,6 +129,21 @@ export async function readAttachmentText(id) {
     const result = extractPdfText(buf);
     if (result.status === 'ok') return result.text;
     throw new HttpError(422, result.note || 'PDF 里没有可抽取的文字，可能需要 OCR');
+  }
+  // docx 是 zip + XML，零依赖就能抽 <w:t>，不需要第三方库。
+  if (row.kind === 'docx' || ext === '.docx') {
+    const info = await stat(row.file).catch(() => null);
+    if (!info) throw notFound('附件文件已丢失');
+    if (info.size > 20 * 1024 * 1024) throw new HttpError(413, 'docx 超过 20 MB，请先拆分');
+    const { readFile } = await import('node:fs/promises');
+    const buf = await readFile(row.file);
+    const result = extractDocxText(buf);
+    if (result.status === 'ok') return result.text;
+    throw new HttpError(422, result.note || 'docx 里没有可抽取的文字');
+  }
+  // 老 doc（二进制）不是 zip，零依赖解不开，明确说清而不是吐乱码。
+  if (ext === '.doc') {
+    throw new HttpError(422, '老版 .doc 是二进制格式，零依赖解不开；请另存为 .docx 或 PDF 后重试。');
   }
   if (row.kind === 'image' || /^image\//.test(row.mime || '') || /\.(png|jpe?g|webp|gif)$/i.test(row.name)) {
     throw new HttpError(422, '图片里的文字需要 OCR；当前零依赖版本做不到，请改贴文字或接入外部 OCR。');

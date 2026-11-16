@@ -50,3 +50,35 @@ test('无文字 PDF 与加密 PDF 给出明确状态', () => {
 test('中文 PDF 的字形空格会被收掉，关键词可检索', () => {
   assert.equal(normalizeCjkSpacing('《 室 内 设 计 原 理 》 300 座'), '《室内设计原理》 300 座');
 });
+
+test('docx：零依赖从 word/document.xml 抽段落，标点与中文正确', async () => {
+  const { deflateRawSync } = await import('node:zlib');
+  const { extractDocxText } = await import('../server/src/services/pdftext.mjs');
+
+  const xml = '<?xml version="1.0"?><w:document xmlns:w="x"><w:body>'
+    + '<w:p><w:r><w:t>第一段：300 座剧场</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>第二段「引号」测试</w:t></w:r></w:p>'
+    + '</w:body></w:document>';
+  const data = deflateRawSync(Buffer.from(xml, 'utf8'));
+  const name = Buffer.from('word/document.xml', 'utf8');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(8, 8);          // deflate
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const docx = Buffer.concat([local, name, data]);
+
+  const result = extractDocxText(docx);
+  assert.equal(result.status, 'ok');
+  assert.match(result.text, /第一段：300 座剧场/);
+  assert.match(result.text, /第二段「引号」测试/);
+  assert.equal(result.paragraphs, 2);
+
+  // 不是 zip → 明确报错，不吐乱码
+  assert.equal(extractDocxText(Buffer.from('not a zip')).status, 'invalid');
+  // 是 zip 但没有 document.xml
+  const empty = Buffer.concat([local, Buffer.from('word/other.xml', 'utf8'), data]);
+  empty.writeUInt16LE('word/other.xml'.length, 26);
+  assert.equal(extractDocxText(empty).status, 'no-text');
+});
