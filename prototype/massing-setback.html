@@ -122,12 +122,13 @@ const MassingSetback = (() => {
     site: { width: 40, depth: 25 },
     blocks: [
       {
+        // 初始是「不退台」的柱体：重置应该回到基准，而不是回到一个已经退了台的示例。
         id: 'theater', label: '剧场', ox: 0, oy: 0, w: 20, d: 15,
         floors: [
           { height: 6, insetN: 0, insetS: 0, insetE: 0, insetW: 0 },
-          { height: 4.5, insetN: 1, insetS: 0, insetE: 1, insetW: 1 },
-          { height: 4, insetN: 2, insetS: 1, insetE: 2, insetW: 2 },
-          { height: 3.6, insetN: 3, insetS: 2, insetE: 3, insetW: 3 },
+          { height: 4.5, insetN: 0, insetS: 0, insetE: 0, insetW: 0 },
+          { height: 4, insetN: 0, insetS: 0, insetE: 0, insetW: 0 },
+          { height: 3.6, insetN: 0, insetS: 0, insetE: 0, insetW: 0 },
         ],
         color: '#c3ccd4',
       },
@@ -161,14 +162,25 @@ const MassingSetback = (() => {
     };
   }
 
+  // 对边：西与东共用一个宽度，北与南共用一个进深。
+  const OPPOSITE = { insetW: 'insetE', insetE: 'insetW', insetN: 'insetS', insetS: 'insetN' };
+
   function setInset(state, blockId, index, side, value) {
     const next = clone(state);
     const block = next.blocks.find((b) => b.id === blockId);
     if (!block || !block.floors[index]) return state;
     const floor = block.floors[index];
     const before = floor[side];
-    // 收进不能把该边收到 0 以下太多；负数就是悬挑，给个 6 m 上限防止飞出基地。
-    floor[side] = clamp(value, -6, Math.min(block.w, block.d) - 0.5);
+    const span = side === 'insetW' || side === 'insetE' ? block.w : block.d;
+    const other = floor[OPPOSITE[side]] || 0;
+    // 上限按「收进后还剩多少」算，不能只按单边收进量算——否则两边各退一半，
+    // 宽度会被 footprintOf 夹到 0.5，而 x 还停在原处，几何整个跑到体块外面。
+    const maxInset = Math.max(0, span - other - 0.5);
+    floor[side] = clamp(value, -6, maxInset);
+    if (floor[side] !== Number(value)) {
+      next.lastChange = `${block.label} 第 ${index + 1} 层 ${side} 边：夹到 ${floor[side]} m（收进后至少留 0.5 m）`;
+      return next;
+    }
     next.lastChange = `${block.label} 第 ${index + 1} 层 ${side} 边：${before} → ${floor[side]} m`;
     return next;
   }
@@ -178,13 +190,14 @@ const MassingSetback = (() => {
     const next = clone(state);
     const block = next.blocks.find((b) => b.id === blockId);
     if (!block) return state;
-    block.floors = block.floors.map((floor, i) => ({
-      ...floor,
-      insetN: clamp(step * i, -6, block.d - 1),
-      insetS: clamp(step * i, -6, block.d - 1),
-      insetE: clamp(step * i, -6, block.w - 1),
-      insetW: clamp(step * i, -6, block.w - 1),
-    }));
+    // 每层四边各退 step×i；退到该方向装不下就停在那层（不再继续收）。
+    block.floors = block.floors.map((floor, i) => {
+      const dMax = Math.max(0, block.d / 2 - 0.25);
+      const wMax = Math.max(0, block.w / 2 - 0.25);
+      const dInset = clamp(step * i, -6, dMax);
+      const wInset = clamp(step * i, -6, wMax);
+      return { ...floor, insetN: dInset, insetS: dInset, insetE: wInset, insetW: wInset };
+    });
     next.lastChange = `${block.label}：按每层退 ${step} m 重排`;
     return next;
   }
@@ -221,10 +234,22 @@ const MassingSetback = (() => {
       const gfaActual = Math.round(sum(floors.map((f) => f.area)) * 100) / 100;
       // 口径 B：首层 × 层数（旧口径，忽略退台）
       const gfaPrism = Math.round(baseArea * floors.length * 100) / 100;
-      const tip = block.w * block.d > 0 && floors.some((f) => f.area < baseArea - 0.01);
+      const tip = block.w * block.d > 0 && floors.some((f) => f.area > baseArea + 0.01);
+      const tucked = block.w * block.d > 0 && floors.some((f) => f.area < baseArea - 0.01);
+      // 悬挑提示：上层比下层宽，就会有悬空部分。不禁止，但要能看见。
+      const overhangs = [];
+      for (let i = 1; i < floors.length; i += 1) {
+        const below = floors[i - 1];
+        const cur = floors[i];
+        // 四个方向分别算：只算东西向会漏掉南北悬挑（实测北边挑 -2 m 时数组是空的）。
+        const overW = Math.max(0, below.x - cur.x) + Math.max(0, (cur.x + cur.w) - (below.x + below.w));
+        const overD = Math.max(0, below.z - cur.z) + Math.max(0, (cur.z + cur.d) - (below.z + below.d));
+        const over = Math.max(overW, overD);
+        if (over > 0.01) overhangs.push({ floor: i + 1, over: Math.round(over * 10) / 10, axis: overW >= overD ? '东西' : '南北' });
+      }
       return {
         ...block, floors, totalHeight: top, baseArea,
-        gfaActual, gfaPrism, setback: tip,
+        gfaActual, gfaPrism, setback: tucked, overhang: tip, overhangs,
         shrink: Math.round((1 - gfaActual / Math.max(1, gfaPrism)) * 1000) / 10,
       };
     });
@@ -320,13 +345,14 @@ const MassingSetback = (() => {
     const parts = [`<rect x="0" y="0" width="${W}" height="${H}" fill="#fbf8f1"/>`];
     parts.push(`<line x1="${pad}" y1="${oy}" x2="${W - pad}" y2="${oy}" stroke="#8b8578" stroke-width="1"/>`);
     for (const block of blocks) {
-      const cx = block.ox + block.w / 2;
       // 首层轮廓虚线
       const bx0 = px(block.ox); const bx1 = px(block.ox + block.w);
       parts.push(`<rect x="${bx0.toFixed(1)}" y="${py(block.totalHeight).toFixed(1)}" width="${(bx1 - bx0).toFixed(1)}" height="${(oy - py(block.totalHeight)).toFixed(1)}" fill="none" stroke="#c0b9a8" stroke-width="1" stroke-dasharray="4 4"/>`);
       block.floors.forEach((floor, index) => {
-        const x0 = px(cx - floor.w / 2);
-        const x1 = px(cx + floor.w / 2);
+        // 按真实 x 画：不对称退台（只退西边）能看出是靠东还是靠西，
+        // 之前按体块中线居中画，会把单侧退台画成对称收进。
+        const x0 = px(floor.x);
+        const x1 = px(floor.x + floor.w);
         const yTop = py(floor.top);
         const yBot = py(floor.bottom);
         const shade = index % 2 === 0 ? block.color : '#b7c0c6';
@@ -335,7 +361,8 @@ const MassingSetback = (() => {
         parts.push(`<text x="${(x0 + 4).toFixed(1)}" y="${((yTop + yBot) / 2 + 4).toFixed(1)}" font-size="10" fill="#23231f">${floor.w.toFixed(1)}m</text>`);
       });
       const top = py(block.totalHeight) - 8;
-      parts.push(`<text x="${px(cx).toFixed(1)}" y="${top.toFixed(1)}" text-anchor="middle" font-size="12" fill="#23231f">${block.label} · ${block.totalHeight.toFixed(1)} m</text>`);
+      const labelX = px(block.ox + block.w / 2);
+      parts.push(`<text x="${labelX.toFixed(1)}" y="${top.toFixed(1)}" text-anchor="middle" font-size="12" fill="#23231f">${block.label} · ${block.totalHeight.toFixed(1)} m</text>`);
     }
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="体块退台立面">${parts.join('')}</svg>`;
   }
@@ -404,6 +431,9 @@ function blocksHtml(d) {
         <span class="block-meta">首层 ${block.w}×${block.d} m · ${block.floors.length} 层 · 总高 ${block.totalHeight.toFixed(1)} m
           ${block.setback ? `· GFA 比实体少 <b>${block.shrink}%</b>` : '· 无退台'}</span>
       </div>
+      ${block.overhangs?.length
+        ? `<p class="note" style="color:#a8402f;margin:6px 0 0">⚠ ${block.overhangs.map((o) => `第 ${o.floor} 层向${o.axis}悬挑 ${o.over} m`).join('；')}，下方无支撑，需确认结构可行</p>`
+        : ''}
       <table class="floors">
         <thead><tr><th>层</th><th class="num">层高</th><th class="num">实际宽</th><th class="num">北</th><th class="num">南</th><th class="num">东</th><th class="num">西</th><th class="num">本层面积</th></tr></thead>
         <tbody>
