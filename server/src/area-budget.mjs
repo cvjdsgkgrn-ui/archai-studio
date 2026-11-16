@@ -2,6 +2,7 @@
 // 已接入 zoning（带总建面的任务书走这条路径）；输入输出都是纯数据，同输入同输出。
 // 取证与口径见 docs/research/2026-11-16-area-budget.md 等三篇研究稿。
 import { clamp, round, sliceRect, cnNumber } from './util.mjs';
+import { serviceHints } from './services/services-ground.mjs';
 
 // 面积库：存的是“分区占地（footprint）”，不是建筑面积。
 // 依据 JGJ 57-2016 与建成项目量级，取值都是区间；原型取中点做目标，容量不够时退回下限。
@@ -179,12 +180,59 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
   const placed = sliceRect(work, geometryItems, axis);
   const placedById = new Map(placed.map((zone) => [zone.label, zone]));
 
+  // 地面配套先算：分区要从开放空间里切非机动车区，用到 services.zone。
+  // 这里用原始 hints 值，不依赖后面才算出的 budget 结果。
+  const services = serviceHints({
+    totalGfa: Number(hints.totalGfa) || 0,
+    aboveGroundGfa: Number(hints.totalGfa) ? Math.max(0, Number(hints.totalGfa) - (Number(hints.basementGfa) || 0)) : 0,
+    openArea,
+    parkingSpaces: Number(hints.parkingSpaces) || 18,
+    hasBasement: Boolean(hints.hasBasement),
+  });
+
   const zones = [{
     ...entry,
     // 面积按几何算，别再用整块基地乘比例：有退线时那样会把广场算到红线外。
     area: round((entry.w * entry.h) / 10000 * area, 1),
     color: '#e6d9b4',
   }];
+
+  // 非机动车区从开放空间（广场带）里切，不占建筑基底。
+  // 切不出来时保留广场并在分析里说明——不静默吞掉需求。
+  const bikeArea = services.zone?.ok ? services.zone.allocated : 0;
+  if (bikeArea > 0 && entry.w > 0) {
+    const bikeW = round(clamp((bikeArea / area) * 10000 / entry.h, 0, entry.w), 2);
+    const restW = round(entry.w - bikeW, 2);
+    const biked = {
+      id: 'bike',
+      label: '非机动车',
+      kind: 'circulation',
+      floors: 0,
+      x: entry.x,
+      y: entry.y,
+      w: bikeW,
+      h: entry.h,
+      area: round((bikeW * entry.h) / 10000 * area, 1),
+      color: '#ced8c9',
+      note: `约 ${services.bikes.slots} 位，占地 ${bikeArea} ㎡（需求 ${services.bikes.area.min}–${services.bikes.area.max} ㎡）`,
+    };
+    if (restW > 1) {
+      zones[0] = {
+        ...zones[0],
+        x: round(entry.x + bikeW, 2),
+        w: restW,
+        area: round((restW * entry.h) / 10000 * area, 1),
+      };
+      zones.push(biked);
+    } else {
+      // 开放空间被非机动车全占了：保留广场本身，把这条写进广场备注，别静默替换。
+      zones[0] = {
+        ...zones[0],
+        area: round((entry.w * entry.h) / 10000 * area, 1),
+        note: `${zones[0].note || ''}（非机动车 ${bikeArea}㎡ 需另找落点，此处未切分）`.trim(),
+      };
+    }
+  }
   const budgetItems = items.map((item, index) => {
     const zone = placedById.get(item.label);
     const footprint = zone ? round((zone.w * zone.h) / 10000 * area, 1) : 0;
@@ -254,6 +302,7 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
     basement = { totalGfa: 0, garageGfa: null, equipmentGfa: null };
   }
   const basementGfa = basement.totalGfa;
+  const baselineSpaces = Number(basement.parkingSpaces) || 0;
   const aboveGroundTarget = totalGfaRequired
     ? round(Math.max(0, totalGfaRequired - basementGfa), 1)
     : round(budgetItems.reduce((sum, item) => sum + item.targetGfa, 0), 1);
@@ -292,6 +341,7 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
     info: { width, depth, area, insetArea, openArea, buildableArea, maxFloors },
     zones,
     budget: {
+      services,
       totalGfaRequired,
       basement: { ...basement, splitLevel },
       basementGfa,

@@ -19,3 +19,4 @@
 - 构件类型只有 mass / slab / wall / column 四个，现有体块默认映射 mass（ADR-0004）
 - 标高是独立实体，构件用 levelId 引用；存 massings.levels 而非 rules（ADR-0005）
 - 属性集用 IFC 习惯的 Pset_* 命名，缺失字段不编造（ADR-0006）
+- 非机动车占开放空间不占基底；人防只估不画；坡道只提示（ADR-0007）
