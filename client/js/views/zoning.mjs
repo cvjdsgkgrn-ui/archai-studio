@@ -181,7 +181,7 @@ export async function renderZoning(root, state) {
         <span class="spacer"></span>
         <select class="select" id="history" style="width:auto;max-width:280px"></select>
       </div>
-      <p class="faint small" style="margin-top:8px">分区为概念示意，退距、消防车道与日照需在深化时按当地规范复核。</p>
+      <p class="faint small" style="margin-top:8px">概念示意；退距、消防车道与日照需在深化时复核。</p>
     </div>
 
     <div id="zoning-body"></div>`;

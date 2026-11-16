@@ -45,6 +45,7 @@
 npm start          # 启动，默认 http://127.0.0.1:4399
 npm run dev        # 改动自动重启
 npm test           # 149 项测试（单测 + HTTP 集成）
+node tools/ui-walk.mjs  # 真实浏览器走查（需临时装 puppeteer，见脚本头注释）
 ```
 
 ### 环境变量
@@ -229,3 +230,17 @@ npm test
 | `test/area-budget.test.mjs` | 11 | 面积预算原型：任务书预填、300 座区间、含地下硬约束、车库/设备估算、铺满不重叠、确定性 |
 
 `test/api.test.mjs` 会在临时目录起一个真实 HTTP 服务（`ARCHAI_DATA_DIR` 指向 `/tmp`），跑完即删，不碰你的 `server/data`。
+
+### 真实浏览器走查（可选）
+
+单测盖不到渲染层。要验「点得到」，装个临时 puppeteer 跑走查脚本（**不进项目依赖**）：
+
+```bash
+cd /tmp && PUPPETEER_CACHE_DIR=/tmp/pptr-cache npm i puppeteer
+cd /path/to/archai-studio
+PUPPETEER_CACHE_DIR=/tmp/pptr-cache \
+PUPPETEER_PATH=/tmp/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js \
+node tools/ui-walk.mjs
+```
+
+它会起临时服务、用 headless Chromium 走完八阶段 + 项目列表 + 设置页 + 成果包下载，收集控制台错误与失败请求，有问题退出码非 0。**没装 puppeteer 不影响 `npm test`。**
