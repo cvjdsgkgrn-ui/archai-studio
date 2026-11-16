@@ -103,7 +103,11 @@ export function absoluteImageList(html, baseUrl) {
     const key = url.href.split('?')[0];
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ src: url.href, alt: item.alt || '' });
+    // 前后文在这里转纯文本：crawler 有 htmlToText，images 不该依赖它。
+    const context = item.context
+      ? `${htmlToText(item.context.before).slice(-180)} ${htmlToText(item.context.after).slice(0, 180)}`.replace(/\s+/g, ' ').trim()
+      : '';
+    out.push({ src: url.href, alt: item.alt || '', context });
     if (out.length >= 24) break;
   }
   return out;

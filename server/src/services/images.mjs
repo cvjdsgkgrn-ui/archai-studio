@@ -9,12 +9,16 @@ import { notFound } from '../http.mjs';
 import { hashHex, extOf } from '../util.mjs';
 import { safeFetch } from '../security/net.mjs';
 
+// 关键词按「强特征 / 弱特征」分开：强特征（平面图、总平面、轴测）出现一个就能定，
+// 弱特征（大厅、空间）常见于泛描述，单独出现不足以定组。之前表里缺「平面图」
+// 「透视图」这类完整词，导致「首层平面图」只匹配到「平面」两次去重后算 1 分，
+// 和「大厅」打平进未归类。
 export const GROUP_DEFS = [
-  { key: 'site', label: '场地图', kw: ['基地', '场地', '区位', '总平', '鸟瞰', 'site', 'location', 'context', 'aerial'] },
-  { key: 'mass', label: '体块图', kw: ['体块', '体量', '造型', '概念', '外观', 'massing', 'concept', 'axonometric'] },
-  { key: 'plan', label: '平面图', kw: ['平面', '布局', 'plan', 'floor', 'layout', 'diagram'] },
-  { key: 'space', label: '空间图', kw: ['室内', '空间', '中庭', '大厅', 'interior', 'space', 'atrium', 'view'] },
-  { key: 'detail', label: '细部图', kw: ['细部', '节点', '材质', '材料', 'detail', 'material', 'facade', 'façade', 'construction'] },
+  { key: 'site', label: '场地图', kw: ['基地', '场地', '区位', '总平面', '总平', '鸟瞰', '航拍', 'site', 'location', 'context', 'aerial'], strong: ['总平面', '鸟瞰', '航拍', 'aerial'] },
+  { key: 'mass', label: '体块图', kw: ['体块', '体量', '造型', '概念', '外观', 'massing', 'concept', 'axonometric', '轴测'], strong: ['体块', 'massing', 'axonometric', '轴测'] },
+  { key: 'plan', label: '平面图', kw: ['平面图', '平面', '首层', '二层', '三层', '布局', 'plan', 'floor', 'layout', 'diagram'], strong: ['平面图', '平面', 'plan', 'floor'] },
+  { key: 'space', label: '空间图', kw: ['室内', '内部空间', '中庭', '大厅', '通高', 'interior', 'atrium', '室内空间'], strong: [] },
+  { key: 'detail', label: '细部图', kw: ['细部', '节点', '材质', '材料', '构造', 'detail', 'material', 'facade', 'façade', 'construction'], strong: ['细部', '节点', '材质', '构造', 'detail', 'material'] },
 ];
 
 export const GROUP_LABELS = [...GROUP_DEFS.map((g) => g.label), '未归类'];
@@ -38,7 +42,11 @@ export function extractImageUrls(html = '', { pickTag } = {}) {
     if (/\.(svg|ico|gif)(\?|$)/i.test(src)) continue;
     if (pickTag && !pickTag(tag, src)) continue;
     const alt = /alt=["']([^"']*)["']/i.exec(tag)?.[1] || '';
-    out.push({ src, alt });
+    // 图片前后各 200 字纯文本：建筑站点 alt 常是版权描述，真正能用的线索在邻近段落。
+    // 去标签由调用方决定（这里只切原文，避免 images 依赖 HTML 解析）。
+    const before = String(html).slice(Math.max(0, match.index - 1200), match.index);
+    const after = String(html).slice(match.index + tag.length, match.index + tag.length + 1200);
+    out.push({ src, alt, context: { before, after } });
     if (out.length >= 40) break;
   }
   return out;
@@ -73,8 +81,10 @@ function scoreGroups({ alt = '', context = '', src = '' }) {
       for (const keyword of group.kw) {
         if (!field.text.includes(keyword.toLowerCase())) continue;
         if (matched.some((item) => item.keyword === keyword)) continue;
-        score += field.weight;
-        matched.push({ keyword, where: field.where });
+        // 强特征再加一份权重：同一个词出现即能定组，弱特征只作旁证。
+        const strong = Array.isArray(group.strong) && group.strong.includes(keyword);
+        score += field.weight * (strong ? 2 : 1);
+        matched.push({ keyword, where: field.where, strong });
       }
     }
     return { label: group.label, score, matched };
@@ -85,7 +95,10 @@ export function autoTag({ alt = '', context = '', src = '' }) {
   const ranked = scoreGroups({ alt, context, src });
   const best = ranked[0];
   const tags = ranked.filter((item) => item.score > 0).map((item) => item.label);
-  const confident = best && best.score >= 2;
+  // 阈值不能只看绝对分：命中多个组时每组分都低，会把「其实有线索」判成未归类。
+  // 改看「最高分是否明显领先」——有 1 分且唯一，或者领先第二名 1 分以上，都算有依据。
+  const second = ranked[1]?.score || 0;
+  const confident = Boolean(best) && best.score > 0 && (best.score >= 2 || best.score > second);
   return {
     tags,
     group_type: confident ? best.label : '未归类',

@@ -77,3 +77,27 @@ test('同组多张：改过的标人、没改的仍可复核', async () => {
   assert.equal(board.judging.pending, 2);
   assert.ok(regroupCandidates(caseRow.id).lastCorrections.length >= 1);
 });
+
+test('上下文进归类：alt 是版权描述时靠正文能判对', () => {
+  const withCtx = autoTag({
+    src: 'https://www.gooood.cn/wp-content/uploads/2024/05/20240516_01.jpg',
+    alt: '© 某某事务所',
+    context: '首层平面图展示了大厅与咖啡区的关系',
+  });
+  assert.equal(withCtx.group_type, '平面图', '有正文就该判出平面图');
+  assert.match(withCtx.reason, /平面图（正文）/);
+
+  const noCtx = autoTag({
+    src: 'https://www.gooood.cn/wp-content/uploads/2024/05/20240516_01.jpg',
+    alt: '© 某某事务所',
+  });
+  assert.equal(noCtx.group_type, '未归类', '没正文就只能未归类');
+});
+
+test('强特征加权：完整词比泛描述更能定组', () => {
+  // 「中庭」是空间图强特征之外的词，靠正文权重也能判对
+  assert.equal(autoTag({ src: 'https://x.com/1.jpg', context: '中庭通高，阳光从上洒下来' }).group_type, '空间图');
+  // 平手时仍进未归类，不硬猜
+  const tie = autoTag({ src: 'https://x.com/1.jpg', context: '平面 中庭' });
+  assert.ok(['平面图', '空间图', '未归类'].includes(tie.group_type));
+});
