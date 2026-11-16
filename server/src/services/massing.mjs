@@ -123,6 +123,8 @@ export function normalizeBlocks(blocks, site) {
         heights,
         mH: round(heights.reduce((sum, h) => sum + h, 0), 2),
         baseElev: round(clamp(Number(b.baseElev) || 0, -60, 60), 2),
+        // 逐层四边收进：不填就是全 0（每层同轮廓），旧数据不需要迁移。
+        insets: normalizeInsets(b.insets, heights.length),
         // 保留 Level 引用：丢了它，改 Level 标高时块会被当成「没挂过」重新挂到新 Level 上。
         levelId: String(b.levelId || '').slice(0, 12),
         slabThickness: round(clamp(Number(b.slabThickness) || DEFAULT_SLAB, 0.1, 0.6), 2),
@@ -130,6 +132,45 @@ export function normalizeBlocks(blocks, site) {
         note: String(b.note || '').slice(0, 200),
       };
     });
+}
+
+// 每层的四边收进量（米）：正数是收进，负数是悬挑。
+// 未给时全 0，即「每层同一轮廓」——现有数据无需迁移。
+export function normalizeInsets(input, layers = 1) {
+  const list = Array.isArray(input) ? input : [];
+  const target = Math.max(1, Math.round(Number(layers) || 1));
+  return Array.from({ length: target }, (_, i) => {
+    const raw = list[i] && typeof list[i] === 'object' ? list[i] : {};
+    const pick = (key) => round(clamp(Number(raw[key]) || 0, -6, 50), 2);
+    return { n: pick('n'), s: pick('s'), e: pick('e'), w: pick('w') };
+  });
+}
+
+// 某层实际轮廓：首层轮廓减去该层四边收进量。
+export function footprintOf(block, index = 0) {
+  const insets = Array.isArray(block?.insets) && block.insets[index]
+    ? block.insets[index]
+    : { n: 0, s: 0, e: 0, w: 0 };
+  const w = Math.max(0.5, (Number(block?.mW) || 0) - (Number(insets.w) || 0) - (Number(insets.e) || 0));
+  const d = Math.max(0.5, (Number(block?.mD) || 0) - (Number(insets.n) || 0) - (Number(insets.s) || 0));
+  const ox = (Number(block?.ox) || 0) + (Number(insets.w) || 0);
+  const oy = (Number(block?.oy) || 0) + (Number(insets.n) || 0);
+  return { w: round(w, 2), d: round(d, 2), ox: round(ox, 2), oy: round(oy, 2), area: round(w * d, 2) };
+}
+
+// GFA 两种口径：各层实际轮廓累加（默认）与首层 × 层数（旧口径，忽略退台）。
+export function gfaOf(block) {
+  const insets = Array.isArray(block?.insets) ? block.insets : [];
+  const floors = Math.max(1, Number(block?.layers) || 1);
+  let actual = 0;
+  for (let i = 0; i < floors; i += 1) actual += footprintOf(block, i).area;
+  const prism = (Number(block?.mW) || 0) * (Number(block?.mD) || 0) * floors;
+  return {
+    actual: round(actual, 2),
+    prism: round(prism, 2),
+    diff: round(prism - actual, 2),
+    setback: actual < prism - 0.01,
+  };
 }
 
 // 每层高度：数组长度必须与 layers 一致才采信；不一致就按单值层高重排。
@@ -173,8 +214,106 @@ function safeObjName(label) {
   return String(label || 'block').replace(/\s+/g, '_').replace(/[^\w\u4e00-\u9fa5-]/g, '') || 'block';
 }
 
-// OBJ：原点在基地西南角，+x 向东、+z 向北、+y 向上，单位米。
-export function buildObj(blocks, site, name = 'massing') {
+// OBJ 文件头：两种方式共用。
+function objHeader(site, name, mode) {
+  const vertical = site.vertical;
+  const verticalLine = vertical
+    ? `# 竖向：${vertical.drop ? `高差约 ${vertical.drop} m，` : ''}低侧 ${vertical.lowSide || '未定'}，±0.000 按${vertical.datum === 'low' ? '低侧' : '高侧'}${vertical.basement ? `，地下 ${vertical.basement.floors} 层${vertical.basement.uses?.length ? `（${vertical.basement.uses.join('、')}）` : ''}` : ''}`
+    : null;
+  return [
+    `# ArchAI Studio · ${name}`,
+    '# 单位：米；原点：基地西南角；+x 向东，+z 向北，+y 向上',
+    `# 基地：${round(site.width, 1)} × ${round(site.depth, 1)} m`,
+    ...(verticalLine ? [verticalLine] : []),
+    `# 导出方式：${mode}`,
+    '',
+    'o site_boundary',
+    'v 0 0 0',
+    `v ${round(site.width, 1)} 0 0`,
+    `v ${round(site.width, 1)} 0 ${round(site.depth, 1)}`,
+    `v 0 0 ${round(site.depth, 1)}`,
+    'l 1 2 3 4 1',
+    '',
+  ];
+}
+
+const OBJ_FACES = [
+  [0, 1, 2, 3], // 底面
+  [4, 7, 6, 5], // 顶面
+  [0, 4, 5, 1], // 南
+  [1, 5, 6, 2], // 东
+  [2, 6, 7, 3], // 北
+  [3, 7, 4, 0], // 西
+];
+
+// 逐层出块：每层按实际轮廓出 8 顶点 6 面。
+// 退台后各层轮廓不同，这是唯一能量出真实逐层尺寸的方式；代价是面数 = 层数 × 6。
+export function buildObjPerFloor(blocks, site, name = 'massing') {
+  const lines = objHeader(site, name, '逐层出块（每层按实际轮廓出 8 顶点 6 面）');
+  let offset = 4;
+  for (const b of blocks) {
+    const floors = levelsOf(b, site);
+    for (const floor of floors) {
+      const fp = footprintOf(b, floor.index);
+      const x0 = fp.ox;
+      const x1 = fp.ox + fp.w;
+      const z0 = fp.oy;
+      const z1 = fp.oy + fp.d;
+      const y0 = floor.elevation;
+      const y1 = floor.top;
+      const setback = fp.w < b.mW - 0.01 || fp.d < b.mD - 0.01;
+      lines.push(`o ${safeObjName(b.label)}_F${floor.index + 1}${setback ? '_退台' : ''}`);
+      lines.push(`# 第 ${floor.index + 1} 层：${fp.w.toFixed(2)} × ${fp.d.toFixed(2)} m，层高 ${floor.height.toFixed(2)} m，楼面 ${y0.toFixed(2)} m，${floor.label}`);
+      for (const [x, y, z] of [
+        [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+        [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+      ]) lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+      for (const f of OBJ_FACES) lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
+      offset += 8;
+      lines.push('');
+    }
+  }
+  return lines.join('\n');
+}
+
+// 整体包络：退台信息全丢，只保留「首层轮廓 + 总高」的一个 8 点 6 面。
+// 保住旧导入约定（体块永远 8 顶点），代价是量不出退台；GFA 只能用首层 × 层数。
+export function buildObjEnvelope(blocks, site, name = 'massing') {
+  const lines = objHeader(site, name, '整体包络（每块 8 顶点 6 面，丢弃退台）');
+  let offset = 4;
+  for (const b of blocks) {
+    const x0 = b.ox;
+    const x1 = b.ox + b.mW;
+    const z0 = b.oy;
+    const z1 = b.oy + b.mD;
+    const y0 = Number(b.baseElev) || 0;
+    const h = y0 + b.mH;
+    const gfa = gfaOf(b);
+    lines.push(`o ${safeObjName(b.label)}`);
+    if (gfa.setback) {
+      lines.push(`# 注意：这块有退台，包络取首层轮廓；实际 GFA ${gfa.actual} m²，包络折算 ${gfa.prism} m²`);
+    }
+    for (const [x, y, z] of [
+      [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+      [x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1],
+    ]) lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+    for (const f of OBJ_FACES) lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
+    offset += 8;
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+// 默认导出走逐层出块（GFA 口径已定为各层累加，几何必须对得上）。
+// 需要 8 点 6 面时用 buildObjEnvelope。
+export function buildObj(blocks, site, name = 'massing', mode = 'per-floor') {
+  return mode === 'envelope'
+    ? buildObjEnvelope(blocks, site, name)
+    : buildObjPerFloor(blocks, site, name);
+}
+
+// 旧实现保留名字给不关心退台的调用方（等价于 envelope + 逐层楼层线）。
+function buildObjLegacy(blocks, site, name = 'massing') {
   const vertical = site.vertical;
   const verticalLine = vertical
     ? `# 竖向：${vertical.drop ? `高差约 ${vertical.drop} m，` : ''}低侧 ${vertical.lowSide || '未定'}，±0.000 按${vertical.datum === 'low' ? '低侧' : '高侧'}${vertical.basement ? `，地下 ${vertical.basement.floors} 层${vertical.basement.uses?.length ? `（${vertical.basement.uses.join('、')}）` : ''}` : ''}`
@@ -354,7 +493,9 @@ function escapeXml(text) {
 
 export function buildRules(blocks, site, name = '', levels = []) {
   const footprint = blocks.reduce((s, b) => s + b.mW * b.mD, 0);
-  const gfa = blocks.reduce((s, b) => s + b.mW * b.mD * b.layers, 0);
+  // GFA 口径已定：各层实际 footprint 累加（#18）。包络口径另存，便于对照。
+  const gfa = blocks.reduce((s, b) => s + gfaOf(b).actual, 0);
+  const gfaEnvelope = blocks.reduce((s, b) => s + gfaOf(b).prism, 0);
   const maxHeight = Math.max(0, ...blocks.map((b) => b.mH));
   const order = [...blocks].sort((a, b) => b.mH - a.mH);
   return {
@@ -372,6 +513,8 @@ export function buildRules(blocks, site, name = '', levels = []) {
       blocks: blocks.length,
       footprint: round(footprint, 1),
       gfa: round(gfa, 1),
+      gfaEnvelope: round(gfaEnvelope, 1),
+      gfaDiff: round(gfaEnvelope - gfa, 1),
       far: round(gfa / Math.max(1, site.area), 2),
       density: round(footprint / Math.max(1, site.area), 2),
       maxHeight: round(maxHeight, 1),
@@ -398,7 +541,15 @@ export function buildRules(blocks, site, name = '', levels = []) {
       })),
       levelSummary: summarizeLevels(levelsOf(b, site)),
       height: b.mH,
-      gfa: round(b.mW * b.mD * b.layers, 1),
+      gfa: gfaOf(b).actual,
+      gfaEnvelope: gfaOf(b).prism,
+      // hasSetback 是「这块退没退台」的布尔；setback 是「建议退让距离」的米数——
+      // 两个都叫 setback 会互相覆盖，实测发现过，这里拆开。
+      hasSetback: gfaOf(b).setback,
+      floors: Array.from({ length: Math.max(1, b.layers) }, (_, i) => {
+        const fp = footprintOf(b, i);
+        return { index: i, w: fp.w, d: fp.d, area: fp.area, insets: (b.insets || [])[i] || { n: 0, s: 0, e: 0, w: 0 } };
+      }),
       setback: round(b.mH * 0.1 + 1, 1),
       note: b.note || '',
     })),
@@ -416,9 +567,10 @@ export function buildRules(blocks, site, name = '', levels = []) {
     levelBasisNote: levels.length
       ? `构件通过 levelId 引用标高；改 Level 标高会联动所有引用它的构件（${levels.length} 个标高）`
       : '这批体块还没挂 Level，楼面标高来自各自的 baseElev',
-    areaBasis: '体块 footprint = 分区边界 × 层数；不含出图间距',
+    areaBasis: '体块 footprint = 分区边界，不含出图间距；GFA = 各层实际 footprint 累加（退台按每层轮廓算），另附包络口径',
     heightBasis: '层高可逐层不同；height = 各层高度之和，floorHeight 为均值',
     levelBasis: '楼面标高相对 ±0.000（OBJ 的 y=0）；地下/半地下按 GB 50352-2019 的「埋深 ÷ 净高」判定，室外地坪取高侧从严',
+    objBasis: '两种导出：逐层出块（每层按实际轮廓 8 顶点 6 面，能量退台）与整体包络（每块 8 顶点 6 面，丢退台）',
     tip: [
       order.length > 1
         ? `以 ${order[0].label} 作为体量统领，${order.slice(1).map((b) => b.label).join('、')} 依次退让；高度落差 ${round(order[0].mH - order[order.length - 1].mH, 1)} m。`
@@ -576,8 +728,10 @@ export function deleteMassing(id) {
 export function massingExports(massing) {
   const site = siteOfMassing(massing);
   return {
-    obj: buildObj(massing.blocks, site, massing.name),
+    // 两种 OBJ 都给：obj 是逐层出块（与 GFA 口径一致），objEnvelope 保住 8 点 6 面。
+    obj: buildObjPerFloor(massing.blocks, site, massing.name),
+    objEnvelope: buildObjEnvelope(massing.blocks, site, massing.name),
     axo: buildAxo(massing.blocks, site, massing.name),
-    rules: buildRules(massing.blocks, site, massing.name),
+    rules: buildRules(massing.blocks, site, massing.name, massing.levels || []),
   };
 }

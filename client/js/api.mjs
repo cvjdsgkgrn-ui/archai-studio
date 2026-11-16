@@ -58,6 +58,7 @@ export const fileUrl = {
   attachmentText: (id) => `${BASE}/attachments/${id}/text`,
   image: (id) => `${BASE}/images/${id}/file`,
   massingObj: (id) => `${BASE}/massings/${id}/obj`,
+  massingObjEnvelope: (id) => `${BASE}/massings/${id}/obj?mode=envelope`,
   massingAxo: (id) => `${BASE}/massings/${id}/axo`,
   massingRules: (id) => `${BASE}/massings/${id}/rules`,
   zoningSvg: (id) => `${BASE}/zonings/${id}/svg`,

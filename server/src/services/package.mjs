@@ -117,6 +117,7 @@ function collectPackage(project) {
   if (massing) {
     const out = massingExports(massing);
     files.push({ name: 'model/massing.obj', data: out.obj });
+    files.push({ name: 'model/massing-envelope.obj', data: out.objEnvelope });
     files.push({ name: 'model/massing-axo.svg', data: out.axo });
     files.push({ name: 'model/rules.json', data: JSON.stringify(out.rules, null, 2) });
     files.push({ name: 'model/blocks.json', data: JSON.stringify(massing.blocks, null, 2) });
@@ -186,7 +187,8 @@ function collectPackage(project) {
   const rows2 = [
     zoning && '| drawings/zoning.svg | 功能分区图 | 红线、网格、指北针、比例尺；坐标归一化 0–100 |',
     zoning && '| drawings/zoning.json | 分区数据 | 分区坐标、面积（m²）、层数 |',
-    massing && '| model/massing.obj | 体块 OBJ | 原点基地西南角，+x 东、+z 北、+y 上，单位米，含 site_boundary |',
+    massing && '| model/massing.obj | 体块 OBJ（逐层出块）| 每层按实际轮廓 8 顶点 6 面，能量退台；原点西南角、米制、含 site_boundary |',
+    massing && '| model/massing-envelope.obj | 体块 OBJ（整体包络）| 每块 8 顶点 6 面，丢退台；给只吃简单几何的导入器 |',
     massing && '| model/massing-axo.svg | 体块轴测 | 等距投影，单位米 |',
     massing && '| model/rules.json | 参数化规则 | 体块尺寸、层数、层高、退让建议、面积口径 |',
     massing && '| model/blocks.json | 体块原始数据 | 未归一化，便于二次处理 |',

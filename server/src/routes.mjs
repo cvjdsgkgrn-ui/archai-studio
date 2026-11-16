@@ -229,6 +229,10 @@ export function buildRouter(meta) {
   r.get('/api/v1/massings/:id/obj', (ctx) => {
     const massing = getMassing(intParam(ctx.params.id));
     const out = massingExports(massing);
+    // ?mode=envelope 拿 8 点 6 面版本；默认逐层出块（与 GFA 口径一致）。
+    if (ctx.query.get('mode') === 'envelope') {
+      return downloadResponse(out.objEnvelope, `${massing.name || 'massing'}-包络.obj`, 'text/plain; charset=utf-8');
+    }
     return downloadResponse(out.obj, `${massing.name || 'massing'}.obj`, 'text/plain; charset=utf-8');
   });
   r.get('/api/v1/massings/:id/axo', (ctx) => {

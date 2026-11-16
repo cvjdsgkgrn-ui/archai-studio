@@ -135,7 +135,8 @@ export async function renderMassing(root, state) {
             <button class="btn primary" id="apply">${dirty ? '应用修改 *' : '应用修改'}</button>
             <button class="btn" id="regen">重算一版</button>
             <span class="spacer"></span>
-            <a class="btn" href="${fileUrl.massingObj(current.id)}">下载 OBJ</a>
+            <a class="btn" href="${fileUrl.massingObj(current.id)}" title="逐层出块：每层按实际轮廓，能量退台">下载 OBJ（逐层）</a>
+            <a class="btn ghost" href="${fileUrl.massingObjEnvelope(current.id)}" title="整体包络：每块 8 顶点 6 面，丢退台">包络 OBJ</a>
             <a class="btn" href="${fileUrl.massingAxo(current.id)}">轴测 SVG</a>
             <a class="btn" href="${fileUrl.massingRules(current.id)}">参数 JSON</a>
           </div>

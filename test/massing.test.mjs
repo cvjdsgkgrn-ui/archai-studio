@@ -9,7 +9,9 @@ process.env.ARCHAI_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'archai-unit-ma
 
 const {
   deriveBlocks, normalizeBlocks, buildObj, buildAxo, buildRules, siteOfMassing, floorsOf,
+  footprintOf, gfaOf, normalizeInsets,
 } = await import('../server/src/services/massing.mjs');
+const { round } = await import('../server/src/util.mjs');
 const { planZones } = await import('../server/src/services/zoning.mjs');
 
 function sample() {
@@ -44,9 +46,15 @@ test('体块位置与分区位置对应，且不都在原点', () => {
   }
 });
 
-test('OBJ 顶点使用米制坐标并包含基地边界', () => {
+test('OBJ 顶点使用米制坐标并包含基地边界（两种方式都要有边界）', () => {
   const { blocks, site } = sample();
-  const obj = buildObj(blocks, site, '测试');
+  for (const mode of ['per-floor', 'envelope']) {
+    const obj = buildObj(blocks, site, '测试', mode);
+    assert.ok(obj.includes('o site_boundary'), `${mode} 缺 site_boundary`);
+    assert.ok(obj.includes('l 1 2 3 4 1'), `${mode} 缺红线`);
+    assert.ok(obj.includes('# 单位：米'), `${mode} 缺单位说明`);
+  }
+  const obj = buildObj(blocks, site, '测试', 'envelope');
   const verts = obj.split('\n')
     .filter((line) => line.startsWith('v '))
     .map((line) => line.split(/\s+/).slice(1).map(Number));
@@ -185,11 +193,16 @@ test('逐层高度：mH 是各层之和，floorH 是均值，OBJ 每层一条线
   const floors = floorsOf(block);
   assert.deepEqual(floors.map((f) => f.top), [6, 10.5, 14.5, 18.1]);
 
-  const obj = buildObj(blocks, site, '测试');
-  // 5 个外围面 + 1 个顶面 = 6 个 f；楼层线 3 条（第一层到倒数第二层）
-  assert.equal((obj.match(/^f /gm) || []).length, 6);
-  assert.equal((obj.match(/^l /gm) || []).length, 1 + 3);
-  assert.match(obj, /# 第 1 层：层高 6\.00 m/);
+  // 逐层出块：4 层 × 6 面 = 24 面，每层一个 o
+  const perFloor = buildObj(blocks, site, '测试', 'per-floor');
+  assert.equal((perFloor.match(/^f /gm) || []).length, 24);
+  assert.equal((perFloor.match(/^o /gm) || []).length, 1 + 4, '红线 + 4 层');
+  assert.match(perFloor, /# 第 1 层：20\.00 × 15\.00 m，层高 6\.00 m/);
+
+  // 整体包络：1 块 × 6 面 = 6 面，仍是 8 顶点
+  const envelope = buildObj(blocks, site, '测试', 'envelope');
+  assert.equal((envelope.match(/^f /gm) || []).length, 6);
+  assert.equal((envelope.match(/^v /gm) || []).length, 4 + 8, '红线 4 点 + 体块 8 点');
 });
 
 test('改了层数就按新层数重排，不留旧的高度数组', () => {
@@ -227,12 +240,16 @@ test('基准标高：负标高的体块在 OBJ 里真往下走，rules 逐层判
   ], site);
   assert.equal(blocks[0].baseElev, -1.5);
 
-  const obj = buildObj(blocks, site, '测试');
-  const ys = obj.split('\n').filter((l) => l.startsWith('v ')).map((l) => Number(l.split(/\s+/)[2]));
-  assert.ok(ys.some((y) => y < 0), 'OBJ 没有负标高顶点');
-  assert.ok(ys.includes(-1.5), '半地下体块底面应在 −1.5');
-  assert.ok(ys.includes(-5.1), '地下体块底面应在 −5.1');
-  assert.match(obj, /半地下（埋深 1\.50 m ÷ 净高 3\.40 m）/);
+  for (const mode of ['per-floor', 'envelope']) {
+    const obj = buildObj(blocks, site, '测试', mode);
+    const ys = obj.split('\n').filter((l) => l.startsWith('v ')).map((l) => Number(l.split(/\s+/)[2]));
+    assert.ok(ys.some((y) => y < 0), `${mode} 没有负标高顶点`);
+    assert.ok(ys.includes(-1.5), `${mode} 半地下体块底面应在 −1.5`);
+    assert.ok(ys.includes(-5.1), `${mode} 地下体块底面应在 −5.1`);
+  }
+  // 逐层出块带每层判定；包络只给块级说明
+  assert.match(buildObj(blocks, site, '测试', 'per-floor'), /半地下/);
+  assert.match(buildObj(blocks, site, '测试', 'envelope'), /半地下/);
 
   const rules = buildRules(blocks, site, '测试');
   assert.equal(rules.site.outdoorGround, 0);
@@ -242,4 +259,55 @@ test('基准标高：负标高的体块在 OBJ 里真往下走，rules 逐层判
   assert.equal(rules.blocks[1].levelSummary.under, 1);
   assert.equal(rules.blocks[1].levelSummary.deepest, 5.1);
   assert.match(rules.levelBasis, /埋深 ÷ 净高/);
+});
+
+test('退台：GFA 按各层累加，包络另存，两种 OBJ 面数不同', () => {
+  const site = { width: 40, depth: 25, area: 1000, vertical: null };
+  const blocks = normalizeBlocks([
+    {
+      label: '剧场', kind: 'volume', mW: 20, mD: 15, ox: 0, oy: 0, layers: 4,
+      heights: [6, 4.5, 4, 3.6],
+      // 每层四边各退 1.2 m
+      insets: [{}, { n: 1.2, e: 1.2, w: 1.2, s: 1.2 }, { n: 2.4, e: 2.4, w: 2.4, s: 2.4 }, { n: 3.6, e: 3.6, w: 3.6, s: 3.6 }],
+    },
+  ], site);
+  const block = blocks[0];
+
+  // 逐层轮廓：20→17.6→15.2→12.8，进深 15→12.6→10.2→7.8
+  assert.deepEqual([0, 1, 2, 3].map((i) => footprintOf(block, i).w), [20, 17.6, 15.2, 12.8]);
+
+  const gfa = gfaOf(block);
+  assert.equal(gfa.prism, 1200, '首层 × 层数 = 20×15×4');
+  assert.ok(gfa.actual < gfa.prism, '退台后各层累加应小于包络');
+  assert.equal(gfa.setback, true);
+
+  // GFA 用各层累加（口径已定），包络另存
+  const rules = buildRules(blocks, site, '测试');
+  // summary 是 1 位小数，gfaOf 是 2 位——比较时统一到 1 位
+  assert.equal(rules.summary.gfa, round(gfa.actual, 1));
+  assert.equal(rules.summary.gfaEnvelope, round(gfa.prism, 1));
+  assert.equal(rules.blocks[0].hasSetback, true);
+  assert.equal(rules.blocks[0].setback, round(block.mH * 0.1 + 1, 1), 'setback 仍是建议退让米数，不被布尔覆盖');
+  assert.equal(rules.blocks[0].floors.length, 4);
+
+  // 两种 OBJ
+  const perFloor = buildObj(blocks, site, '测试', 'per-floor');
+  const envelope = buildObj(blocks, site, '测试', 'envelope');
+  assert.equal((perFloor.match(/^f /gm) || []).length, 24, '逐层 4 层 × 6 面');
+  assert.equal((envelope.match(/^f /gm) || []).length, 6, '包络 1 块 × 6 面');
+  assert.match(perFloor, /_F2_退台/, '退台层要标出来');
+  assert.match(envelope, /这块有退台/, '包络要写明丢了退台');
+});
+
+test('不退台的块：两口径相等，OBJ 不带退台标记', () => {
+  const site = { width: 40, depth: 25, area: 1000 };
+  const blocks = normalizeBlocks([
+    { label: '黑匣子', kind: 'volume', mW: 12, mD: 12, ox: 0, oy: 0, layers: 2, heights: [5, 5] },
+  ], site);
+  const gfa = gfaOf(blocks[0]);
+  assert.equal(gfa.actual, gfa.prism, '不退台时两口径应该相等');
+  assert.equal(gfa.setback, false);
+  const rules = buildRules(blocks, site, '测试');
+  assert.equal(rules.summary.gfaDiff, 0);
+  assert.ok(!buildObj(blocks, site, '测试', 'per-floor').includes('_退台'));
 });
