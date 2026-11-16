@@ -81,7 +81,8 @@ export function deriveBlocks(zoning, brief = '') {
       color: zone.color || '#c3ccd4',
       note: zone.note || '',
     };
-    block.mH = round(block.layers * block.floorH, 1);
+    block.heights = normalizeHeights(null, block.layers, block.floorH);
+    block.mH = round(block.heights.reduce((sum, h) => sum + h, 0), 1);
     return block;
   });
   return { site, blocks };
@@ -97,8 +98,10 @@ export function normalizeBlocks(blocks, site) {
       const mD = clamp(Number(b.mD) || 6, 2, site.depth);
       const ox = clamp(Number(b.ox) || 0, 0, Math.max(0, site.width - mW));
       const oy = clamp(Number(b.oy) || 0, 0, Math.max(0, site.depth - mD));
+      // 层高既能给单值 floorH，也能给每层一个高度 heights；heights 优先。
       const layers = Math.round(clamp(Number(b.layers) || 1, 1, 40));
       const floorH = clamp(Number(b.floorH) || 3.6, 2.2, 8);
+      const heights = normalizeHeights(b.heights, layers, floorH);
       return {
         id: String(b.id || `b${i + 1}`),
         zone_id: String(b.zone_id || ''),
@@ -108,13 +111,41 @@ export function normalizeBlocks(blocks, site) {
         mD: round(mD, 1),
         ox: round(ox, 1),
         oy: round(oy, 1),
-        layers,
-        floorH: round(floorH, 2),
-        mH: round(layers * floorH, 2),
+        layers: heights.length,
+        floorH: round(heights.reduce((sum, h) => sum + h, 0) / heights.length, 2),
+        heights,
+        mH: round(heights.reduce((sum, h) => sum + h, 0), 2),
         color: String(b.color || '#c3ccd4'),
         note: String(b.note || '').slice(0, 200),
       };
     });
+}
+
+// 每层高度：数组长度必须与 layers 一致才采信；不一致就按单值层高重排。
+// 约定：调用方改逐层高度时要同时给 layers = heights.length —— 否则分不清
+// 是「要 4 层渐变」还是「只改层数、旧的高度数组作废」，服务端不猜。
+export function normalizeHeights(input, layers = 1, floorH = 3.6) {
+  const list = Array.isArray(input) ? input.map((value) => clamp(Number(value) || floorH, 2.2, 8)) : [];
+  const uniform = clamp(Number(floorH) || 3.6, 2.2, 8);
+  if (list.length && layers && list.length !== Math.round(Number(layers))) {
+    return normalizeHeights(null, layers, uniform);
+  }
+  const target = Math.max(1, Math.round(clamp(Number(layers) || list.length || 1, 1, 40)));
+  while (list.length < target) list.push(uniform);
+  return list.slice(0, target).map((value) => round(value, 2));
+}
+
+// 逐层累计标高：轴测与 OBJ 都用这一份，避免两处各算一遍。
+export function floorsOf(block) {
+  const heights = Array.isArray(block?.heights) && block.heights.length
+    ? block.heights
+    : normalizeHeights(null, block?.layers || 1, block?.floorH || 3.6);
+  let top = 0;
+  return heights.map((height, index) => {
+    const bottom = top;
+    top = round(top + height, 2);
+    return { index, height: round(height, 2), bottom, top };
+  });
 }
 
 // 写接口的入参校验：必须是对象数组。混进 null 时归一化会读到 b.mW 直接抛 TypeError，
@@ -178,6 +209,18 @@ export function buildObj(blocks, site, name = 'massing') {
       lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
     }
     offset += 8;
+    // 楼层线：外围仍是 8 顶点 6 面，每层另加 4 个顶点 + 一个 l 环，
+    // 导入 SketchUp / Rhino 后能直接量出每层层高。
+    const floors = floorsOf(b);
+    if (floors.length > 1) {
+      for (const floor of floors.slice(0, -1)) {
+        lines.push(`# 第 ${floor.index + 1} 层：层高 ${floor.height.toFixed(2)} m，顶标高 ${floor.top.toFixed(2)} m`);
+        const ring = [[x0, floor.top, z0], [x1, floor.top, z0], [x1, floor.top, z1], [x0, floor.top, z1]];
+        for (const [x, y, z] of ring) lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+        lines.push(`l ${offset + 1} ${offset + 2} ${offset + 3} ${offset + 4} ${offset + 1}`);
+        offset += 4;
+      }
+    }
     lines.push('');
   }
   return lines.join('\n');
@@ -242,10 +285,10 @@ export function buildAxo(blocks, site, name = 'massing') {
     const top = pts([[x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1]]);
     const west = pts([[x0, 0, z1], [x0, h, z1], [x0, h, z0], [x0, 0, z0]]);
     const south = pts([[x0, 0, z0], [x1, 0, z0], [x1, h, z0], [x0, h, z0]]);
-    // 楼层线：每层在立面上画一条细线
+    // 楼层线：按逐层累计标高画，层高不均匀时线间距也跟着变。
     const floorLines = [];
-    for (let l = 1; l < b.layers; l += 1) {
-      const y = l * b.floorH;
+    for (const floor of floorsOf(b).slice(0, -1)) {
+      const y = floor.top;
       const p1 = toScreen(project(x0, y, z0));
       const p2 = toScreen(project(x1, y, z0));
       const p3 = toScreen(project(x0, y, z1));
@@ -323,6 +366,7 @@ export function buildRules(blocks, site, name = '') {
       size: { w: b.mW, d: b.mD },
       layers: b.layers,
       floorHeight: b.floorH,
+      floorHeights: floorsOf(b).map((floor) => floor.height),
       height: b.mH,
       gfa: round(b.mW * b.mD * b.layers, 1),
       setback: round(b.mH * 0.1 + 1, 1),
@@ -330,6 +374,7 @@ export function buildRules(blocks, site, name = '') {
     })),
     heightOrder: order.map((b) => b.label),
     areaBasis: '体块 footprint = 分区边界 × 层数；不含出图间距',
+    heightBasis: '层高可逐层不同；height = 各层高度之和，floorHeight 为均值',
     tip: order.length > 1
       ? `以 ${order[0].label} 作为体量统领，${order.slice(1).map((b) => b.label).join('、')} 依次退让；高度落差 ${round(order[0].mH - order[order.length - 1].mH, 1)} m。`
       : `${order[0]?.label || '体块'} 为唯一体量。`,

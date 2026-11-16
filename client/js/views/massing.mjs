@@ -137,7 +137,12 @@ export async function renderMassing(root, state) {
                   ${blocks.map((b, i) => `<tr class="block-row ${b.id === selectedId ? 'is-selected' : ''}" data-row="${b.id}">
                     <td><span class="swatch" style="display:inline-block;background:${esc(b.color)};margin-right:6px"></span>${esc(b.label)}</td>
                     <td class="num"><input class="input sm mono" type="number" min="1" max="40" value="${b.layers}" data-b="${i}:layers"></td>
-                    <td class="num"><input class="input sm mono" type="number" min="2.2" max="8" step="0.1" value="${b.floorH}" data-b="${i}:floorH"></td>
+                    <td class="num">
+                      <input class="input sm mono" type="number" min="2.2" max="8" step="0.1" value="${b.floorH}" data-b="${i}:floorH" title="单值层高；改层数会按这个值重排">
+                      ${Array.isArray(b.heights) && new Set(b.heights).size > 1
+                        ? `<span class="tag" title="逐层高度：${b.heights.join(' / ')} m">渐变</span>`
+                        : ''}
+                    </td>
                     <td class="num" style="white-space:nowrap">
                       <input class="input sm mono" style="width:58px;display:inline-block" type="number" min="2" step="0.5" value="${b.mW}" data-b="${i}:mW">×
                       <input class="input sm mono" style="width:58px;display:inline-block" type="number" min="2" step="0.5" value="${b.mD}" data-b="${i}:mD">
@@ -147,6 +152,22 @@ export async function renderMassing(root, state) {
               </table>
             </div>
             <p class="faint small" style="margin-top:8px">共 ${blocks.length} 个体块 · 位置来自分区，改占地不会移动位置。</p>
+            ${selectedId && blocks.find((b) => b.id === selectedId) ? (() => {
+              const b = blocks.find((x) => x.id === selectedId);
+              const heights = Array.isArray(b.heights) && b.heights.length === b.layers
+                ? b.heights
+                : Array.from({ length: b.layers }, () => b.floorH);
+              return `<details style="margin-top:10px">
+                <summary style="cursor:pointer;font-size:13px">逐层高度：${esc(b.label)}（总高 ${num(b.mH)} m）</summary>
+                <div class="grid-2" style="margin-top:8px;gap:6px">
+                  ${heights.map((h, index) => `<label class="faint small" style="display:flex;align-items:center;gap:6px">
+                    <span style="width:46px">第 ${index + 1} 层</span>
+                    <input class="input sm mono" type="number" min="2.2" max="8" step="0.1" value="${h}" data-h="${b.id}:${index}">
+                  </label>`).join('')}
+                </div>
+                <p class="faint small" style="margin:8px 0 0">逐层改完会即时重算总高、轴测与 OBJ 的楼层线；层数改了会按上面的单值层高重排。</p>
+              </details>`;
+            })() : ''}
             <div class="btn-row" style="margin-top:12px">
               <button class="btn ghost sm danger" id="m-del">删除这一版</button>
             </div>
@@ -166,17 +187,44 @@ export async function renderMassing(root, state) {
       },
     });
 
+    $$('[data-h]', body).forEach((input) => input.addEventListener('change', () => {
+      const [id, indexRaw] = input.dataset.h.split(':');
+      const b = blocks.find((x) => x.id === id);
+      if (!b) return;
+      const value = Number(input.value);
+      if (!Number.isFinite(value)) return;
+      const heights = Array.isArray(b.heights) && b.heights.length === b.layers
+        ? [...b.heights]
+        : Array.from({ length: b.layers }, () => b.floorH);
+      heights[Number(indexRaw)] = Math.max(2.2, Math.min(8, Math.round(value * 10) / 10));
+      b.heights = heights;
+      b.mH = Math.round(heights.reduce((sum, h) => sum + h, 0) * 100) / 100;
+      b.floorH = Math.round((b.mH / heights.length) * 100) / 100;
+      dirty = true;
+      const apply = body.querySelector('#apply');
+      if (apply) apply.textContent = '应用修改 *';
+      const t2 = totals(blocks, site.area);
+      $('#t-h').innerHTML = `${num(t2.maxH)}<small> m</small>`;
+      stateRef.blocks = blocks;
+      drawIso(canvas, stateRef);
+    }));
+
     $$('[data-b]', body).forEach((input) => input.addEventListener('input', () => {
       const [idxRaw, key] = input.dataset.b.split(':');
       const b = blocks[Number(idxRaw)];
       if (!b) return;
       const value = Number(input.value);
       if (!Number.isFinite(value)) return;
-      if (key === 'layers') b.layers = Math.max(1, Math.min(40, Math.round(value)));
-      else if (key === 'floorH') b.floorH = Math.max(2.2, Math.min(8, value));
-      else if (key === 'mW') b.mW = Math.max(2, Math.min(site.width, value));
+      if (key === 'layers') {
+        b.layers = Math.max(1, Math.min(40, Math.round(value)));
+        // 层数一变，旧的逐层高度就不再对应；按当前单值层高重排。
+        b.heights = Array.from({ length: b.layers }, () => b.floorH);
+      } else if (key === 'floorH') {
+        b.floorH = Math.max(2.2, Math.min(8, value));
+        b.heights = Array.from({ length: b.layers }, () => b.floorH);
+      } else if (key === 'mW') b.mW = Math.max(2, Math.min(site.width, value));
       else if (key === 'mD') b.mD = Math.max(2, Math.min(site.depth, value));
-      b.mH = Math.round(b.layers * b.floorH * 100) / 100;
+      b.mH = Math.round(b.heights.reduce((sum, h) => sum + h, 0) * 100) / 100;
       dirty = true;
       const apply = body.querySelector('#apply');
       if (apply) apply.textContent = '应用修改 *';

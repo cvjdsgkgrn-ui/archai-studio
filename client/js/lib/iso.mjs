@@ -126,11 +126,16 @@ export function drawIso(canvas, { site, blocks, view, selectedId }) {
     const selected = b.id === selectedId;
     polygon(ctx, top, shade(b.color, 16), selected ? '#a8402f' : '#45453d', selected ? 2.2 : 1);
 
-    // 楼层线（顶面下方两条立面）
+    // 楼层线（顶面下方两条立面）：按逐层累计标高画，层高不均匀时线间距也不同。
     ctx.strokeStyle = 'rgba(60,60,52,.35)';
     ctx.lineWidth = 0.6;
-    for (let l = 1; l < b.layers; l += 1) {
-      const y = l * b.floorH;
+    const heights = Array.isArray(b.heights) && b.heights.length === b.layers
+      ? b.heights
+      : Array.from({ length: b.layers }, () => b.floorH);
+    let level = 0;
+    for (let l = 0; l < heights.length - 1; l += 1) {
+      level += heights[l];
+      const y = level;
       const a = P(x0, y, z0);
       const c = P(x1, y, z0);
       const d = P(x0, y, z1);

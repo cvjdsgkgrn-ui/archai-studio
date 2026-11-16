@@ -8,7 +8,7 @@ import path from 'node:path';
 process.env.ARCHAI_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'archai-unit-massing-'));
 
 const {
-  deriveBlocks, normalizeBlocks, buildObj, buildAxo, buildRules, siteOfMassing,
+  deriveBlocks, normalizeBlocks, buildObj, buildAxo, buildRules, siteOfMassing, floorsOf,
 } = await import('../server/src/services/massing.mjs');
 const { planZones } = await import('../server/src/services/zoning.mjs');
 
@@ -169,4 +169,47 @@ test('体块 footprint 与分区面积一致，6% 不再吃面积', () => {
   const rules = buildRules(blocks, site, '测试');
   assert.ok(Math.abs(rules.summary.footprint - zoneFootprint) < 2);
   assert.match(rules.areaBasis, /不含出图间距/);
+});
+
+test('逐层高度：mH 是各层之和，floorH 是均值，OBJ 每层一条线环', () => {
+  const site = { width: 40, depth: 25, area: 1000, vertical: null };
+  const blocks = normalizeBlocks([
+    { label: '剧场', kind: 'volume', mW: 20, mD: 15, ox: 0, oy: 0, layers: 4, heights: [6, 4.5, 4, 3.6] },
+  ], site);
+  const block = blocks[0];
+  assert.equal(block.layers, 4);
+  assert.equal(block.mH, 18.1, '总高应为逐层之和');
+  assert.equal(block.floorH, 4.53, 'floorH 应为均值');
+  assert.deepEqual(block.heights, [6, 4.5, 4, 3.6]);
+
+  const floors = floorsOf(block);
+  assert.deepEqual(floors.map((f) => f.top), [6, 10.5, 14.5, 18.1]);
+
+  const obj = buildObj(blocks, site, '测试');
+  // 5 个外围面 + 1 个顶面 = 6 个 f；楼层线 3 条（第一层到倒数第二层）
+  assert.equal((obj.match(/^f /gm) || []).length, 6);
+  assert.equal((obj.match(/^l /gm) || []).length, 1 + 3);
+  assert.match(obj, /# 第 1 层：层高 6\.00 m/);
+});
+
+test('改了层数就按新层数重排，不留旧的高度数组', () => {
+  const site = { width: 40, depth: 25, area: 1000 };
+  const blocks = normalizeBlocks([
+    { label: '剧场', kind: 'volume', mW: 20, mD: 15, ox: 0, oy: 0, layers: 3, heights: [6, 4.5, 4, 3.6] },
+  ], site);
+  assert.equal(blocks[0].layers, 3);
+  assert.equal(blocks[0].heights.length, 3);
+  assert.equal(blocks[0].mH, 3 * blocks[0].floorH);
+});
+
+test('逐层高度夹紧到 2.2–8 m，rules 带 floorHeights', () => {
+  const site = { width: 40, depth: 25, area: 1000 };
+  const blocks = normalizeBlocks([
+    { label: '黑匣子', kind: 'volume', mW: 12, mD: 12, ox: 0, oy: 0, layers: 3, heights: [1, 12, 5] },
+  ], site);
+  assert.deepEqual(blocks[0].heights, [2.2, 8, 5]);
+  const rules = buildRules(blocks, site, '测试');
+  assert.deepEqual(rules.blocks[0].floorHeights, [2.2, 8, 5]);
+  assert.equal(rules.blocks[0].height, 15.2);
+  assert.match(rules.heightBasis, /逐层不同/);
 });
