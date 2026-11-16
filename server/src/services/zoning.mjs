@@ -312,7 +312,18 @@ function buildAnalysis(info, zones) {
   if (footprint > 0) {
     parts.push(`建筑基底约 ${round(footprint, 0)} m²，按建议层数估算建筑面积约 ${round(gfa, 0)} m²，容积率约 ${round(gfa / info.area, 2)}`);
   }
-  if (info.vertical) parts.push(verticalSentence(info.vertical).replace(/。$/, ''));
+  if (info.vertical) {
+    parts.push(verticalSentence(info.vertical).replace(/。$/, ''));
+    // 有高差时给一句「半地下落在哪」的量级判断，避免只能靠人去猜。
+    const drop = Number(info.vertical.drop) || 0;
+    if (drop > 0) {
+      const ground = info.vertical.datum === 'low' ? drop : 0;
+      const net = 3.4;
+      const semiLo = round((ground - net / 2) * -1, 2);
+      const semiHi = round((ground - net / 3) * -1, 2);
+      parts.push(`半地下判定：楼面在 ${semiLo}–${semiHi} m 之间按半地下（净高 ${net} m、埋深 1/3–1/2），更低的算地下`);
+    }
+  }
   parts.push('分区为概念阶段的布局示意，退距、消防车道、日照与结构跨度需在方案深化时按当地规范复核');
   return parts.join('；') + '。';
 }

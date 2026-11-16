@@ -7,6 +7,35 @@ import { drawIso, attachIso } from '../lib/iso.mjs';
 let view = { rot: Math.PI / 5.4, zoom: 1 };
 let selectedId = null;
 
+// 与 server/src/services/levels.mjs 同一口径：埋深 ÷ 净高，>1/2 地下，>1/3 半地下。
+// 前端本地算一份，改完未保存时判定表也能跟着变。
+const SLAB = 0.2;
+function levelsPreview(block, site) {
+  const heights = Array.isArray(block.heights) && block.heights.length === block.layers
+    ? block.heights
+    : Array.from({ length: block.layers }, () => block.floorH);
+  const vertical = site.vertical || {};
+  const ground = vertical.datum === 'low' ? Number(vertical.drop) || 0 : 0;
+  const slab = Number(block.slabThickness) || SLAB;
+  let elevation = Number(block.baseElev) || 0;
+  return heights.map((height, index) => {
+    const netHeight = Math.max(1.2, height - slab);
+    const embedDepth = ground - elevation;
+    const level = netHeight > 0 && embedDepth > netHeight / 2 ? 'under'
+      : netHeight > 0 && embedDepth > netHeight / 3 ? 'semi' : 'above';
+    const row = {
+      index,
+      elevation: Math.round(elevation * 100) / 100,
+      netHeight: Math.round(netHeight * 100) / 100,
+      embedDepth: Math.round(embedDepth * 100) / 100,
+      level,
+      label: { above: '地上', semi: '半地下', under: '地下' }[level],
+    };
+    elevation += height;
+    return row;
+  });
+}
+
 function totals(blocks, siteArea) {
   const footprint = blocks.reduce((s, b) => s + b.mW * b.mD, 0);
   const gfa = blocks.reduce((s, b) => s + b.mW * b.mD * b.layers, 0);
@@ -43,6 +72,8 @@ export async function renderMassing(root, state) {
       width: Number(s?.width) || 80,
       depth: Number(s?.depth) || 60,
       area: Number(s?.area) || (Number(s?.width) || 80) * (Number(s?.depth) || 60),
+      // 判定地下/半地下要用到高差与 ±0.000 取哪一侧，缺了就只能全按地上算。
+      vertical: s?.vertical || null,
     };
   };
 
@@ -132,7 +163,7 @@ export async function renderMassing(root, state) {
             <div class="card-head"><div><h3>体块参数</h3><div class="sub">改完点「应用修改」，OBJ 会一起重算。</div></div></div>
             <div class="table-wrap">
               <table class="table">
-                <thead><tr><th>体块</th><th class="num">层数</th><th class="num">层高</th><th class="num">宽×深</th></tr></thead>
+                <thead><tr><th>体块</th><th class="num">层数</th><th class="num">层高</th><th class="num">楼面标高</th><th class="num">宽×深</th></tr></thead>
                 <tbody>
                   ${blocks.map((b, i) => `<tr class="block-row ${b.id === selectedId ? 'is-selected' : ''}" data-row="${b.id}">
                     <td><span class="swatch" style="display:inline-block;background:${esc(b.color)};margin-right:6px"></span>${esc(b.label)}</td>
@@ -143,6 +174,7 @@ export async function renderMassing(root, state) {
                         ? `<span class="tag" title="逐层高度：${b.heights.join(' / ')} m">渐变</span>`
                         : ''}
                     </td>
+                    <td class="num"><input class="input sm mono" type="number" min="-60" max="60" step="0.1" value="${b.baseElev ?? 0}" data-b="${i}:baseElev" title="相对 ±0.000；地下给负值，y=0 就是 ±0.000"></td>
                     <td class="num" style="white-space:nowrap">
                       <input class="input sm mono" style="width:58px;display:inline-block" type="number" min="2" step="0.5" value="${b.mW}" data-b="${i}:mW">×
                       <input class="input sm mono" style="width:58px;display:inline-block" type="number" min="2" step="0.5" value="${b.mD}" data-b="${i}:mD">
@@ -165,6 +197,21 @@ export async function renderMassing(root, state) {
                     <input class="input sm mono" type="number" min="2.2" max="8" step="0.1" value="${h}" data-h="${b.id}:${index}">
                   </label>`).join('')}
                 </div>
+                ${(() => {
+                  const rows = levelsPreview(b, site);
+                  if (!rows.length) return '';
+                  return `<div class="table-wrap" style="margin-top:10px"><table class="table">
+                      <thead><tr><th>层</th><th class="num">楼面</th><th class="num">净高</th><th class="num">埋深</th><th>判定</th></tr></thead>
+                      <tbody>${rows.map((row) => `<tr>
+                        <td>第 ${row.index + 1} 层</td>
+                        <td class="num">${num(row.elevation)} m</td>
+                        <td class="num">${num(row.netHeight)} m</td>
+                        <td class="num">${num(row.embedDepth)} m</td>
+                        <td><span class="tag ${row.level === 'under' ? 'danger' : row.level === 'semi' ? '' : 'green'}">${esc(row.label)}</span></td>
+                      </tr>`).join('')}</tbody>
+                    </table></div>
+                    <p class="faint small" style="margin:6px 0 0">判定按 GB 50352 的「埋深 ÷ 净高」：>1/2 地下，>1/3 半地下；室外地坪取高侧从严。</p>`;
+                })()}
                 <p class="faint small" style="margin:8px 0 0">逐层改完会即时重算总高、轴测与 OBJ 的楼层线；层数改了会按上面的单值层高重排。</p>
               </details>`;
             })() : ''}
@@ -222,7 +269,8 @@ export async function renderMassing(root, state) {
       } else if (key === 'floorH') {
         b.floorH = Math.max(2.2, Math.min(8, value));
         b.heights = Array.from({ length: b.layers }, () => b.floorH);
-      } else if (key === 'mW') b.mW = Math.max(2, Math.min(site.width, value));
+      } else if (key === 'baseElev') b.baseElev = Math.max(-60, Math.min(60, value));
+      else if (key === 'mW') b.mW = Math.max(2, Math.min(site.width, value));
       else if (key === 'mD') b.mD = Math.max(2, Math.min(site.depth, value));
       b.mH = Math.round(b.heights.reduce((sum, h) => sum + h, 0) * 100) / 100;
       dirty = true;

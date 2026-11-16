@@ -31,6 +31,7 @@
 
 - 原点在基地**西南角**，`+x` 向东，`+z` 向北，`+y` 向上，单位**米**。
 - 一组 `o site_boundary` + `l 1 2 3 4 1` 画出红线，每个体块 8 个顶点、6 个面（含底面），面法线朝外。
+- `y=0` 就是 ±0.000；地下体块给 `baseElev` 负值，落在负 y，导入后量出来仍是真实标高。
 - SketchUp / Rhino / Blender 都能直接读，导入后量出来的尺寸就是真实尺寸。
 
 ---
@@ -42,7 +43,7 @@
 ```bash
 npm start          # 启动，默认 http://127.0.0.1:4399
 npm run dev        # 改动自动重启
-npm test           # 104 项测试（单测 + HTTP 集成）
+npm test           # 110 项测试（单测 + HTTP 集成）
 ```
 
 ### 环境变量
@@ -90,6 +91,7 @@ archai-studio/
 │     ├─ debate.mjs     四维正反推演 → 收敛
 │     ├─ zoning.mjs     基地解析 → 递归二分切分 → 分区 + SVG + 分析
 │     ├─ massing.mjs    分区 → 米制体块 → OBJ / 轴测 / 建造规则
+│     ├─ levels.mjs     楼层标高与地下/半地下判定（埋深 ÷ 净高）
 │     ├─ style.mjs      六维打分（维度只有一份来源）
 │     ├─ assets.mjs     素材库
 │     ├─ attachments.mjs 附件（原始字节上传、sha256、禁止 HTML/SVG）
@@ -196,17 +198,18 @@ server/data/
 npm test
 ```
 
-104 项，覆盖：
+110 项，覆盖：
 
 | 文件 | 项数 | 内容 |
 |---|---|---|
 | `test/api.test.mjs` | 31 | 健康检查、安全头、项目 CRUD、分区、OBJ 坐标、`***` 不覆盖密钥、413、抓本机被拦、附件、备忘、思维链导出、级联删除、404 |
 | `test/zoning.test.mjs` | 11 | 尺寸/面积/临街面解析、铺满不重叠、入口朝街、面积预算接入、竖向分析、SVG 内容与转义 |
-| `test/massing.test.mjs` | 13 | 体块只来自可建分区、位置不重合、OBJ 顶点为米制且在基地内、六面八点闭合、面积口径、逐层高度、竖向说明、异常输入夹紧 |
+| `test/massing.test.mjs` | 14 | 体块只来自可建分区、位置不重合、OBJ 顶点为米制且在基地内、六面八点闭合、面积口径、逐层高度、竖向说明、异常输入夹紧 |
 | `test/crawler.test.mjs` | 8 | 实体解码、正文抽取、og:title、图片绝对化与去重、首页/文章页识别 |
 | `test/pdftext.test.mjs` | 4 | 文字型 PDF 抽正文、十六进制/ToUnicode、中文空格归一、无文字/加密状态 |
 | `test/package.test.mjs` | 3 | 成果包 zip 结构/CRC、齐全时含全部件、缺件点名 |
 | `test/constraints.test.mjs` | 6 | 退线解析/归一化、可建范围、覆盖率冲突、分区扣退线 |
+| `test/levels.test.mjs` | 5 | 室外地坪取侧、1/2 与 1/3 阈值、−1.5 m 判半地下、逐层累计 |
 | `test/images.test.mjs` | 3 | 图片初判带依据、人工改判留痕、复看统计 |
 | `test/security.test.mjs` | 8 | 内网号段拦截（IPv4/IPv6）、协议与账号密码拒绝、公网放行 |
 | `test/stages.test.mjs` | 4 | 八阶段完成口径：辩论需收敛结论，分区/体块/风格需实质内容 |

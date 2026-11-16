@@ -6,6 +6,7 @@ import { nowIso, clamp, round } from '../util.mjs';
 import { generate, aiStatus } from '../ai.mjs';
 import { appendEntry } from './chain.mjs';
 import { getZoning, findZoning } from './zoning.mjs';
+import { levelsOf, summarizeLevels, outdoorGround, DEFAULT_SLAB } from './levels.mjs';
 
 const LAYERS_BY_LABEL = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -78,6 +79,8 @@ export function deriveBlocks(zoning, brief = '') {
       oy: round(oy, 1),
       layers: Math.max(1, Number(zone.floors) || defaultLayers(zone)),
       floorH: 3.6,
+      // 楼面基准标高：默认 ±0.000；地下层由调用方给负值。
+      baseElev: Number(zone.baseElev) || 0,
       color: zone.color || '#c3ccd4',
       note: zone.note || '',
     };
@@ -115,6 +118,8 @@ export function normalizeBlocks(blocks, site) {
         floorH: round(heights.reduce((sum, h) => sum + h, 0) / heights.length, 2),
         heights,
         mH: round(heights.reduce((sum, h) => sum + h, 0), 2),
+        baseElev: round(clamp(Number(b.baseElev) || 0, -60, 60), 2),
+        slabThickness: round(clamp(Number(b.slabThickness) || DEFAULT_SLAB, 0.1, 0.6), 2),
         color: String(b.color || '#c3ccd4'),
         note: String(b.note || '').slice(0, 200),
       };
@@ -188,9 +193,11 @@ export function buildObj(blocks, site, name = 'massing') {
     const x1 = b.ox + b.mW;
     const z0 = b.oy;
     const z1 = b.oy + b.mD;
-    const h = b.mH;
+    // 楼面基准标高：普通体块是 0，地下体块是负值；高度仍是 mH。
+    const y0 = Number(b.baseElev) || 0;
+    const h = y0 + b.mH;
     const verts = [
-      [x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1],
+      [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
       [x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1],
     ];
     lines.push(`o ${safeObjName(b.label)}`);
@@ -211,10 +218,10 @@ export function buildObj(blocks, site, name = 'massing') {
     offset += 8;
     // 楼层线：外围仍是 8 顶点 6 面，每层另加 4 个顶点 + 一个 l 环，
     // 导入 SketchUp / Rhino 后能直接量出每层层高。
-    const floors = floorsOf(b);
+    const floors = levelsOf(b, site);
     if (floors.length > 1) {
       for (const floor of floors.slice(0, -1)) {
-        lines.push(`# 第 ${floor.index + 1} 层：层高 ${floor.height.toFixed(2)} m，顶标高 ${floor.top.toFixed(2)} m`);
+        lines.push(`# 第 ${floor.index + 1} 层：层高 ${floor.height.toFixed(2)} m，楼面 ${floor.elevation.toFixed(2)} m，${floor.label}（埋深 ${floor.embedDepth.toFixed(2)} m ÷ 净高 ${floor.netHeight.toFixed(2)} m）`);
         const ring = [[x0, floor.top, z0], [x1, floor.top, z0], [x1, floor.top, z1], [x0, floor.top, z1]];
         for (const [x, y, z] of ring) lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
         lines.push(`l ${offset + 1} ${offset + 2} ${offset + 3} ${offset + 4} ${offset + 1}`);
@@ -253,8 +260,8 @@ export function buildAxo(blocks, site, name = 'massing') {
   const probe = [];
   for (const b of blocks) {
     for (const [x, y, z] of [
-      [b.ox, 0, b.oy], [b.ox + b.mW, 0, b.oy], [b.ox, 0, b.oy + b.mD], [b.ox + b.mW, 0, b.oy + b.mD],
-      [b.ox, b.mH, b.oy], [b.ox + b.mW, b.mH, b.oy], [b.ox, b.mH, b.oy + b.mD], [b.ox + b.mW, b.mH, b.oy + b.mD],
+      [b.ox, Number(b.baseElev) || 0, b.oy], [b.ox + b.mW, Number(b.baseElev) || 0, b.oy], [b.ox, Number(b.baseElev) || 0, b.oy + b.mD], [b.ox + b.mW, Number(b.baseElev) || 0, b.oy + b.mD],
+      [b.ox, (Number(b.baseElev) || 0) + b.mH, b.oy], [b.ox + b.mW, (Number(b.baseElev) || 0) + b.mH, b.oy], [b.ox, (Number(b.baseElev) || 0) + b.mH, b.oy + b.mD], [b.ox + b.mW, (Number(b.baseElev) || 0) + b.mH, b.oy + b.mD],
     ]) probe.push(project(x, y, z));
   }
   for (const [x, z] of [[0, 0], [site.width, 0], [0, site.depth], [site.width, site.depth]]) probe.push(project(x, 0, z));
@@ -276,18 +283,19 @@ export function buildAxo(blocks, site, name = 'massing') {
   const parts = order.map((b) => {
     const x0 = b.ox; const x1 = b.ox + b.mW;
     const z0 = b.oy; const z1 = b.oy + b.mD;
-    const h = b.mH;
+    const yb = Number(b.baseElev) || 0;
+    const h = yb + b.mH;
     const pts = (arr) => arr.map(([x, y, z]) => {
       const p = toScreen(project(x, y, z));
       return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
     }).join(' ');
 
     const top = pts([[x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1]]);
-    const west = pts([[x0, 0, z1], [x0, h, z1], [x0, h, z0], [x0, 0, z0]]);
-    const south = pts([[x0, 0, z0], [x1, 0, z0], [x1, h, z0], [x0, h, z0]]);
+    const west = pts([[x0, yb, z1], [x0, h, z1], [x0, h, z0], [x0, yb, z0]]);
+    const south = pts([[x0, yb, z0], [x1, yb, z0], [x1, h, z0], [x0, h, z0]]);
     // 楼层线：按逐层累计标高画，层高不均匀时线间距也跟着变。
     const floorLines = [];
-    for (const floor of floorsOf(b).slice(0, -1)) {
+    for (const floor of levelsOf(b, site).slice(0, -1)) {
       const y = floor.top;
       const p1 = toScreen(project(x0, y, z0));
       const p2 = toScreen(project(x1, y, z0));
@@ -351,6 +359,8 @@ export function buildRules(blocks, site, name = '') {
       depth: round(site.depth, 1),
       area: round(site.area, 1),
       vertical: site.vertical || null,
+      // 判定地下/半地下时用的室外地坪标高（高侧为 0，低侧为 +drop）
+      outdoorGround: outdoorGround(site),
     },
     summary: {
       blocks: blocks.length,
@@ -366,7 +376,21 @@ export function buildRules(blocks, site, name = '') {
       size: { w: b.mW, d: b.mD },
       layers: b.layers,
       floorHeight: b.floorH,
-      floorHeights: floorsOf(b).map((floor) => floor.height),
+      floorHeights: levelsOf(b, site).map((floor) => floor.height),
+      baseElevation: Number(b.baseElev) || 0,
+      topElevation: round((Number(b.baseElev) || 0) + b.mH, 2),
+      // 逐层楼面标高与地下/半地下判定（GB 50352-2019 2.0.15/2.0.16）
+      levels: levelsOf(b, site).map((floor) => ({
+        index: floor.index,
+        elevation: floor.elevation,
+        height: floor.height,
+        netHeight: floor.netHeight,
+        embedDepth: floor.embedDepth,
+        embedRatio: floor.embedRatio,
+        level: floor.level,
+        label: floor.label,
+      })),
+      levelSummary: summarizeLevels(levelsOf(b, site)),
       height: b.mH,
       gfa: round(b.mW * b.mD * b.layers, 1),
       setback: round(b.mH * 0.1 + 1, 1),
@@ -375,6 +399,7 @@ export function buildRules(blocks, site, name = '') {
     heightOrder: order.map((b) => b.label),
     areaBasis: '体块 footprint = 分区边界 × 层数；不含出图间距',
     heightBasis: '层高可逐层不同；height = 各层高度之和，floorHeight 为均值',
+    levelBasis: '楼面标高相对 ±0.000（OBJ 的 y=0）；地下/半地下按 GB 50352-2019 的「埋深 ÷ 净高」判定，室外地坪取高侧从严',
     tip: order.length > 1
       ? `以 ${order[0].label} 作为体量统领，${order.slice(1).map((b) => b.label).join('、')} 依次退让；高度落差 ${round(order[0].mH - order[order.length - 1].mH, 1)} m。`
       : `${order[0]?.label || '体块'} 为唯一体量。`,

@@ -105,10 +105,12 @@ export function drawIso(canvas, { site, blocks, view, selectedId }) {
     const x1 = b.ox + b.mW;
     const z0 = b.oy;
     const z1 = b.oy + b.mD;
-    const h = b.mH;
+    // 楼面基准标高：普通体块 0，地下体块为负；y=0 是 ±0.000。
+    const yb = Number(b.baseElev) || 0;
+    const h = yb + b.mH;
     const P = (x, y, z) => map(project(x, y, z, view, center));
 
-    const bottom = [P(x0, 0, z0), P(x1, 0, z0), P(x1, 0, z1), P(x0, 0, z1)];
+    const bottom = [P(x0, yb, z0), P(x1, yb, z0), P(x1, yb, z1), P(x0, yb, z1)];
     const top = [P(x0, h, z0), P(x1, h, z0), P(x1, h, z1), P(x0, h, z1)];
     const faces = [
       { pts: [bottom[0], bottom[1], top[1], top[0]], shade: -22 },
@@ -132,7 +134,7 @@ export function drawIso(canvas, { site, blocks, view, selectedId }) {
     const heights = Array.isArray(b.heights) && b.heights.length === b.layers
       ? b.heights
       : Array.from({ length: b.layers }, () => b.floorH);
-    let level = 0;
+    let level = yb;
     for (let l = 0; l < heights.length - 1; l += 1) {
       level += heights[l];
       const y = level;

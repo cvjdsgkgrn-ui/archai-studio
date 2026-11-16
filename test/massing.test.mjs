@@ -213,3 +213,33 @@ test('逐层高度夹紧到 2.2–8 m，rules 带 floorHeights', () => {
   assert.equal(rules.blocks[0].height, 15.2);
   assert.match(rules.heightBasis, /逐层不同/);
 });
+
+test('基准标高：负标高的体块在 OBJ 里真往下走，rules 逐层判定', () => {
+  const site = {
+    width: 40, depth: 25, area: 1000,
+    vertical: { drop: 3, lowSide: 'south', datum: 'high', basement: { floors: 1, uses: ['设备房', '车库'] } },
+  };
+  const blocks = normalizeBlocks([
+    // 首层 3.6 m：净高 3.4 m，埋深 1.5 m ≈ 0.44 → 半地下；
+    // 若首层是 6 m 通高，净高 5.8 m，同一埋深只有 0.26，按规范反而算地上。
+    { label: '半地下剧场', kind: 'volume', mW: 20, mD: 15, ox: 0, oy: 0, layers: 2, heights: [3.6, 4.5], baseElev: -1.5 },
+    { label: '地下车库', kind: 'support', mW: 12, mD: 10, ox: 22, oy: 0, layers: 1, heights: [3.6], baseElev: -5.1 },
+  ], site);
+  assert.equal(blocks[0].baseElev, -1.5);
+
+  const obj = buildObj(blocks, site, '测试');
+  const ys = obj.split('\n').filter((l) => l.startsWith('v ')).map((l) => Number(l.split(/\s+/)[2]));
+  assert.ok(ys.some((y) => y < 0), 'OBJ 没有负标高顶点');
+  assert.ok(ys.includes(-1.5), '半地下体块底面应在 −1.5');
+  assert.ok(ys.includes(-5.1), '地下体块底面应在 −5.1');
+  assert.match(obj, /半地下（埋深 1\.50 m ÷ 净高 3\.40 m）/);
+
+  const rules = buildRules(blocks, site, '测试');
+  assert.equal(rules.site.outdoorGround, 0);
+  assert.equal(rules.blocks[0].baseElevation, -1.5);
+  assert.equal(rules.blocks[0].topElevation, 6.6);
+  assert.deepEqual(rules.blocks[0].levels.map((l) => l.label), ['半地下', '地上']);
+  assert.equal(rules.blocks[1].levelSummary.under, 1);
+  assert.equal(rules.blocks[1].levelSummary.deepest, 5.1);
+  assert.match(rules.levelBasis, /埋深 ÷ 净高/);
+});

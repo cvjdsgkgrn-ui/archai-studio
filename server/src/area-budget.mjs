@@ -279,7 +279,12 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
   if (theater) {
     parts.push(`剧场 ${theater.seats} 座要求 ${theater.rangeFootprint[0]}–${theater.rangeFootprint[1]} m²，分得 ${round(theater.drawnFootprint, 0)} m²`);
   }
-  if (splitLevel) parts.push('按半地下错层，剧场/舞台可落到半地下层（埋深按净高 1/3–1/2 控制）；原型尚未做楼层标高分配');
+  if (splitLevel) {
+    parts.push('按半地下错层，剧场/舞台可落到半地下层');
+    // ±0.000 按高侧；净高按 3.6 m 层高 − 0.2 m 楼板估。
+    const net = 3.4;
+    parts.push(`半地下判定：楼面在 ${round(-net / 2, 2)}–${round(-net / 3, 2)} m 之间按半地下（净高 ${net} m、埋深 1/3–1/2），更低的算地下`);
+  }
   const shortItems = budgetItems.filter((item) => !item.meetsMinimum).map((item) => item.label);
   if (shortItems.length) parts.push(`${shortItems.join('、')}低于各自下限（按单层地面分配；地上四层的竖向叠放未建模）`);
 
