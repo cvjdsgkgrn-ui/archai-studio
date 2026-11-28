@@ -18,3 +18,6 @@
 | 红线 | site boundary | 基地边界；OBJ 中以 `o site_boundary` + `l 1 2 3 4 1` 表示。 |
 | 递归二分切分 | recursive binary split | 分区算法：按基地比例、面积、临街面递归二分，保证铺满且不重叠。 |
 | SSRF 防护 | — | 抓取时拦截回环/内网/链路本地地址，逐跳复验重定向。 |
+| 深化指令 | deepen instruction | 体块之后交给建模软件的声明式终态描述：构件 id、类型、Level 引用、尺寸与期望值。落成 `model/deepen.json`（机器读）与 `model/deepen.md`（人读作业单），同一份数据两个投影。 |
+| 回校 | read-back check | 把从建模软件读回的模型与深化指令逐项比对，产出六项判据与总判定。**手动触发**：人在 SketchUp 里跑读回脚本 → 数据传回 archai → archai 判定。不落盘。 |
+| 需重画构件 | redraw-needed component | 回校中「缺失、多出、或任一项尺寸超容差」的构件。其占比 > 30% 即判失败。 |

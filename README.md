@@ -5,6 +5,7 @@
 - **零第三方依赖**：只用 Node 内置模块（`node:http` / `node:sqlite` / `node:test`），`git clone` 后 `npm start` 就能跑。
 - **数据不出本机**：所有内容写进一份 SQLite 文件，默认只监听 `127.0.0.1`。
 - **离线可用**：没有配 API Key 时，辩论、分类、备忘会给出明确标注「离线示例」的内容，流程不卡住。
+- **两种用法**：装了 Node 就 `npm start`（浏览器打开）；不想碰终端就装桌面安装包（dmg / exe，内置服务）。
 
 ---
 
@@ -34,6 +35,21 @@
 - `y=0` 就是 ±0.000；地下体块给 `baseElev` 负值，落在负 y，导入后量出来仍是真实标高。
 - 两种导出：`/obj` 逐层出块（退台真实，面数 = 层数 × 6）、`/obj?mode=envelope` 整体包络（每块 8 点 6 面，丢退台）。
 - SketchUp / Rhino / Blender 都能直接读，导入后量出来的尺寸就是真实尺寸。
+
+---
+
+## 安装包（不想开终端就走这条）
+
+macOS 双击 `.dmg` 拖进 Applications；Windows 双击 `.exe` 安装。装完打开即用，不需要预先装 Node，数据落在系统用户目录，不写进应用包。
+
+产物在 `deliverables/`（不进版本库）：
+
+| 平台 | 文件 | 说明 |
+|---|---|---|
+| macOS arm64 | `ArchAI Studio-1.0.0-arm64.dmg` | 未签名，首次打开右键 → 打开 |
+| Windows x64 | `ArchAI Studio Setup 1.0.0.exe` | 未签名，SmartScreen 弹窗点「仍要运行」 |
+
+自己出包、改图标、接 CI 的细节见 [desktop/README.md](desktop/README.md)。
 
 ---
 

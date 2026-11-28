@@ -128,6 +128,47 @@ test('轴测图输出合法 SVG', () => {
   assert.ok(svg.includes('polygon'));
 });
 
+test('轴测立面画近侧：立方体的投影高度必须等于真实几何高度', () => {
+  // 回归（实测出来的一条）：旧实现画的是 x=x0 与 z=z0（远侧背面），
+  // 近侧两面缺失，立方体看起来是翻开的空盒子。
+  // 表面看只是「不好看」，但投影包围盒会明显变矮 —— 这是可判定的：
+  // 正确 349.1，画错面 261.8。所以这里钉住投影高度。
+  const site = { width: 40, depth: 40 };
+  const cube = { id: 1, label: 'C', ox: 12, oy: 12, mW: 16, mD: 16, layers: 1, floorH: 16, mH: 16, baseElev: 0, color: '#cccccc' };
+  const svg = buildAxo([cube], site, 'c');
+  const polys = svg.split('<polygon').slice(1).map((t) => /points="([^"]+)"/.exec(t)[1]);
+  const body = polys.slice(1);
+  assert.equal(body.length, 3, '体块应为顶面 + 两个立面');
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const poly of body) {
+    for (const pair of poly.trim().split(/\s+/)) {
+      const y = Number(pair.split(',')[1]);
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  const drawn = maxY - minY;
+  // 正确几何：底边 sy=(12+12)*0.5=12，顶边 sy=(28+28)*0.5-16=12，跨度含两侧立面
+  // 实测基准值 349.1（缩放前）；画远侧面时只有 261.8。
+  assert.ok(drawn > 330, `投影高度 ${drawn.toFixed(1)} 偏小，立面很可能画到了远侧：立方体前面的两个面是空的`);
+});
+
+test('轴测排序：远处先画、近处后画，换输入顺序结果不变', () => {
+  const site = { width: 40, depth: 40 };
+  const far = { id: 2, label: 'F', ox: 5, oy: 5, mW: 8, mD: 8, layers: 1, floorH: 4, mH: 4, baseElev: 0, color: '#0000ff' };
+  const near = { id: 3, label: 'N', ox: 20, oy: 20, mW: 8, mD: 8, layers: 1, floorH: 4, mH: 4, baseElev: 0, color: '#ff0000' };
+  const seq = (blocks) => buildAxo(blocks, site).split('<g>').slice(1).map((g) => {
+    const m = /<polygon points="[^"]+" fill="(#[0-9a-f]{6})"/i.exec(g);
+    return m ? m[1] : '?';
+  });
+  const a = seq([near, far]);
+  const b = seq([far, near]);
+  assert.deepEqual(a, b, '换输入顺序后绘制顺序变了，导出物不能抖');
+  assert.equal(a[0], '#0000ff', '远处的块（x+z 小）必须先画');
+  assert.equal(a[a.length - 1], '#ff0000', '近处的块必须最后画，否则会被远处的盖住');
+});
+
 test('分区没了以后，体块仍按生成时的基地尺寸导出', () => {
   const { blocks, site } = sample();
   const rules = buildRules(blocks, site, '测试');

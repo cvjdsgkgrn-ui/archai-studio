@@ -3,3 +3,24 @@ server/data/
 node_modules/
 .DS_Store
 *.log
+
+# 生成物：导出结果与自检产物，随时可重算
+outbox/
+scripts/history/dump/
+
+# 打包产物
+desktop/dist/
+desktop/node_modules/
+
+# 本机临时工作区与个人材料，不进仓库
+.tmp-cc/
+.scratch/
+png/
+模型制作设计/
+*.docx
+__pycache__/
+*.pyc
+desktop/node_modules
+# 安装包产物：体积太大不进仓库，随 Release 发布
+deliverables/
+desktop/package-lock.json

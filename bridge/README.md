@@ -1,0 +1,73 @@
+# bridge —— archai 与建模软件之间的桥
+
+把 archai 的体块变成建模软件能接手的文件，再把结果读回校验。
+
+**几何真源永远是 `server/src/services/massing.mjs`。** Python 不重算尺寸、层高、层数，
+只调 Node 一次性拿 JSON，再读 SQLite 的项目与分区。所以 bridge 出的图和 archai 屏上看到的
+永远是同一份几何，不会出现两套坐标。
+
+## 装
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r bridge/requirements.txt
+```
+
+主仓 `package.json` 不加任何依赖，`npm test` 不受影响；没装这些依赖的机器照常跑 archai。
+
+## 用
+
+```bash
+# 命令行自检（起真服务、出三件文件、回校）
+.venv/bin/python -m bridge.selfcheck 3
+
+# 当 MCP 服务跑（stdio）
+.venv/bin/python -m archai_bridge.mcp_server
+```
+
+四个 MCP 工具：
+
+| 工具 | 干什么 |
+|---|---|
+| `archai_projects` | 列出本机库里的项目与几何来源 |
+| `archai_deepen` | 项目 → `archai-deepen/1` 指令 + 人读作业单（不落盘） |
+| `archai_export` | 指令 → DXF / IFC / `.3dm`，写进 `outbox/export/` |
+| `archai_verify` | 读回刚导出的文件，逐构件比对，给判定表 |
+
+## 接进 DSH
+
+在 `~/.dsh/profiles/<profile>/cordis.patch.yml` 的插件列表里加一条，只监听本机：
+
+```yaml
+    - id: mcp-archai-bridge
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: archai-bridge
+        transport: stdio
+        command: <仓库路径>/bridge/.venv/bin/python
+        args: [ '-m', 'archai_bridge.mcp_server' ]
+        env:
+          ARCHAI_ROOT: <仓库路径>
+        failOnStartupError: false
+```
+
+## 三种格式的边界（实测，不是推理）
+
+| 格式 | 谁写的 | 能带语义吗 | 验收 |
+|---|---|---|---|
+| DXF R2000 | 本仓手写，零依赖 | 不能，只有图层名 | `ezdxf` 读回 + audit + 量包络 |
+| IFC4 子集 | 本仓手写，零依赖 | 能，`Pset_Archai` 带 componentId | `ifcopenshell` 读几何 + 逐构件比对 |
+| `.3dm` | `rhino3dm`（MIT，不需 Rhino 许可） | 能，`UserString` 带 componentId | 同源自校 + 人开 Rhino 复验 |
+
+三个已经踩过的坑，改代码前先读：
+
+1. `IfcSite` 有 **14 个属性**，少写一个解析器会静默丢掉后面所有实例，只报一句 Syntax error。
+2. `IfcSlab` / `IfcBuildingElementProxy` 各 **9 个属性**；漏掉 `ObjectType` 会让 `Representation`
+   落到错误位置 —— 文件能读、校验不报错，但几何是空的。
+3. 中文必须走 `\X2\<UTF-16BE hex>\X0\`，裸 UTF-8 会被静默吞成空串。
+
+## 不做的事
+
+- 不驱动 SketchUp / AutoCAD / Rhino（本机没有这些软件，驱动只能在 Windows 工作站）。
+- 不写墙和柱：没有那样的输入就不凭空造几何（ADR-0004）。
+- 不判「设计好不好」：回校判的是尺寸与标高对不对，不是方案质量。

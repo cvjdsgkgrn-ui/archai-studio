@@ -389,7 +389,7 @@ export function projectIso(x, y, z) {
   };
 }
 
-// 轴测图：按 x+z 排序保证遮挡关系正确，画顶面 + 两个侧面。
+// 轴测图：按沿视线的深度从远到近画（画家算法），画顶面 + 近侧两面（x1 / z1）。
 export function buildAxo(blocks, site, name = 'massing') {
   const W = 960;
   const H = 620;
@@ -425,6 +425,9 @@ export function buildAxo(blocks, site, name = 'massing') {
     .map(([x, z]) => { const p = toScreen(project(x, 0, z)); return `${p.x.toFixed(1)},${p.y.toFixed(1)}`; })
     .join(' ');
 
+  // 画家算法：远→近升序。
+  // 投影 sy=(x+z)*0.5-y，SVG 里 y 向下增大，所以 x+z 越大 = 屏幕上越靠下 = 越靠近观察者。
+  // 排序键取块的近角 (ox+oy)：近角小 = 整块更远 = 先画。
   const order = [...blocks].sort((a, b) => (a.ox + a.oy) - (b.ox + b.oy));
   const parts = order.map((b) => {
     const x0 = b.ox; const x1 = b.ox + b.mW;
@@ -437,8 +440,10 @@ export function buildAxo(blocks, site, name = 'massing') {
     }).join(' ');
 
     const top = pts([[x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1]]);
-    const west = pts([[x0, yb, z1], [x0, h, z1], [x0, h, z0], [x0, yb, z0]]);
-    const south = pts([[x0, yb, z0], [x1, yb, z0], [x1, h, z0], [x0, h, z0]]);
+    // 观察者在 +x / +z 一侧（屏幕越靠下 x+z 越大），看得见的是近侧两面：x=x1 与 z=z1。
+    // 旧实现画的是 x0 / z0（远侧背面），所以立方体前面的两个立面是空的。
+    const nearX = pts([[x1, yb, z0], [x1, yb, z1], [x1, h, z1], [x1, h, z0]]);
+    const nearZ = pts([[x0, yb, z1], [x1, yb, z1], [x1, h, z1], [x0, h, z1]]);
     // 楼层线：按逐层累计标高画，层高不均匀时线间距也跟着变。
     const floorLines = [];
     for (const floor of levelsOf(b, site).slice(0, -1)) {
@@ -452,8 +457,8 @@ export function buildAxo(blocks, site, name = 'massing') {
     const anchor = toScreen(project((x0 + x1) / 2, h + 0.4, (z0 + z1) / 2));
     const big = b.mW * b.mD > (site.width * site.depth) / 90;
     return `<g>
-      <polygon points="${south}" fill="${b.color}" stroke="#41413a" stroke-width="0.9" opacity="0.92"/>
-      <polygon points="${west}" fill="${shade(b.color, -18)}" stroke="#41413a" stroke-width="0.9" opacity="0.95"/>
+      <polygon points="${nearZ}" fill="${b.color}" stroke="#41413a" stroke-width="0.9" opacity="0.92"/>
+      <polygon points="${nearX}" fill="${shade(b.color, -18)}" stroke="#41413a" stroke-width="0.9" opacity="0.95"/>
       <polygon points="${top}" fill="${shade(b.color, 16)}" stroke="#41413a" stroke-width="0.9"/>
       ${floorLines.join('')}
       ${big ? `<text x="${anchor.x.toFixed(1)}" y="${anchor.y.toFixed(1)}" text-anchor="middle" font-size="11" fill="#23231f" font-family="PingFang SC, sans-serif">${escapeXml(b.label)} · ${b.layers}F</text>` : ''}

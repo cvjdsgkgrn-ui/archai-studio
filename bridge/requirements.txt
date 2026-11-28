@@ -1,0 +1,7 @@
+# bridge 的独立运行时：主仓 package.json 一个依赖都不加。
+# 设计依据：docs/research/2026-11-17-export-formats.md 的实测结论。
+# mcp 2.x 把 FastMCP 改名为 MCPServer；显式钉版本，避免下次装到不兼容的 API。
+ifcopenshell==0.9.0.post1
+ezdxf==1.4.5
+rhino3dm==8.35.0
+mcp==2.3.0
