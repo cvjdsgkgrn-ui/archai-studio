@@ -34,6 +34,8 @@ import {
   listAttachments, saveAttachment, removeAttachment, getAttachment, readAttachmentText,
 } from './services/attachments.mjs';
 import { listMemoranda, addMemo, askMemo, updateMemo, removeMemo } from './services/memoranda.mjs';
+import { runAgent, toolSpecs } from './services/agent.mjs';
+import { skillInfo } from './services/skill.mjs';
 import { GROUP_DEFS } from './services/images.mjs';
 import { SHAPE_DIMS, FUNCTION_DIMS } from './services/classifier.mjs';
 import { STAGES } from './stages.mjs';
@@ -334,6 +336,18 @@ export function buildRouter(meta) {
     return updateMemo(intParam(ctx.params.id), body);
   });
   r.delete('/api/v1/memoranda/:id', (ctx) => removeMemo(intParam(ctx.params.id)));
+  // Agent：模型决定调哪个工具，工具全在服务端确定性执行。
+  r.get('/api/v1/agent/tools', () => ({ tools: toolSpecs(), skill: skillInfo() }));
+  r.post('/api/v1/agent/run', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    const projectId = body.project_id ? intParam(body.project_id) : null;
+    if (projectId) ensureProject(projectId);
+    return runAgent({
+      projectId,
+      question: body.question,
+      history: Array.isArray(body.history) ? body.history.slice(-10) : [],
+    });
+  });
 
   return r;
 }

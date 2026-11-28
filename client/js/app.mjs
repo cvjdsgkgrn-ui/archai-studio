@@ -13,6 +13,7 @@ import { renderStyle } from './views/style.mjs';
 import { renderChain } from './views/chain.mjs';
 import { renderAssets } from './views/assets.mjs';
 import { renderSettings, applyTheme } from './views/settings.mjs';
+import { renderAgent } from './views/agent.mjs';
 
 const state = {
   meta: null,
@@ -30,6 +31,7 @@ const VIEWS = {
   style: renderStyle,
   chain: renderChain,
   assets: renderAssets,
+  agent: renderAgent,
 };
 
 let renderToken = 0;
@@ -83,6 +85,24 @@ async function route() {
     setMemoCount(0);
     setChrome({ subtitle: '项目索引 · 本地工作台' });
     await renderProjects(view);
+    return;
+  }
+
+  if (parsed.name === 'agent') {
+    // 带项目就载入项目上下文，不带也能用（只是少一份任务书在提示里）
+    if (parsed.projectId) {
+      try {
+        const overview = await api.get(`/projects/${parsed.projectId}/overview`);
+        state.project = overview.project;
+        state.overview = overview;
+        setMemoProject(state.project.id);
+      } catch { state.project = null; state.overview = null; }
+    } else {
+      state.project = null;
+      state.overview = null;
+    }
+    setChrome(state.project ? { project: state.project, subtitle: 'Agent' } : { subtitle: 'Agent · 一句话派活' });
+    await renderAgent(view, state);
     return;
   }
 

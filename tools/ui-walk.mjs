@@ -70,7 +70,7 @@ try {
     await post(`/projects/${pid}/styles`, { useAI: false });
   }, project.id);
 
-  const stages = ['brief', 'cases', 'debate', 'zoning', 'massing', 'style', 'chain', 'assets'];
+  const stages = ['brief', 'cases', 'debate', 'zoning', 'massing', 'style', 'chain', 'assets', 'agent'];
   for (const stage of stages) {
     errors.length = 0;
     await page.goto(`${base}/#/p/${project.id}/${stage}`, { waitUntil: 'networkidle2', timeout: 20000 });
@@ -80,6 +80,18 @@ try {
     console.log(`${ok ? '✓' : '✗'} ${stage.padEnd(8)} html ${String(len).padStart(6)}`);
     if (!ok) problems.push(`${stage}: ${errors[0] || `渲染太短 ${len}`}`);
   }
+
+  // Agent 页单独走一遍：它要调 /agent/tools，并且输入框不提交时不应报错。
+  errors.length = 0;
+  await page.goto(`${base}/#/p/${project.id}/agent`, { waitUntil: 'networkidle2', timeout: 20000 });
+  await new Promise((r) => setTimeout(r, 500));
+  const agentOk = await page.evaluate(() => {
+    const hasInput = Boolean(document.querySelector('#agent-input'));
+    const tools = document.querySelectorAll('.agent-tool').length;
+    return { hasInput, tools };
+  });
+  console.log(`${agentOk.hasInput && agentOk.tools > 0 ? '✓' : '✗'} agent     工具 ${agentOk.tools} 个`);
+  if (!agentOk.hasInput || !agentOk.tools) problems.push('agent: 输入框或工具清单没渲染');
 
   for (const [label, hash] of [['项目列表', '#/'], ['设置页', '#/settings']]) {
     errors.length = 0;
