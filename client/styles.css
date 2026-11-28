@@ -391,6 +391,14 @@ svg { display: block; }
 .table .num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
 .table .actions { display: flex; gap: 4px; justify-content: flex-end; }
 .table-wrap { overflow-x: auto; }
+/* 体块名不许折行：列一紧「剧场」就会竖着排，读起来像两行不同的数据。 */
+.block-table { width: 100%; }
+.block-table td:first-child { white-space: nowrap; }
+.block-table th, .block-table td { padding-left: 6px; padding-right: 6px; }
+.block-table input.input.sm { width: 46px; padding-left: 4px; padding-right: 4px; }
+/* 宽×深这列塞两个输入框，单独压窄，否则整表溢出被裁 */
+.block-table td:last-child { padding-right: 2px; }
+.block-table td:last-child input.input.sm { width: 40px; }
 
 /* ---------- 列表 ---------- */
 .list { border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }

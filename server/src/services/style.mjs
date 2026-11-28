@@ -174,13 +174,18 @@ export async function createStyle(projectId, { useAI = true } = {}) {
   if (!result) result = scoreStyle({ brief: project.brief, site: project.site, cases });
 
   let suggestion = result.suggestion || '';
+  // 只有明确要 AI 参与时才请求建议。早先这里不看 useAI，纯规则评估也会发一次请求；
+  // 一旦模型返回的是工具调用 JSON，那段 JSON 就会被当成「深化建议」原样存库、显示在页面上。
   if (!suggestion) {
-    if (aiStatus().provider === 'mock') suggestion = offlineSuggestion(result.leading);
-    else {
-      suggestion = await generate({
+    if (!useAI || aiStatus().provider === 'mock') {
+      suggestion = offlineSuggestion(result.leading);
+    } else {
+      const raw = await generate({
         task: 'style',
         prompt: `项目风格倾向为「${result.leading.join('、') || '尚未明确'}」，给一条具体可执行的深化建议，不超过 80 字。`,
-      }).catch(() => offlineSuggestion(result.leading));
+      }).catch(() => '');
+      // 模型偶尔回结构化内容而不是建议；不像建议就退回本文，别把 JSON 当结论。
+      suggestion = raw && !/^\s*[\[{]/.test(raw) ? raw : offlineSuggestion(result.leading);
     }
   }
 

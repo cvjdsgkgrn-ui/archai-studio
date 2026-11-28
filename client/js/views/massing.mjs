@@ -164,7 +164,7 @@ export async function renderMassing(root, state) {
           <div class="card">
             <div class="card-head"><div><h3>体块参数</h3><div class="sub">改完点「应用修改」，OBJ 会一起重算。</div></div></div>
             <div class="table-wrap">
-              <table class="table">
+              <table class="table block-table">
                 <thead><tr><th>体块</th><th class="num">层数</th><th class="num">层高</th><th class="num">楼面标高</th><th class="num">宽×深</th></tr></thead>
                 <tbody>
                   ${blocks.map((b, i) => `<tr class="block-row ${b.id === selectedId ? 'is-selected' : ''}" data-row="${b.id}">
