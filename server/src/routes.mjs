@@ -212,6 +212,21 @@ export function buildRouter(meta) {
       name: body.name || '',
     });
   });
+  // 概念平面（ADR-0013）：骨架驱动的四步管线，与上面的递归二分分区并存。
+  // 只读计算，不落库 —— 先验证算法，存储留到后续。
+  r.post('/api/v1/plan/concept', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    const { buildConceptPlan } = await import('./services/plan-concept.mjs');
+    const result = buildConceptPlan({
+      program: body.program,
+      roadSide: body.road_side,
+      aspect: body.aspect,
+      snapDeg: body.snap_deg,
+      mustPass: body.must_pass,
+    });
+    return { report: result.report, svg: result.svg, plan: result.plan };
+  });
+
   r.get('/api/v1/zonings/:id', (ctx) => getZoning(intParam(ctx.params.id)));
   r.patch('/api/v1/zonings/:id', async (ctx) => {
     const body = await readJson(ctx.req, config.jsonLimit);

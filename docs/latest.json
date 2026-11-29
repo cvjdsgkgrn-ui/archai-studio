@@ -1,0 +1,16 @@
+{
+  "version": "1.1.0",
+  "publishedAt": "2026-11-29T14:00:00Z",
+  "pageUrl": "https://archaistudio.cn/",
+  "notes": "新增「概念平面（骨架驱动）」：分区不再全是矩形，先按功能关系排布、再按面积排单元块、最后切分成不规则边界并选择性规整。修复主入口定位错误（之前会标到卫生间墙上）、斜边相邻被判为不接触、极小功能面积失控、挂接单元离宿主过远。全套 229 项测试。",
+  "mac": {
+    "name": "ArchAI Studio-1.1.0-arm64.dmg",
+    "size": 120805437,
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.0-arm64.dmg"
+  },
+  "win": {
+    "name": "ArchAI Studio Setup 1.1.0.exe",
+    "size": 115968399,
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.0.exe"
+  }
+}

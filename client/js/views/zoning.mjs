@@ -178,6 +178,7 @@ export async function renderZoning(root, state) {
       <div class="btn-row" style="margin-top:14px">
         <button class="btn primary" id="gen">生成分区</button>
         <button class="btn" id="gen-ai">AI 辅助功能构成</button>
+        <button class="btn" id="gen-concept" title="按关系骨架排布，非矩形分区，可保留斜边">概念平面（骨架驱动）</button>
         <span class="spacer"></span>
         <select class="select" id="history" style="width:auto;max-width:280px"></select>
       </div>
@@ -527,8 +528,53 @@ export async function renderZoning(root, state) {
     }
   };
 
+  // 概念平面（ADR-0013）：骨架驱动的四步管线。
+  // 与上面的「生成分区」并存 —— 那条是递归二分切分的规整矩形，
+  // 这条先按关系搭骨架、再切不规则多边形、最后选择性吸成横平竖直。
+  const generateConcept = async () => {
+    const btn = $('#gen-concept');
+    const restore = busy(btn, '推演骨架…');
+    try {
+      const data = await api.post('/plan/concept', {
+        road_side: $('#street').value || 'south',
+        aspect: (Number($('#site-w').value) || 40) / (Number($('#site-d').value) || 25),
+      });
+      body.innerHTML =
+        '<div class="card" style="padding:18px">'
+        + '<div class="btn-row" style="margin-bottom:12px">'
+        + '<strong>概念平面 · 骨架驱动</strong>'
+        + '<span class="spacer"></span>'
+        + '<button class="btn" id="concept-back">返回常规分区</button>'
+        + '</div>'
+        + '<div class="faint small" style="margin-bottom:12px">'
+        + '主轴 ' + esc((data.report.spine || []).join(' → '))
+        + ' · 面积偏差 ' + data.report.areaDeviation + '%'
+        + ' · 可开门 ' + data.report.doorwayOk + '/' + data.report.doorwayTotal
+        + ' · 吸附 ' + data.report.snapped + ' 轴向 / ' + data.report.keptDiagonal + ' 斜边'
+        + '</div>'
+        + '<div class="concept-svg">' + data.svg + '</div>'
+        + '<p class="faint small" style="margin-top:10px">' + esc((data.report.hints || []).join(' ')) + '</p>'
+        + '</div>';
+      // SVG 自适应容器宽度
+      const svgEl = body.querySelector('.concept-svg svg');
+      if (svgEl) {
+        svgEl.removeAttribute('width');
+        svgEl.removeAttribute('height');
+        svgEl.style.width = '100%';
+        svgEl.style.height = 'auto';
+      }
+      $('#concept-back').addEventListener('click', () => load(current ? current.id : null));
+      toast('已生成概念平面');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      restore();
+    }
+  };
+
   $('#gen').addEventListener('click', () => generate(false));
   $('#gen-ai').addEventListener('click', () => generate(true));
+  $('#gen-concept').addEventListener('click', generateConcept);
 
   await load();
 }
