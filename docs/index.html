@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArchAI Studio — 下载</title>
+<meta name="description" content="本地运行的建筑方案工作台。八阶段推导 + Agent 派活 + 深化出口。macOS / Windows 安装包。">
+<style>
+:root{
+  --paper:#f2efe6; --surface:#fbf9f3; --ink:#1e1e19; --ink2:#45443b;
+  --muted:#6f6d61; --faint:#979283; --line:#d9d3c4; --line2:#bdb6a4;
+  --accent:#a8402f; --accent2:#f0e2dc;
+  --mono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,monospace;
+  --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --serif:"Songti SC","Noto Serif CJK SC",Georgia,serif;
+  --r:8px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --paper:#15140f; --surface:#1d1c15; --ink:#ece7d9; --ink2:#cec8b7;
+    --muted:#a09a89; --faint:#78735f; --line:#353227; --line2:#4a4636;
+    --accent:#cf6a45; --accent2:#33231c;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--paper); color:var(--ink); font-family:var(--sans);
+  line-height:1.65; -webkit-font-smoothing:antialiased;
+  background-image:
+    linear-gradient(var(--line) 1px,transparent 1px),
+    linear-gradient(90deg,var(--line) 1px,transparent 1px);
+  background-size:64px 64px; background-position:-1px -1px;
+}
+body::before{
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+  background:radial-gradient(ellipse 70% 50% at 50% 0%,var(--paper) 30%,transparent 100%);
+}
+.wrap{position:relative; z-index:1; max-width:940px; margin:0 auto; padding:0 24px}
+
+/* 顶条 */
+.top{border-bottom:1px solid var(--line); background:color-mix(in srgb,var(--paper) 88%,transparent); backdrop-filter:blur(8px); position:sticky; top:0; z-index:10}
+.top .wrap{display:flex; align-items:center; gap:12px; height:58px}
+.logo{font-family:var(--serif); font-size:19px; font-weight:600; letter-spacing:.01em}
+.top .sp{flex:1}
+.top a{color:var(--muted); text-decoration:none; font-size:13.5px}
+.top a:hover{color:var(--accent)}
+
+/* 首屏 */
+.hero{padding:72px 0 40px}
+.eyebrow{font-family:var(--mono); font-size:11.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--faint); margin:0 0 14px}
+h1{font-family:var(--serif); font-size:clamp(38px,6vw,60px); line-height:1.08; font-weight:600; margin:0 0 18px; letter-spacing:-.01em}
+.lede{font-size:clamp(15px,2vw,18px); color:var(--ink2); max-width:56ch; margin:0 0 34px}
+
+.note{
+  font-size:13px; color:var(--muted); background:var(--accent2);
+  border-left:3px solid var(--accent); padding:12px 16px; border-radius:0 var(--r) var(--r) 0;
+  margin:0 0 12px;
+}
+.note b{color:var(--ink)}
+
+/* ── 下载按钮 ─────────────────────────────── */
+.dls{display:flex; flex-wrap:wrap; gap:12px; margin:0 0 20px}
+@media (max-width:560px){ .dls{flex-direction:column; align-items:stretch} }
+
+.btn-dl{
+  display:inline-flex; align-items:center; gap:11px; text-decoration:none;
+  padding:15px 26px; border-radius:999px; font-size:16px; font-weight:600;
+  transition:transform .14s, box-shadow .18s, background .16s, border-color .16s;
+  white-space:nowrap;
+}
+.btn-dl .ico{width:19px; height:19px; flex:none}
+.btn-dl .sub{font-weight:400; font-size:12.5px; opacity:.72; margin-left:2px}
+
+.btn-dl.primary{background:var(--ink); color:var(--paper); border:1.5px solid var(--ink)}
+.btn-dl.primary:hover{transform:translateY(-2px); box-shadow:0 10px 24px -12px rgba(0,0,0,.5); background:#000; border-color:#000}
+
+.btn-dl.ghost{background:transparent; color:var(--ink); border:1.5px solid var(--line2)}
+.btn-dl.ghost:hover{border-color:var(--accent); color:var(--accent); transform:translateY(-2px)}
+
+.dl-hint{font-size:12.5px; color:var(--faint); font-family:var(--mono); margin:0 0 16px}
+
+.note.quiet{background:transparent; border-left-color:var(--line2); color:var(--muted)}
+.note.quiet a{color:var(--ink2); text-decoration:underline; text-underline-offset:2px}
+
+/* 分区 */
+section{padding:40px 0; border-top:1px solid var(--line)}
+h2{font-family:var(--serif); font-size:26px; font-weight:600; margin:0 0 8px}
+h2 .n{font-family:var(--mono); font-size:12px; color:var(--faint); margin-right:10px; vertical-align:2px}
+.sub{color:var(--muted); font-size:14px; margin:0 0 22px}
+
+/* 截图 */
+.shot{border:1px solid var(--line2); border-radius:var(--r); overflow:hidden; background:var(--surface); margin-bottom:12px}
+.shot img{display:block; width:100%; height:auto}
+.cap{font-size:12.5px; color:var(--faint); text-align:center; margin-bottom:26px}
+
+/* 特性 */
+.feats{display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:18px}
+.feat{padding:18px 20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r)}
+.feat h3{margin:0 0 6px; font-size:14.5px; font-weight:600}
+.feat p{margin:0; font-size:13.5px; color:var(--muted); line-height:1.6}
+
+/* 步骤 */
+ol.steps{list-style:none; counter-reset:s; padding:0; margin:0; display:grid; gap:12px}
+ol.steps li{counter-increment:s; display:grid; grid-template-columns:30px 1fr; gap:14px; font-size:14.5px; color:var(--ink2)}
+ol.steps li::before{
+  content:counter(s); font-family:var(--mono); font-size:12px; color:var(--accent);
+  width:30px; height:30px; border:1px solid var(--accent); border-radius:50%;
+  display:grid; place-items:center;
+}
+code{font-family:var(--mono); font-size:.9em; background:var(--accent2); padding:2px 6px; border-radius:4px; color:var(--ink)}
+pre{background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:14px 16px; overflow-x:auto; margin:12px 0}
+pre code{background:none; padding:0; font-size:13px}
+
+/* 校验 */
+.sha{font-family:var(--mono); font-size:11.5px; color:var(--muted); word-break:break-all; line-height:1.9}
+
+/* 页脚 */
+footer{padding:34px 0 60px; border-top:1px solid var(--line); font-size:13px; color:var(--faint)}
+footer a{color:var(--muted); text-decoration:none; border-bottom:1px solid var(--line2)}
+footer a:hover{color:var(--accent); border-color:var(--accent)}
+</style>
+</head>
+<body>
+
+<div class="top"><div class="wrap">
+  <span class="logo">ArchAI Studio</span>
+  <span class="sp"></span>
+  <a href="#install">安装说明</a>
+  <a href="https://github.com/cvjdsgkgrn-ui/archai-studio" target="_blank" rel="noopener">GitHub</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="hero">
+  <p class="eyebrow">v1.0.0 · MIT · 本地运行</p>
+  <h1>把方案推导<br>串成一条能回看的链</h1>
+  <p class="lede">
+    读任务书 → 排分区 → 立体块 → 导出建模。面积、层高、体块全部确定性计算，
+    AI 只做判断和措辞。<b>数据全在本机，不联网也能用。</b>
+  </p>
+
+  <div class="dls">
+    <a class="btn-dl primary" href="downloads/ArchAI%20Studio-1.0.0-arm64.dmg" download>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>下载 macOS 版</span>
+    </a>
+    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.0.0.exe" download>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>下载 Windows 版</span>
+    </a>
+  </div>
+  <p class="dl-hint">macOS · Apple 芯片 M1–M4 · 121 MB　　·　　Windows · 64 位 · 116 MB</p>
+  <p class="dl-hint" style="margin-top:-8px">直接发给别人：<code>http://45-158-230-207.sslip.io</code></p>
+
+  <p class="note">
+    <b>两个包都没有代码签名。</b>
+    macOS 首次打开要按住 Control 点图标 → 选「打开」；
+    Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。装一次之后就不再提示。
+  </p>
+
+  <p class="note" style="background:transparent;border-left-color:var(--line2);color:var(--faint)">
+    Intel 芯片的 Mac 暂不支持。需要的话在 <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues" style="color:var(--muted)">issue</a> 里说一声。
+  </p>
+</div>
+
+<section>
+  <h2><span class="n">01</span>长什么样</h2>
+  <p class="sub">下面是真实界面截图，不是渲染稿。</p>
+  <div class="shot"><img src="screenshots/04-massing.png" alt="体块：轴测图与指标卡" loading="lazy"></div>
+  <p class="cap">体块页：基底 851㎡、估算建筑 1407㎡、容积率 1.41、最高点 7.2m —— 导出的 OBJ 量出来也是这个数</p>
+  <div class="shot"><img src="screenshots/05-agent.png" alt="Agent：一句话派活与工具执行轨迹" loading="lazy"></div>
+  <p class="cap">Agent：说一句话，它自己决定调哪个工具，每一步都显示出来。数字全部来自代码</p>
+</section>
+
+<section>
+  <h2><span class="n">02</span>三个约束</h2>
+  <div class="feats">
+    <div class="feat">
+      <h3>零第三方依赖</h3>
+      <p>只用 Node 内置模块（node:http / node:sqlite / node:test）。没有 node_modules 要装。</p>
+    </div>
+    <div class="feat">
+      <h3>数据不出本机</h3>
+      <p>全部内容进一份 SQLite，服务只监听 127.0.0.1。整个 data 文件夹拷走就是备份。</p>
+    </div>
+    <div class="feat">
+      <h3>数字不由 AI 编</h3>
+      <p>面积、层高、体块、构件全部确定性计算。工具不给你数，Agent 就得说没给。</p>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <h2><span class="n">03</span>安装</h2>
+  <p class="sub">两个包都未签名，第一次打开需要手动放行。这是唯一需要留意的步骤。</p>
+
+  <h3 style="font-size:15px;margin:0 0 12px">macOS</h3>
+  <ol class="steps">
+    <li>双击 dmg，把 <b>ArchAI Studio</b> 拖进「应用程序」</li>
+    <li>打开「应用程序」文件夹，<b>按住 Control 键点图标</b>（或右键），选「打开」</li>
+    <li>弹窗里再点一次「打开」。以后双击就能正常打开</li>
+  </ol>
+  <p class="sub" style="margin:14px 0 0">如果提示「已损坏，无法打开」，在终端执行后重试：</p>
+  <pre><code>xattr -cr "/Applications/ArchAI Studio.app"</code></pre>
+
+  <h3 style="font-size:15px;margin:26px 0 12px">Windows</h3>
+  <ol class="steps">
+    <li>双击 exe</li>
+    <li>SmartScreen 弹窗点「更多信息」→「仍要运行」</li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="n">04</span>开始用</h2>
+  <p class="sub">装完双击打开，浏览器会自动打开一个本地页面。左上角新建项目，按八阶段往下走。</p>
+  <pre><code>任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材</code></pre>
+  <p class="sub" style="margin-top:18px">
+    顶栏的 <b>Agent</b> 可以直接说人话，比如「把这个项目的分区和体块排一下，报一下数字」。
+    它需要接一个 OpenAI 兼容的模型才能用；不接也能用全部其他功能，Agent 会显示「离线示例」。
+  </p>
+</section>
+
+<section>
+  <h2><span class="n">05</span>校验码</h2>
+  <p class="sub">想确认下载完整的话，在终端里比对：</p>
+  <pre><code>shasum -a 256 ArchAI\ Studio-1.0.0-arm64.dmg</code></pre>
+  <div class="sha">
+    dmg &nbsp;ba2830cf41a0b1659509c6ae048f271ecd1fa84b5e12be4954400ccc40e05419<br>
+    exe &nbsp;0c1e3fb64eb0b125bc680d934919e901fb51b60230b56d4feaf722e72f409f23
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">06</span>它不做什么</h2>
+  <div class="feats">
+    <div class="feat"><h3>不判规范</h3><p>退线、日照、消防只做几何提示并写明依据，不下判定。合规要专业审批。</p></div>
+    <div class="feat"><h3>不出施工图</h3><p>体块是灰盒，没有开洞、没有结构。它的意义是让尺寸可验证，以及导进建模软件继续做。</p></div>
+    <div class="feat"><h3>不替你拍板</h3><p>可以比较、推荐、说明代价，最终选哪个方向由人定。</p></div>
+  </div>
+</section>
+
+<footer>
+  <div style="display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between">
+    <span>MIT License · 2026</span>
+    <span>
+      <a href="https://github.com/cvjdsgkgrn-ui/archai-studio">源码</a> ·
+      <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues">提 issue</a> ·
+      <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/releases">所有版本</a>
+    </span>
+  </div>
+</footer>
+
+</div>
+</body>
+</html>
