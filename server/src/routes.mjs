@@ -38,6 +38,9 @@ import { runAgent, toolSpecs } from './services/agent.mjs';
 import { skillInfo } from './services/skill.mjs';
 import { toDxf, dxfSummary } from './services/dxf.mjs';
 import { toIfc, ifcSummary } from './services/ifc.mjs';
+import { facadeSummary, facadeToObj } from './services/facade.mjs';
+import { facadeSvg } from './services/facade-svg.mjs';
+import { checkUpdate } from './services/update.mjs';
 import { GROUP_DEFS } from './services/images.mjs';
 import { SHAPE_DIMS, FUNCTION_DIMS } from './services/classifier.mjs';
 import { STAGES } from './stages.mjs';
@@ -292,6 +295,46 @@ export function buildRouter(meta) {
     };
   });
 
+  // 参数化表皮：派生视图，不改体块。同一套参数永远出同一套面片。
+  r.get('/api/v1/massings/:id/facade', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const q = ctx.query;
+    const params = {
+      style: q.get('style') || undefined,
+      sp: q.get('sp') || undefined,
+      dmax: q.get('dmax') || undefined,
+      wdir: q.get('wdir') || undefined,
+      lw: q.get('lw') || undefined,
+      lz: q.get('lz') || undefined,
+    };
+    return facadeSummary(massing.blocks, params);
+  });
+  r.get('/api/v1/massings/:id/facade/svg', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const site = siteOfMassing(massing);
+    const q = ctx.query;
+    const params = {
+      style: q.get('style') || undefined,
+      sp: q.get('sp') || undefined,
+      dmax: q.get('dmax') || undefined,
+      wdir: q.get('wdir') || undefined,
+    };
+    const svg = facadeSvg(massing.blocks, site, params, massing.name || '表皮');
+    return rawResponse(svg, 'image/svg+xml; charset=utf-8');
+  });
+  r.get('/api/v1/massings/:id/facade/obj', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const q = ctx.query;
+    const params = {
+      style: q.get('style') || undefined,
+      sp: q.get('sp') || undefined,
+      dmax: q.get('dmax') || undefined,
+      wdir: q.get('wdir') || undefined,
+    };
+    const out = facadeToObj(massing.blocks, params, massing.name || 'facade');
+    return downloadResponse(out.obj, `${massing.name || 'massing'}-表皮-${out.params.style}.obj`, 'text/plain; charset=utf-8');
+  });
+
   // ---------- 风格 ----------
   r.get('/api/v1/projects/:id/styles', (ctx) => listStyles(intParam(ctx.params.id)));
   r.post('/api/v1/projects/:id/styles', async (ctx) => {
@@ -363,6 +406,8 @@ export function buildRouter(meta) {
   r.delete('/api/v1/memoranda/:id', (ctx) => removeMemo(intParam(ctx.params.id)));
   // Agent：模型决定调哪个工具，工具全在服务端确定性执行。
   r.get('/api/v1/agent/tools', () => ({ tools: toolSpecs(), skill: skillInfo() }));
+  // 应用内更新：只查不装。
+  r.get('/api/v1/update/check', () => checkUpdate(meta.version || '0'));
   r.post('/api/v1/agent/run', async (ctx) => {
     const body = await readJson(ctx.req, config.jsonLimit);
     const projectId = body.project_id ? intParam(body.project_id) : null;

@@ -143,6 +143,20 @@ export async function renderMassing(root, state) {
             <a class="btn" href="${fileUrl.massingDxf(current.id)}" title="毫米、Z 轴向上，图层分 MASS/SLAB/SITE，CAD 直接量尺寸">DXF（CAD）</a>
             <a class="btn" href="${fileUrl.massingIfc(current.id)}" title="IFC4 子集，带楼层与 Pset_Archai，Revit/ArchiCAD 可读">IFC（BIM）</a>
           </div>
+          <div class="btn-row facade-row" style="margin-top:10px">
+            <span class="faint small" style="align-self:center">参数化表皮</span>
+            <select class="select" id="facade-style" style="width:auto">
+              <option value="fin">竖向鳍片</option>
+              <option value="eave">挑檐</option>
+              <option value="louver">横向百叶</option>
+            </select>
+            <label class="faint small" style="align-self:center">间距 <input class="input sm mono" id="facade-sp" type="number" min="0.3" max="6" step="0.05" value="1.55" style="width:64px"></label>
+            <label class="faint small" style="align-self:center">外挑 <input class="input sm mono" id="facade-dmax" type="number" min="0" max="6" step="0.1" value="1.2" style="width:64px"></label>
+            <label class="faint small" style="align-self:center">方向 <input class="input sm mono" id="facade-wdir" type="number" min="0" max="360" step="1" value="32" style="width:60px"></label>
+            <a class="btn" id="facade-obj" href="${fileUrl.massingFacadeObj(current.id)}" title="表皮面片，米制，与体块 OBJ 同一套坐标">表皮 OBJ</a>
+            <a class="btn ghost" id="facade-svg" href="${fileUrl.massingFacadeSvg(current.id)}" title="轴测预览，能看出波纹与天际线">表皮预览</a>
+            <span class="faint small" id="facade-info" style="align-self:center"></span>
+          </div>
           <p class="faint small" style="margin-top:8px">${esc(current.rules?.tip || '')}</p>
         </div>
 
@@ -237,6 +251,38 @@ export async function renderMassing(root, state) {
         $$('.block-row', body).forEach((r) => r.classList.toggle('is-selected', r.dataset.row === id));
       },
     });
+
+// 表皮参数：改完即时更新下载链接，不重新生成（生成在服务端，点下载才算）
+  (() => {
+    const style = $('#facade-style');
+    const sp = $('#facade-sp');
+    const dmax = $('#facade-dmax');
+    const wdir = $('#facade-wdir');
+    const objLink = $('#facade-obj');
+    const svgLink = $('#facade-svg');
+    const info = $('#facade-info');
+    if (!style || !objLink) return;
+
+    const q = () => {
+      const p = new URLSearchParams();
+      p.set('style', style.value);
+      if (sp.value) p.set('sp', sp.value);
+      if (dmax.value) p.set('dmax', dmax.value);
+      if (wdir.value) p.set('wdir', wdir.value);
+      return p.toString();
+    };
+    const refresh = async () => {
+      const qs = q();
+      objLink.href = fileUrl.massingFacadeObj(current.id, qs);
+      svgLink.href = fileUrl.massingFacadeSvg(current.id, qs);
+      try {
+        const sum = await api.get(`/massings/${current.id}/facade?${qs}`);
+        info.textContent = `${sum.totalFaces} 面 / ${sum.blocks} 块`;
+      } catch { info.textContent = ''; }
+    };
+    [style, sp, dmax, wdir].forEach((el) => { if (el) el.addEventListener('change', refresh); });
+    refresh();
+  })();
 
     $$('[data-h]', body).forEach((input) => input.addEventListener('change', () => {
       const [id, indexRaw] = input.dataset.h.split(':');

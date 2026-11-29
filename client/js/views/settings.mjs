@@ -118,9 +118,58 @@ export async function renderSettings(root, state) {
           <p class="desc">ArchAI Studio ${esc(state.meta?.version || '')} · 本地运行，数据保存在 <span class="mono" title="${esc(health?.dataDir || '')}">${esc(health?.dataDir || 'server/data')}</span>。项目文件与图纸不会上传到任何服务器。</p>
           ${health?.dataDir ? `<p class="faint small">备份就是把上面这个目录整个复制走（里面的 <span class="mono">archai.sqlite</span> 是全部数据）；迁移到别的机器时把目录放回原位，或设 <span class="mono">ARCHAI_DATA_DIR</span> 指过去。</p>` : ''}
           <p class="faint small">服务状态：${health?.ok ? `正常 · 已运行 ${Math.round((health.uptime || 0) / 60)} 分钟` : '未连接'} ${health?.ai ? `· ${health.ai.provider === 'mock' ? '离线模式' : '已接入模型'}` : ''}</p>
+
+          <div class="update-box" id="update-box" style="margin-top:18px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r,6px)">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <strong style="font-size:13.5px">应用更新</strong>
+              <span class="faint small" id="update-status">还没检查</span>
+              <span class="spacer" style="flex:1"></span>
+              <button type="button" class="btn sm" id="update-check">检查更新</button>
+            </div>
+            <div id="update-body" class="faint small" style="margin-top:10px;line-height:1.7"></div>
+          </div>
         </section>
       </form>
     </div>`;
+
+  // 应用内更新：只检查、给出下载链接，不自动安装。
+  (() => {
+    const btn = $('#update-check');
+    const status = $('#update-status');
+    const body = $('#update-body');
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      status.textContent = '检查中…';
+      body.innerHTML = '';
+      try {
+        const r = await api.get('/update/check');
+        if (r.unknown) {
+          status.textContent = '查不到（网络或源不可达）';
+          body.innerHTML = '<span class="faint">' + esc((r.errors || []).join('；')) + '</span>';
+          return;
+        }
+        if (!r.hasUpdate) {
+          status.textContent = '已是最新 (' + esc(r.latest) + ')';
+          body.innerHTML = '<span class="faint">来源：' + esc(r.source || '') + ' · ' + esc((r.checkedAt || '').slice(0, 16).replace('T', ' ')) + '</span>';
+          return;
+        }
+        status.innerHTML = '<strong style="color:var(--accent)">有新版本 ' + esc(r.latest) + '</strong>';
+        const links = [];
+        if (r.downloads.mac) links.push('<a class="btn sm" href="' + esc(r.downloads.mac.url) + '" target="_blank" rel="noopener">下载 macOS 版</a>');
+        if (r.downloads.win) links.push('<a class="btn sm" href="' + esc(r.downloads.win.url) + '" target="_blank" rel="noopener">下载 Windows 版</a>');
+        if (r.pageUrl) links.push('<a class="btn sm ghost" href="' + esc(r.pageUrl) + '" target="_blank" rel="noopener">查看说明</a>');
+        body.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' + links.join('') + '</div>'
+          + '<div class="faint" style="white-space:pre-wrap">' + esc(String(r.notes || '').slice(0, 800)) + '</div>'
+          + '<div class="faint" style="margin-top:6px">装新版本不会动你的数据目录。</div>';
+      } catch (err) {
+        status.textContent = '检查失败';
+        body.innerHTML = '<span class="faint">' + esc(err.message) + '</span>';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  })();
 
   const form = $('#settings-form');
 
