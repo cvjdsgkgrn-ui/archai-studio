@@ -3,8 +3,104 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ArchAI Studio — 下载</title>
-<meta name="description" content="本地运行的建筑方案工作台。八阶段推导 + Agent 派活 + 深化出口。macOS / Windows 安装包。">
+<title>建筑课设工具 | ArchAI Studio — 建筑学生的方案推导工作台</title>
+<meta name="description" content="建筑学课设用的本地工具：读任务书、排功能分区、立体块、导 CAD/SketchUp。面积层高体块全部确定性计算，AI 只做判断不编数字。数据存本机，不联网也能用。macOS / Windows 免费下载，MIT 开源。">
+<meta name="keywords" content="建筑课设工具,建筑学生软件,建筑方案设计,功能分区,建筑体块,概念平面,建筑设计软件,课设,建筑学,ArchiCAD替代,SketchUp前置">
+<meta name="author" content="ArchAI Studio">
+<link rel="canonical" href="https://archaistudio.cn/">
+
+<!-- Open Graph：微信/QQ/微博分享时显示的卡片 -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ArchAI Studio">
+<meta property="og:title" content="建筑课设工具 | ArchAI Studio — 建筑学生的方案推导工作台">
+<meta property="og:description" content="读任务书 → 排分区 → 立体块 → 导建模。面积层高体块确定性计算，数据存本机。建筑学课设免费工具。">
+<meta property="og:url" content="https://archaistudio.cn/">
+<meta property="og:image" content="https://archaistudio.cn/screenshots/04-massing.png">
+<meta property="og:image:width" content="1440">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="zh_CN">
+
+<!-- Twitter Card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="建筑课设工具 | ArchAI Studio">
+<meta name="twitter:description" content="建筑学课设用的本地方案推导工具。面积层高体块确定性计算，数据不出本机。免费开源。">
+<meta name="twitter:image" content="https://archaistudio.cn/screenshots/04-massing.png">
+
+<!-- 结构化数据：让搜索结果带上评分/价格/平台信息 -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "ArchAI Studio",
+  "alternateName": "建筑方案工作台",
+  "applicationCategory": "DesignApplication",
+  "operatingSystem": "macOS, Windows",
+  "description": "建筑学课设用的本地方案推导工具。八阶段工作流：任务书、案例、辩论、功能分区、体块、风格、思维链、素材。面积层高体块全部确定性计算。",
+  "url": "https://archaistudio.cn/",
+  "downloadUrl": "https://archaistudio.cn/",
+  "softwareVersion": "1.1.0",
+  "datePublished": "2026-10-29",
+  "dateModified": "2026-11-29",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "CNY"
+  },
+  "license": "https://opensource.org/licenses/MIT",
+  "screenshot": "https://archaistudio.cn/screenshots/04-massing.png",
+  "featureList": [
+    "功能分区：按关系强度排布，支持不规则边界",
+    "体块生成：米制坐标，导出 OBJ / DXF / IFC",
+    "Agent 派活：自然语言调用工具，数字全部来自代码",
+    "本地 SQLite 存储，不联网可用"
+  ],
+  "author": {
+    "@type": "Person",
+    "name": "Frozen persimmons"
+  }
+}
+</script>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "ArchAI Studio 是免费的吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "免费，MIT 开源。代码在 GitHub，安装包直接下载，不需要注册账号。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "需要联网才能用吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "不需要。所有数据存在本机 SQLite，服务只监听 127.0.0.1。不接 AI 也能用全部几何功能。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "能替代 CAD 或 SketchUp 吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "不能，也不打算替代。它是前期概念阶段的工具，把面积、分区、体块算准，再导出 OBJ / DXF / IFC 交给建模软件深化。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "会自动判定规范合规吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "不会。日照、消防间距、退距只做几何提示并写明依据，不下合规结论。正式设计要注册建筑师复核。"
+      }
+    }
+  ]
+}
+</script>
 <style>
 :root{
   --paper:#f2efe6; --surface:#fbf9f3; --ink:#1e1e19; --ink2:#45443b;
@@ -204,6 +300,75 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   color: #9c9484;
   line-height: 1.7;
 }
+
+/* FAQ */
+.faq { margin-top: 26px; }
+.faq details {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--surface);
+  margin-bottom: 10px;
+  padding: 0 20px;
+}
+.faq details[open] { padding-bottom: 16px; }
+.faq summary {
+  cursor: pointer;
+  padding: 16px 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::marker { content: ''; }
+.faq summary::before {
+  content: '+';
+  font-family: var(--mono);
+  font-size: 18px;
+  color: var(--accent);
+  width: 14px;
+  flex-shrink: 0;
+}
+.faq details[open] summary::before { content: '−'; }
+.faq summary:hover { color: var(--accent); }
+.faq details p {
+  margin: 0;
+  padding-left: 24px;
+  font-size: 14.5px;
+  line-height: 1.8;
+  color: var(--ink2);
+}
+.faq details a { color: var(--accent); }
+
+/* 首屏要点 */
+.hero-points {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.hero-points li {
+  position: relative;
+  padding-left: 22px;
+  font-size: 15px;
+  color: var(--ink2);
+  line-height: 1.6;
+}
+.hero-points li::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 10px;
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+}
 </style>
 </head>
 <body>
@@ -211,6 +376,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <div class="top"><div class="wrap">
   <span class="logo">ArchAI Studio</span>
   <span class="sp"></span>
+  <a href="#faq">常见问题</a>
   <a href="#install">安装说明</a>
   <a href="#changelog">更新日志</a>
   <a href="https://github.com/cvjdsgkgrn-ui/archai-studio" target="_blank" rel="noopener">GitHub</a>
@@ -219,12 +385,18 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <div class="wrap">
 
 <div class="hero">
-  <p class="eyebrow">v1.1.0 · MIT · 本地运行</p>
-  <h1>把方案推导<br>串成一条能回看的链</h1>
+  <p class="eyebrow">v1.1.0 · MIT 开源 · 免费 · 更新于 2026-11-29</p>
+  <h1>建筑课设的方案推导工作台</h1>
   <p class="lede">
-    读任务书 → 排分区 → 立体块 → 导出建模。面积、层高、体块全部确定性计算，
-    AI 只做判断和措辞。<b>数据全在本机，不联网也能用。</b>
+    读任务书 → 排分区 → 立体块 → 导出建模。<b>面积、层高、体块全部由代码算出</b>，
+    AI 只做判断和措辞。数据存在本机，不联网也能用。
   </p>
+
+  <ul class="hero-points">
+    <li>排功能不用从零试，先定关系再分面积</li>
+    <li>体块出来就能导 OBJ / DXF / IFC 进建模软件</li>
+    <li>每条推导都留痕，答辩时能说清方案怎么来的</li>
+  </ul>
 
   <div class="dls">
     <a class="btn-dl primary" href="downloads/ArchAI%20Studio-1.1.0-arm64.dmg" download>
@@ -307,8 +479,63 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   </p>
 </section>
 
+<section id="faq">
+  <h2><span class="n">05</span>常见问题</h2>
+  <p class="sub">课设里最常被问到的几个。</p>
+
+  <div class="faq">
+    <details open>
+      <summary>这是给谁用的？</summary>
+      <p>建筑学本科的课程设计，尤其是需要排功能、算面积、做体块的阶段。
+        方案做得出来但说不清怎么来的，或者每次课设都从零开始排房间，用它比较省事。</p>
+    </details>
+
+    <details>
+      <summary>免费吗？要注册吗？</summary>
+      <p>免费，MIT 开源。安装包直接下载，不需要注册账号，没有试用期，也没有功能锁。
+        代码在 <a href="https://github.com/cvjdsgkgrn-ui/archai-studio" target="_blank" rel="noopener">GitHub</a>，可以自己改。</p>
+    </details>
+
+    <details>
+      <summary>需要联网才能用吗？</summary>
+      <p>不需要。所有数据存在本机的一份 SQLite 里，服务只监听 127.0.0.1。
+        把 data 文件夹拷走就是完整备份。不接 AI 也能用全部几何功能。</p>
+    </details>
+
+    <details>
+      <summary>能替代 CAD 或 SketchUp 吗？</summary>
+      <p>不能，也不打算替代。它是前期概念阶段的工具——把面积、分区、体块算准，
+        再导出 OBJ / DXF / IFC 交给建模软件深化。后面的活还得靠那些软件。</p>
+    </details>
+
+    <details>
+      <summary>会自动判定规范合规吗？</summary>
+      <p>不会。日照、消防间距、退距只做几何提示并写明依据，不下合规结论。
+        正式设计要注册建筑师复核，这个工具给不了那个。</p>
+    </details>
+
+    <details>
+      <summary>为什么叫「数字不由 AI 编」？</summary>
+      <p>因为很多 AI 工具会把面积、层高这些数字随口说个大概。这里的数字全部由代码算出，
+        模型只负责判断方向和组织措辞。Agent 每一步调了什么工具都显示出来，可以核对。</p>
+    </details>
+
+    <details>
+      <summary>Intel 的 Mac 能用吗？</summary>
+      <p>暂时不行，目前只提供 Apple 芯片（M1–M4）的包。
+        需要的话在 <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues" target="_blank" rel="noopener">issue</a> 里说一声。</p>
+    </details>
+
+    <details>
+      <summary>装的时候提示「无法验证开发者」怎么办？</summary>
+      <p>正常的，两个包都没有代码签名。macOS 首次打开要按住 Control 点图标 → 选「打开」；
+        Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。装一次之后就不再提示。</p>
+    </details>
+  </div>
+</section>
+
 <section id="changelog">
-  <h2><span class="n">05</span>更新日志</h2>
+  <h2><span class="n">06</span>更新日志</h2>
   <p class="sub">每个版本改了什么、修了什么。按时间倒序。</p>
 
   <div class="log">
@@ -366,7 +593,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 </section>
 
 <section>
-  <h2><span class="n">06</span>校验码</h2>
+  <h2><span class="n">07</span>校验码</h2>
   <p class="sub">想确认下载完整的话，在终端里比对：</p>
   <pre><code>shasum -a 256 ArchAI\ Studio-1.1.0-arm64.dmg</code></pre>
   <div class="sha">
@@ -376,7 +603,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 </section>
 
 <section>
-  <h2><span class="n">07</span>它不做什么</h2>
+  <h2><span class="n">08</span>它不做什么</h2>
   <div class="feats">
     <div class="feat"><h3>不判规范</h3><p>退线、日照、消防只做几何提示并写明依据，不下判定。合规要专业审批。</p></div>
     <div class="feat"><h3>不出施工图</h3><p>体块是灰盒，没有开洞、没有结构。它的意义是让尺寸可验证，以及导进建模软件继续做。</p></div>

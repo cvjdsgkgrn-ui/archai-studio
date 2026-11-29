@@ -24,4 +24,4 @@ __pycache__/
 desktop/node_modules
 # 安装包产物：体积太大不进仓库，随 Release 发布
 deliverables/
-desktop/package-lock.json
+desktop/package-lock.jsondocs/downloads/

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://archaistudio.cn/</loc>
+    <lastmod>2026-11-29</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://archaistudio.cn/screenshots/04-massing.png</image:loc>
+      <image:title>建筑方案工作台 · 体块页</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://archaistudio.cn/screenshots/14-concept-diagram.png</image:loc>
+      <image:title>概念平面 · 骨架驱动的功能分区</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://archaistudio.cn/screenshots/05-agent.png</image:loc>
+      <image:title>Agent · 一句话派活</image:title>
+    </image:image>
+  </url>
+</urlset>
