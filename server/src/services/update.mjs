@@ -7,7 +7,7 @@
 // 隐私：只带一个版本号出去，不发任何项目或用户数据。
 const SOURCES = [
   { name: 'archaistudio', url: 'https://api.github.com/repos/cvjdsgkgrn-ui/archai-studio/releases/latest', kind: 'github' },
-  { name: '本地下载页', url: 'http://archaistudio.cn/latest.json', kind: 'json' },
+  { name: '本地下载页', url: 'https://archaistudio.cn/latest.json', kind: 'json' },
 ];
 
 // 语义化版本比较：返回 1 表示 a 新，-1 表示 b 新，0 相同。

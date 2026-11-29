@@ -3,6 +3,7 @@ import { api, fileUrl } from '../api.mjs';
 import { $, $$, esc, toast, busy, confirmDialog, fmtDate, num, emptyState } from '../ui.mjs';
 import { navigate } from '../nav.mjs';
 import { drawIso, attachIso } from '../lib/iso.mjs';
+import { drawFacade, attachFacade } from '../lib/facade-canvas.mjs';
 
 let view = { rot: Math.PI / 5.4, zoom: 1 };
 let selectedId = null;
@@ -154,8 +155,19 @@ export async function renderMassing(root, state) {
             <label class="faint small" style="align-self:center">外挑 <input class="input sm mono" id="facade-dmax" type="number" min="0" max="6" step="0.1" value="1.2" style="width:64px"></label>
             <label class="faint small" style="align-self:center">方向 <input class="input sm mono" id="facade-wdir" type="number" min="0" max="360" step="1" value="32" style="width:60px"></label>
             <a class="btn" id="facade-obj" href="${fileUrl.massingFacadeObj(current.id)}" title="表皮面片，米制，与体块 OBJ 同一套坐标">表皮 OBJ</a>
-            <a class="btn ghost" id="facade-svg" href="${fileUrl.massingFacadeSvg(current.id)}" title="轴测预览，能看出波纹与天际线">表皮预览</a>
+            <a class="btn ghost" id="facade-svg" href="${fileUrl.massingFacadeSvg(current.id)}" title="服务端生成的轴测 SVG（完整精度）">导出 SVG</a>
             <span class="faint small" id="facade-info" style="align-self:center"></span>
+          </div>
+          <div class="card" style="padding:10px;margin-top:10px">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+              <strong style="font-size:12.5px">表皮预览</strong>
+              <span class="faint small">拖动旋转 · 参数改动即时重画</span>
+              <span class="spacer" style="flex:1"></span>
+              <button class="btn sm ghost" id="facade-toggle" type="button">隐藏</button>
+            </div>
+            <div id="facade-preview-wrap">
+              <canvas id="facade-canvas" style="width:100%;display:block;border-radius:6px"></canvas>
+            </div>
           </div>
           <p class="faint small" style="margin-top:8px">${esc(current.rules?.tip || '')}</p>
         </div>
@@ -252,7 +264,8 @@ export async function renderMassing(root, state) {
       },
     });
 
-// 表皮参数：改完即时更新下载链接，不重新生成（生成在服务端，点下载才算）
+  // 表皮：参数改动 → 本地即时重画（不走网络）+ 更新下载链接。
+  let detachFacade = null;
   (() => {
     const style = $('#facade-style');
     const sp = $('#facade-sp');
@@ -261,27 +274,59 @@ export async function renderMassing(root, state) {
     const objLink = $('#facade-obj');
     const svgLink = $('#facade-svg');
     const info = $('#facade-info');
+    const canvas = $('#facade-canvas');
+    const toggle = $('#facade-toggle');
+    const wrap = $('#facade-preview-wrap');
     if (!style || !objLink) return;
 
-    const q = () => {
-      const p = new URLSearchParams();
-      p.set('style', style.value);
-      if (sp.value) p.set('sp', sp.value);
-      if (dmax.value) p.set('dmax', dmax.value);
-      if (wdir.value) p.set('wdir', wdir.value);
-      return p.toString();
+    const params = () => ({
+      style: style.value,
+      sp: Number(sp.value) || 1.55,
+      dmax: Number(dmax.value) || 1.2,
+      wdir: Number(wdir.value) || 32,
+    });
+    const view = { rot: -0.5 };
+
+    const repaint = () => {
+      if (!canvas || !wrap || wrap.style.display === 'none') return;
+      const r = drawFacade(canvas, { blocks, site, view, params: params() });
+      if (info) info.textContent = r.faces + ' 面 / ' + blocks.length + ' 块';
     };
-    const refresh = async () => {
-      const qs = q();
+
+    const refreshLinks = () => {
+      const p = params();
+      const q = new URLSearchParams();
+      q.set('style', p.style);
+      q.set('sp', String(p.sp));
+      q.set('dmax', String(p.dmax));
+      q.set('wdir', String(p.wdir));
+      const qs = q.toString();
       objLink.href = fileUrl.massingFacadeObj(current.id, qs);
       svgLink.href = fileUrl.massingFacadeSvg(current.id, qs);
-      try {
-        const sum = await api.get(`/massings/${current.id}/facade?${qs}`);
-        info.textContent = `${sum.totalFaces} 面 / ${sum.blocks} 块`;
-      } catch { info.textContent = ''; }
     };
-    [style, sp, dmax, wdir].forEach((el) => { if (el) el.addEventListener('change', refresh); });
-    refresh();
+
+    const onChange = () => { refreshLinks(); repaint(); };
+    [style, sp, dmax, wdir].forEach((el) => {
+      if (!el) return;
+      el.addEventListener('change', onChange);
+      el.addEventListener('input', onChange);
+    });
+
+    if (canvas) {
+      const off = attachFacade(canvas, () => ({ blocks, site, view, params: params() }));
+      detachFacade = off;
+    }
+    if (toggle && wrap) {
+      toggle.addEventListener('click', () => {
+        const hidden = wrap.style.display === 'none';
+        wrap.style.display = hidden ? '' : 'none';
+        toggle.textContent = hidden ? '隐藏' : '显示';
+        if (hidden) repaint();
+      });
+    }
+
+    refreshLinks();
+    repaint();
   })();
 
     $$('[data-h]', body).forEach((input) => input.addEventListener('change', () => {
