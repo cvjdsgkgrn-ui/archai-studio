@@ -7,7 +7,9 @@
 import { generate, resolveAiConfig, aiStatus } from '../ai.mjs';
 import { getProject, projectOverview, listProjects } from './projects.mjs';
 import { createZoning, listZonings, getZoning } from './zoning.mjs';
-import { createMassing, getMassing, massingExports, siteOfMassing } from './massing.mjs';
+import { createMassing, getMassing, massingExports, siteOfMassing, updateMassing, gfaOf } from './massing.mjs';
+import { dxfSummary } from './dxf.mjs';
+import { ifcSummary } from './ifc.mjs';
 import { buildProperties } from './properties.mjs';
 import { appendEntry } from './chain.mjs';
 import { skillBrief, readReference, skillInfo } from './skill.mjs';
@@ -93,7 +95,7 @@ export const TOOLS = [
   },
   {
     name: 'inspect_exports',
-    description: '列出某个体块能导出的文件与构件属性（OBJ / 轴测 / 剖面 / 属性集），不改任何东西。要核对数量和尺寸时用它。',
+    description: '列出某个体块能导出什么（OBJ / DXF / IFC / 轴测 / 剖面 / 属性集），带文件大小与构件清单。要说「能导出什么」或核对尺寸时用它，不要凭印象报格式。',
     parameters: {
       type: 'object',
       properties: { projectId: { type: 'integer' }, massingId: { type: 'integer' } },
@@ -108,15 +110,76 @@ export const TOOLS = [
         blocks: massing.blocks, levels: massing.levels || [], site,
         projectName: getProject(projectId)?.name || '',
       });
+      const dxf = dxfSummary(massing, site);
+      const ifc = ifcSummary(massing);
       return {
-        objBytes: out.obj.length,
-        axoBytes: out.axo.length,
-        sectionBytes: out.section.length,
+        // 每个格式带一句「给谁用」，模型才不会把 DXF 说成给 Revit 的
+        formats: [
+          { format: 'OBJ', unit: '米', use: 'SketchUp / Rhino / Blender', blocks: out.obj.length > 0 ? (massing.blocks || []).length : 0 },
+          { format: 'DXF', unit: '毫米', use: 'AutoCAD / 中望 / 浩辰', faces: dxf.faces, layers: ['ARCHAI-MASS', 'ARCHAI-SLAB', 'ARCHAI-SITE'] },
+          { format: 'IFC4', unit: '米', use: 'Revit / ArchiCAD / BricsCAD', slabs: ifc.slabs, storeys: ifc.storeys, hasPset: true },
+        ],
+        elevationRange: { min: dxf.minZ, max: dxf.maxZ },
         distribution: out.rules.summary,
-        components: props.components.map((c) => ({
+        components: props.components.slice(0, 40).map((c) => ({
           id: c.componentId, type: c.type,
           w: c.instanceParams.w, d: c.instanceParams.d, floors: c.instanceParams.floors,
         })),
+      };
+    },
+  },
+  {
+    name: 'set_block_geometry',
+    description: '改一个体块的层数、层高、基准标高或占地尺寸，会写库并重算。用户说「剧场改成三层」「这块抬到 4.5 米」这类调整时用它。改完必须读回返回值核对。',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        massingId: { type: 'integer' },
+        blockLabel: { type: 'string', description: '体块名，如「剧场」。要先用 inspect 或读体块拿到准确名字' },
+        layers: { type: 'integer', description: '层数 1–40，不传则不改' },
+        floorH: { type: 'number', description: '单值层高（米），不传则不改' },
+        baseElev: { type: 'number', description: '相对 ±0.000 的基准标高（米），地下给负值' },
+      },
+      required: ['projectId', 'massingId', 'blockLabel'],
+    },
+    run: ({ projectId, massingId, blockLabel, layers, floorH, baseElev }) => {
+      const massing = getMassing(massingId);
+      if (!massing) throw new HttpError(404, '体块不存在');
+      const blocks = massing.blocks || [];
+      const idx = blocks.findIndex((b) => (b.label || '').trim() === String(blockLabel).trim());
+      if (idx < 0) {
+        throw new HttpError(404, '没有叫「' + blockLabel + '」的体块。现有的：' + blocks.map((b) => b.label).join('、'));
+      }
+      const next = blocks.map((b, i) => {
+        if (i !== idx) return b;
+        const patch = {};
+        if (layers !== undefined && layers !== null) patch.layers = Math.max(1, Math.min(40, Math.round(Number(layers))));
+        if (floorH !== undefined && floorH !== null) patch.floorH = Math.max(2.2, Math.min(8, Number(floorH)));
+        if (baseElev !== undefined && baseElev !== null) patch.baseElev = Math.max(-60, Math.min(60, Number(baseElev)));
+        // 改了层数就按新层高重排逐层高度，否则退台会沿用旧数组
+        if (patch.layers !== undefined || patch.floorH !== undefined) {
+          const h = patch.floorH !== undefined ? patch.floorH : (b.floorH || 3.6);
+          const n = patch.layers !== undefined ? patch.layers : (b.layers || 1);
+          patch.heights = Array.from({ length: n }, () => h);
+        }
+        return { ...b, ...patch };
+      });
+      const updated = updateMassing(massingId, { blocks: next });
+      const b = (updated.blocks || [])[idx];
+      // GFA 用 massing.mjs 的官方口径，别在这里另算一套
+      const gfa = gfaOf(b);
+      const totalGfa = (updated.blocks || []).reduce((s, x) => s + gfaOf(x).actual, 0);
+      return {
+        block: b.label,
+        layers: b.layers,
+        floorH: b.floorH,
+        heights: b.heights,
+        totalHeight: Number((b.heights || []).reduce((s, h) => s + h, 0).toFixed(2)),
+        baseElev: b.baseElev,
+        size: b.mW + '×' + b.mD,
+        gfaThisBlock: gfa.actual,
+        gfaAllBlocks: Number(totalGfa.toFixed(2)),
       };
     },
   },

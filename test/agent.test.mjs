@@ -47,3 +47,22 @@ test('结果摘要：失败取 error，分区取面积，体块取块数', () =>
   assert.equal(summarizeForTest({ ok: true, result: { massingId: 4, blocks: [1, 2, 3] } }), '体块 4，3 块');
   assert.equal(summarizeForTest({ ok: true, result: [{ id: 1 }] }), '1 条');
 });
+
+test('工具表覆盖 11 个能力，含改几何与导出检查', () => {
+  const names = TOOLS.map((t) => t.name);
+  assert.ok(names.includes('set_block_geometry'), '缺改几何工具');
+  assert.ok(names.includes('inspect_exports'), '缺导出检查工具');
+  assert.equal(names.length, 11);
+});
+
+test('改几何工具的参数必须点明体块名', () => {
+  const t = TOOLS.find((x) => x.name === 'set_block_geometry');
+  assert.deepEqual(t.parameters.required, ['projectId', 'massingId', 'blockLabel']);
+  assert.ok(!t.parameters.required.includes('layers'), '层数应为可选');
+});
+
+test('inspect_exports 的说明里点名了 DXF 与 IFC', () => {
+  const t = TOOLS.find((x) => x.name === 'inspect_exports');
+  assert.ok(t.description.includes('DXF'), '说明里应提到 DXF');
+  assert.ok(t.description.includes('IFC'), '说明里应提到 IFC');
+});

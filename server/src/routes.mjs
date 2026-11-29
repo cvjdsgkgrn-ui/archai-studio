@@ -36,6 +36,8 @@ import {
 import { listMemoranda, addMemo, askMemo, updateMemo, removeMemo } from './services/memoranda.mjs';
 import { runAgent, toolSpecs } from './services/agent.mjs';
 import { skillInfo } from './services/skill.mjs';
+import { toDxf, dxfSummary } from './services/dxf.mjs';
+import { toIfc, ifcSummary } from './services/ifc.mjs';
 import { GROUP_DEFS } from './services/images.mjs';
 import { SHAPE_DIMS, FUNCTION_DIMS } from './services/classifier.mjs';
 import { STAGES } from './stages.mjs';
@@ -265,6 +267,29 @@ export function buildRouter(meta) {
     const massing = getMassing(intParam(ctx.params.id));
     const out = massingExports(massing);
     return downloadResponse(JSON.stringify(out.rules, null, 2), `${massing.name || 'massing'}-规则.json`, 'application/json; charset=utf-8');
+  });
+
+  // 深化出口：DXF / IFC 由 Node 手写，装完就能用，不依赖 Python。
+  r.get('/api/v1/massings/:id/dxf', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const site = siteOfMassing(massing);
+    const dxf = toDxf(massing, site);
+    return downloadResponse(dxf, `${massing.name || 'massing'}.dxf`, 'application/dxf; charset=utf-8');
+  });
+  r.get('/api/v1/massings/:id/ifc', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const project = getProject(massing.project_id) || {};
+    const ifc = toIfc(massing, { name: project.name || massing.name || 'ArchAI' });
+    return downloadResponse(ifc, `${massing.name || 'massing'}.ifc`, 'application/x-step; charset=utf-8');
+  });
+  r.get('/api/v1/massings/:id/export-summary', (ctx) => {
+    const massing = getMassing(intParam(ctx.params.id));
+    const site = siteOfMassing(massing);
+    return {
+      dxf: dxfSummary(massing, site),
+      ifc: ifcSummary(massing),
+      obj: { blocks: (massing.blocks || []).length },
+    };
   });
 
   // ---------- 风格 ----------

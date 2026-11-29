@@ -140,6 +140,8 @@ export async function renderMassing(root, state) {
             <a class="btn" href="${fileUrl.massingSection(current.id)}" title="剖面：切线自动选穿过体块最多的位置">剖面 SVG</a>
             <a class="btn" href="${fileUrl.massingAxo(current.id)}">轴测 SVG</a>
             <a class="btn" href="${fileUrl.massingRules(current.id)}">参数 JSON</a>
+            <a class="btn" href="${fileUrl.massingDxf(current.id)}" title="毫米、Z 轴向上，图层分 MASS/SLAB/SITE，CAD 直接量尺寸">DXF（CAD）</a>
+            <a class="btn" href="${fileUrl.massingIfc(current.id)}" title="IFC4 子集，带楼层与 Pset_Archai，Revit/ArchiCAD 可读">IFC（BIM）</a>
           </div>
           <p class="faint small" style="margin-top:8px">${esc(current.rules?.tip || '')}</p>
         </div>

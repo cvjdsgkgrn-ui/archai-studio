@@ -99,13 +99,20 @@ OBJ 的约定：原点在基地西南角，`+x` 向东、`+z` 向北、`+y` 向�
 
 ## 深化出口：把体块交给建模软件
 
-`bridge/` 是一条独立链路，把体块变成建模软件能接手的文件，再把结果读回来比对。
+体块页上就有点：**DXF（CAD）** 和 **IFC（BIM）**。装完就能用，不需要 Python。
 
-| 格式 | 怎么来的 | 能带语义吗 |
-|---|---|---|
-| **DXF** (R2000/3DFACE) | 本仓手写，零依赖 | 只有图层名 |
-| **IFC4 子集** | 本仓手写，零依赖 | `Pset_Archai` 带 componentId |
-| **.3dm** | `rhino3dm`（MIT，不需要 Rhino 许可） | `UserString` 带 componentId |
+| 格式 | 怎么来的 | 带什么语义 | 谁读得懂 |
+|---|---|---|---|
+| **OBJ**（逐层 / 包络） | `massing.mjs` | 米制坐标、楼层线 | SketchUp、Rhino、Blender |
+| **DXF** R2000 / 3DFACE | `services/dxf.mjs` | 三图层：MASS / SLAB / SITE | AutoCAD、中望、浩辰 |
+| **IFC4** 子集 | `services/ifc.mjs` | 楼层 + `Pset_Archai` | Revit、ArchiCAD、BricsCAD |
+| **.3dm** | `bridge/` + `rhino3dm` | `UserString` | Rhino（可选，要 Python） |
+
+单位一律毫米（DXF）或米（IFC/OBJ），Z 轴向上，原点在基地西南角 —— **导进任何软件量出来的尺寸都和界面里显示的一致**。
+
+实测（街角小剧场，4 体块）：DXF 35 个 3DFACE、ezdxf audit 0 错；IFC 5 个楼板全部建出几何、楼层标高 3.6 / 7.2 / 10.8 / 14.4 对得上、属性集能读回 `componentId`。同一份输入导出两次字节完全一致（GUID 确定性，重导不产生重复构件）。
+
+`.3dm` 那条要 Python，是可选增强：
 
 ```bash
 python3.14 -m venv .venv
@@ -113,9 +120,7 @@ python3.14 -m venv .venv
 PYTHONPATH=bridge .venv/bin/python bridge/selfcheck.py 3
 ```
 
-实测（街角小剧场，4 体块 / 9 构件）：DXF 8,331 B、IFC 11,696 B、`.3dm` 123 KB；ezdxf 读回 audit 0 错、ifcopenshell 读回 9 个构件全部建出几何、世界 z 0–7.2。负向测试把宽度改大 1 m，回校立刻判 fail。
-
-主仓 `package.json` **一个依赖都没加**；Python 依赖只在 `bridge/requirements.txt` 里。
+主仓 `package.json` **一个依赖都没加**。
 
 ---
 
