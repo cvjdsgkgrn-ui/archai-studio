@@ -1,41 +1,41 @@
 {
-  "version": "1.1.1",
-  "publishedAt": "2026-11-30T11:33:00Z",
+  "version": "1.1.2",
+  "publishedAt": "2026-11-30T13:52:00Z",
   "pageUrl": "https://archaistudio.cn/",
-  "notes": "发行版修复：堵住 DNS 重绑定与跨站写入（Host/Origin 校验）；桌面版端口固定在 4399-4404，主题与上次阶段不再每次重启丢失；设置页新增一键导出备份（VACUUM INTO 快照 + 附件，不含 AI Key）；旧版本打开新版本数据会拒绝启动；桌面版日志落盘 data/logs/desktop.log；新增 Intel Mac 的 x64 包。测试 252 项。",
+  "notes": "新增在线账号：邮箱注册登录，点按钮就能用 AI，不用自己申请 API Key。账号服务当前未开放，设置页会明确显示「暂未开放」并引导填自己的 Key，不会让用户填完再发现连不上。修复三处：账号模式下保存设置会抛错、hidden 属性被 .btn 的 display 覆盖导致按钮藏不住、402/429/401 全变成 500。测试 252 项。",
   "mac": {
-    "name": "ArchAI Studio-1.1.1-arm64.dmg",
-    "size": 120753792,
-    "sha256": "ae126fd63cc7980a1ed64b41d304d3e14ef8f28f57054cd0fc3326a8f04ac87d",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-arm64.dmg",
+    "name": "ArchAI Studio-1.1.2-arm64.dmg",
+    "size": 120758836,
+    "sha256": "630352f80669f5ebb5e8fdb3b5ab531c3010c7cfe47351f6d711fa1acdb800b0",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-arm64.dmg",
     "arch": "arm64"
   },
   "macIntel": {
-    "name": "ArchAI Studio-1.1.1-x64.dmg",
-    "size": 124936384,
-    "sha256": "15bd5d9dbd9438768c7a93af1f7bbef9975495142c2efff81b0fe5997d25d6c2",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-x64.dmg",
+    "name": "ArchAI Studio-1.1.2-x64.dmg",
+    "size": 124952374,
+    "sha256": "d5b499345af3d7d9cb9ac2a3442435f8586dce6d83043ea2a1e95bf200bd0f44",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg",
     "arch": "x64"
   },
   "win": {
-    "name": "ArchAI Studio Setup 1.1.1-x64.exe",
-    "size": 116424244,
-    "sha256": "2536c37c60ec551aabb45cc3a02bc73ab5221b5ec6962b07b94a0f94f26d2fca",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.1-x64.exe",
+    "name": "ArchAI Studio Setup 1.1.2-x64.exe",
+    "size": 116429551,
+    "sha256": "f86821e3c6b7b2491cbd7fa6a9e664dddb03d4eb9f4cabc462e090691408effe",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-x64.exe",
     "arch": "x64"
   },
   "winArm64": {
-    "name": "ArchAI Studio Setup 1.1.1-arm64.exe",
-    "size": 115938731,
-    "sha256": "186f049a5d8664b152c9bb15f9ca20b9fadaffa6b1cb77cf33075d90ba7c0e0d",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.1-arm64.exe",
+    "name": "ArchAI Studio Setup 1.1.2-arm64.exe",
+    "size": 115944023,
+    "sha256": "c108458d1cdd14a2f18a1b09110ab392d82bfeed56a200457225951eb32fbf40",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-arm64.exe",
     "arch": "arm64"
   },
   "winPortable": {
-    "name": "ArchAI Studio-1.1.1-win-x64.zip",
-    "size": 154370532,
-    "sha256": "466ffda657f7bab3e2cb40a4f120596d13c6d3b5b12ffaafa0184958b6b159cd",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-win-x64.zip",
+    "name": "ArchAI Studio-1.1.2-win-x64.zip",
+    "size": 154376187,
+    "sha256": "5d2c224c7686e77a13083729ea956bd986c8d88ccbc43dda721160455f72463b",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-win-x64.zip",
     "arch": "x64"
   }
 }

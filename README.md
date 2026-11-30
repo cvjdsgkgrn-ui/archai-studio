@@ -19,11 +19,11 @@
 
 | 平台 | 文件 |
 |---|---|
-| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.1.1-arm64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-arm64.dmg) |
-| macOS Intel（2020 年以前） | [`ArchAI Studio-1.1.1-x64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-x64.dmg) |
-| Windows x64（绝大多数电脑） | [`ArchAI Studio Setup 1.1.1-x64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.1-x64.exe) |
-| Windows arm64（骁龙 X 等） | [`ArchAI Studio Setup 1.1.1-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.1-arm64.exe) |
-| Windows x64 免安装 | [`ArchAI Studio-1.1.1-win-x64.zip`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-win-x64.zip) |
+| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.1.2-arm64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-arm64.dmg) |
+| macOS Intel（2020 年以前） | [`ArchAI Studio-1.1.2-x64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg) |
+| Windows x64（绝大多数电脑） | [`ArchAI Studio Setup 1.1.2-x64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-x64.exe) |
+| Windows arm64（骁龙 X 等） | [`ArchAI Studio Setup 1.1.2-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-arm64.exe) |
+| Windows x64 免安装 | [`ArchAI Studio-1.1.2-win-x64.zip`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-win-x64.zip) |
 
 包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
 
@@ -193,11 +193,14 @@ s = x·cos(wdir) + y·sin(wdir)      ← 世界坐标，不是局部坐标
 | `ARCHAI_DB` | `<data>/archai.sqlite` | 单独指定库文件 |
 | `ARCHAI_SETTINGS` | `<data>/settings.json` | 单独指定设置文件 |
 
-AI 有三种来源：
+AI 有四种来源：
 
 1. **离线模式**（默认）：所有生成用本地占位内容，明确标注「离线示例」，流程不卡住。
 2. **OpenAI 兼容接口**：填 `baseUrl` + `apiKey` + `model`，DeepSeek、OpenAI、本地 Ollama 都是这个协议。
 3. **本机免费模型网关**：装了 `dsh-our-free-model` 插件后，本机 `127.0.0.1:8326` 会起一个 OpenAI 兼容网关，设置页可一键拉模型清单。网关 Key 只从 `~/.dsh/openai-gateway/api-key` 读取，仅在进程内使用，不回显、不落盘。
+4. **在线账号**（1.1.2 起，**服务暂未开放**）：邮箱注册登录，点按钮就能用 AI，不用自己申请 Key。
+   接口地址固定为官方地址，用户改不了 —— 改了等于绕开计费。
+   当前 `api.archaistudio.cn` 还没解析，设置页会显示「暂未开放」并引导你填自己的 Key，不会让你填完才说连不上。
 
 密钥与设置分开存：`settings.json` 只留 `baseUrl`、`model` 这类信息，Key 单独进 `secrets.json`（0600）。设置接口收到 `"apiKey": "***"` 视为「保持原值」，传 `null` 或 `""` 才是清除。
 
