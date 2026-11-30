@@ -54,6 +54,8 @@ function fromGithub(release) {
     publishedAt: release.published_at || '',
     pageUrl: release.html_url || '',
     mac: pick(/arm64.*\.dmg$/i) || pick(/\.dmg$/i),
+    // Intel Mac 的包单独给：主按钮给的是 Apple 芯片的，装错架构提示「无法打开」。
+    macIntel: pick(/x64.*\.dmg$/i) || pick(/intel.*\.dmg$/i),
     // Windows 按架构分开给：x64 是绝大多数机器，arm64 是骁龙本。
     win: pick(/Setup.*-x64\.exe$/i) || pick(/Setup.*\.exe$/i) || pick(/\.exe$/i),
     winArm64: pick(/Setup.*-arm64\.exe$/i),
@@ -82,6 +84,7 @@ export async function checkUpdate(currentVersion) {
         publishedAt: raw.publishedAt || '',
         pageUrl: raw.pageUrl || '',
         mac: raw.mac || null,
+        macIntel: raw.macIntel || null,
         win: raw.win || null,
         winArm64: raw.winArm64 || null,
         winPortable: raw.winPortable || null,
@@ -110,6 +113,7 @@ export async function checkUpdate(currentVersion) {
       pageUrl: best.info.pageUrl,
       downloads: {
         mac: best.info.mac,
+        macIntel: best.info.macIntel || null,
         win: best.info.win,
         winArm64: best.info.winArm64 || null,
         winPortable: best.info.winPortable || null,
@@ -127,7 +131,7 @@ export async function checkUpdate(currentVersion) {
     notes: '',
     publishedAt: '',
     pageUrl: '',
-    downloads: { mac: null, win: null, winArm64: null, winPortable: null },
+    downloads: { mac: null, macIntel: null, win: null, winArm64: null, winPortable: null },
     checkedAt: new Date().toISOString(),
     errors,
     unknown: true,

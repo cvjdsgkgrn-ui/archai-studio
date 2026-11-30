@@ -171,7 +171,12 @@ export async function renderSettings(root, state) {
         }
         status.innerHTML = '<strong style="color:var(--accent)">有新版本 ' + esc(r.latest) + '</strong>';
         const links = [];
-        if (r.downloads.mac) links.push('<a class="btn sm" href="' + esc(r.downloads.mac.url) + '" target="_blank" rel="noopener">下载 macOS 版</a>');
+        // Intel Mac 不能下 arm64 的包：装上去提示「无法打开」，用户会以为包坏了。
+        const isIntelMac = /Mac/i.test(navigator.platform || '') && !/arm/i.test(navigator.userAgent || '');
+        const macPick = isIntelMac && r.downloads.macIntel ? r.downloads.macIntel : r.downloads.mac;
+        const macLabel = isIntelMac && r.downloads.macIntel ? '下载 macOS 版（Intel）' : '下载 macOS 版';
+        if (macPick) links.push('<a class="btn sm" href="' + esc(macPick.url) + '" target="_blank" rel="noopener">' + macLabel + '</a>');
+        if (!isIntelMac && r.downloads.macIntel) links.push('<a class="btn sm ghost" href="' + esc(r.downloads.macIntel.url) + '" target="_blank" rel="noopener">Intel Mac 版</a>');
         if (r.downloads.win) {
           const arch = (r.downloads.win.arch || '').toLowerCase();
           links.push('<a class="btn sm" href="' + esc(r.downloads.win.url) + '" target="_blank" rel="noopener">下载 Windows 版' + (arch ? '（' + esc(arch) + '）' : '') + '</a>');

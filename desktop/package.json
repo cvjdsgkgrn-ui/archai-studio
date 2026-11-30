@@ -43,6 +43,7 @@
       }
     ],
     "mac": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
       "category": "public.app-category.graphics-design",
       "target": [
         {
@@ -55,6 +56,7 @@
       "icon": "build/icon.icns"
     },
     "win": {
+      "artifactName": "${productName} Setup ${version}-${arch}.${ext}",
       "target": [
         {
           "target": "nsis",

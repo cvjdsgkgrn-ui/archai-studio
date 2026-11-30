@@ -41,7 +41,7 @@
   "description": "建筑学课设用的本地方案推导工具。八阶段工作流：任务书、案例、辩论、功能分区、体块、风格、思维链、素材。面积层高体块全部确定性计算。",
   "url": "https://archaistudio.cn/",
   "downloadUrl": "https://archaistudio.cn/",
-  "softwareVersion": "1.1.0",
+  "softwareVersion": "1.1.1",
   "datePublished": "2026-10-29",
   "dateModified": "2026-11-30",
   "offers": {
@@ -470,7 +470,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <div class="wrap">
 
 <div class="hero">
-  <p class="eyebrow">v1.1.0 · MIT 开源 · 免费 · 更新于 2026-11-30</p>
+  <p class="eyebrow">v1.1.1 · MIT 开源 · 免费 · 更新于 2026-11-30</p>
   <h1>建筑课设的方案推导工作台</h1>
   <p class="lede">
     读任务书 → 排分区 → 立体块 → 导出建模。<b>面积、层高、体块全部由代码算出</b>，
@@ -484,21 +484,21 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   </ul>
 
   <div class="dls">
-    <a class="btn-dl primary" href="downloads/ArchAI%20Studio-1.1.0-arm64.dmg" download>
+    <a class="btn-dl primary" href="downloads/ArchAI%20Studio-1.1.1-arm64.dmg" download>
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <span>下载 macOS 版</span>
     </a>
-    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.1.0-x64.exe" download>
+    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.1.1-x64.exe" download>
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <span>下载 Windows 版</span>
     </a>
   </div>
-  <p class="dl-hint">macOS · Apple 芯片 M1–M4 · 115 MB　　·　　Windows · x64 架构 · 111 MB</p>
+  <p class="dl-hint">macOS · Apple 芯片 M1–M4 · 115 MB（Intel 版见下方）　　·　　Windows · x64 架构 · 111 MB</p>
 
   <ul class="dl-arch">
     <li><b>x64</b>（绝大多数 Windows 电脑，Intel / AMD）—— 上面的按钮就是这个。装完桌面和开始菜单都有 <code>ArchAI Studio</code>。</li>
-    <li><b>arm64</b>（骁龙 X Elite / X Plus 这类 ARM 版 Windows）—— 需要单独下载：<a href="downloads/ArchAI%20Studio%20Setup%201.1.0-arm64.exe" download>ArchAI Studio Setup 1.1.0-arm64.exe</a>（111 MB）。</li>
-    <li><b>不想装</b>—— 免安装 zip，解压双击 <code>ArchAI Studio.exe</code>：<a href="downloads/ArchAI%20Studio-1.1.0-win-x64.zip" download>ArchAI Studio-1.1.0-win-x64.zip</a>（152 MB）。</li>
+    <li><b>arm64</b>（骁龙 X Elite / X Plus 这类 ARM 版 Windows）—— 需要单独下载：<a href="downloads/ArchAI%20Studio%20Setup%201.1.1-arm64.exe" download>ArchAI Studio Setup 1.1.1-arm64.exe</a>（111 MB）。</li>
+    <li><b>不想装</b>—— 免安装 zip，解压双击 <code>ArchAI Studio.exe</code>：<a href="downloads/ArchAI%20Studio-1.1.1-win-x64.zip" download>ArchAI Studio-1.1.1-win-x64.zip</a>（147 MB）。</li>
     <li>装错了架构不会报错，只是双击没反应 —— 按 <code>设置 → 系统 → 系统信息</code> 里的「系统类型」选：显示 x64 就下 x64，显示 ARM 就下 arm64。</li>
   </ul>
   <p class="dl-hint" style="margin-top:-8px">直接发给别人：<code>https://archaistudio.cn</code>　·　装不上就进 <a href="#community" style="color:var(--accent)">QQ 群 1090949083</a></p>
@@ -509,9 +509,9 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
     Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。装一次之后就不再提示。
   </p>
 
-  <p class="note" style="background:transparent;border-left-color:var(--line2);color:var(--faint)">
-    Intel 芯片的 Mac 暂不支持。需要的话在 <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues" style="color:var(--muted)">issue</a> 里说一声。
-  </p>
+  <ul class="dl-arch" style="margin-top:-6px">
+    <li><b>Intel 芯片的 Mac</b>（2020 年以前的 MacBook / iMac）—— 上面那个 dmg 是 Apple 芯片的，Intel 机器装不上。单独下这个：<a href="downloads/ArchAI%20Studio-1.1.1-x64.dmg" download>ArchAI Studio-1.1.1-x64.dmg</a>（119 MB）。</li>
+  </ul>
 </div>
 
 <section id="community">
@@ -576,7 +576,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   <h3 style="font-size:15px;margin:26px 0 12px">Windows</h3>
   <ol class="steps">
     <li><b>先确认架构</b>：「设置 → 系统 → 系统信息」，看「系统类型」。</li>
-    <li>显示 <b>x64</b>（绝大多数电脑）→ 下 <code>Setup 1.1.0-x64.exe</code>；显示 <b>ARM</b>（骁龙本）→ 下 <code>Setup 1.1.0-arm64.exe</code>。</li>
+    <li>显示 <b>x64</b>（绝大多数电脑）→ 下 <code>Setup 1.1.1-x64.exe</code>；显示 <b>ARM</b>（骁龙本）→ 下 <code>Setup 1.1.1-arm64.exe</code>。</li>
     <li>双击 exe 安装，装完桌面和开始菜单都有入口。</li>
     <li>SmartScreen 弹窗点「更多信息」→「仍要运行」。</li>
   </ol>
@@ -644,8 +644,9 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 
     <details>
       <summary>Intel 的 Mac 能用吗？</summary>
-      <p>暂时不行，目前只提供 Apple 芯片（M1–M4）的包。
-        需要的话在 <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues" target="_blank" rel="noopener">issue</a> 里说一声。</p>
+      <p>能。首页那个主按钮是 Apple 芯片（M1–M4）的包，Intel 机器要单独下
+        <a href="downloads/ArchAI%20Studio-1.1.1-x64.dmg" download>x64 版 dmg</a>（119 MB）。
+        装错架构会提示「无法打开」，换另一个包即可，不用卸载。</p>
     </details>
 
     <details>
@@ -659,6 +660,47 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <section id="changelog">
   <h2><span class="n">06</span>更新日志</h2>
   <p class="sub">每个版本改了什么、修了什么。按时间倒序。</p>
+
+  <div class="log">
+    <div class="log-head">
+      <span class="log-ver">1.1.1</span>
+      <span class="log-date">2026-11-30</span>
+    </div>
+
+    <h3 class="log-h3">安全</h3>
+    <ul class="log-list">
+      <li><b>堵住 DNS 重绑定</b>｜服务只监听 127.0.0.1，但攻击者域名可以解析到 127.0.0.1，
+        浏览器据此认为是同源，把响应交给攻击页面。改前实测 <code>Host: evil.example.com</code>
+        能读到健康信息、能直接建项目。<br>
+        现在校验 Host（只认回环名与本机 IP），非 GET 再校验 Origin。
+        同源写入、curl、桌面壳的请求照常放行。</li>
+    </ul>
+
+    <h3 class="log-h3">新增</h3>
+    <ul class="log-list">
+      <li><b>一键导出备份</b>｜设置 → 关于 → 数据备份。桌面版的数据在系统目录里，用户根本找不到。
+        导出 zip：<code>archai.sqlite</code> 快照 + <code>uploads/</code> + 恢复说明。
+        快照用 <code>VACUUM INTO</code>，还没落盘的改动也会进去。AI Key 不进备份。</li>
+      <li><b>Intel 芯片的 Mac 现在能用</b>｜多出一个 x64 的 dmg。</li>
+    </ul>
+
+    <h3 class="log-h3">修复</h3>
+    <ul class="log-list">
+      <li><b>主题和上次停在哪个阶段，每次重启都丢</b>｜桌面版原来用随机端口，而
+        <code>localStorage</code> 按 origin 隔离，端口一变就全没了。改为固定段 4399–4404。</li>
+      <li><b>桌面版没有日志</b>｜Electron 里 <code>console.log</code> 等于扔掉。现在落到
+        <code>data/logs/desktop.log</code>，出错弹窗直接给路径。</li>
+      <li><b>冒烟检查失败也算通过</b>｜打包流水线里等于没查，现在失败返回非零退出码。</li>
+      <li><b>旧版本能打开新版本的数据</b>｜回退旧版会静默写坏。现在库版本高于程序直接拒启。</li>
+      <li><b>装了安装包却被叫去跑 <code>npm start</code></b>｜离线提示改成按运行环境给指引。</li>
+      <li><b>点个外链工作台就被顶掉</b>｜Electron 里页面内链接没拦，现在外部地址交系统浏览器。</li>
+    </ul>
+
+    <h3 class="log-h3">测试</h3>
+    <ul class="log-list">
+      <li>新增 11 项，全套 252 项通过。</li>
+    </ul>
+  </div>
 
   <div class="log">
     <div class="log-head">
@@ -718,15 +760,17 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   <h2><span class="n">07</span>校验码</h2>
   <p class="sub">想确认下载完整的话，在终端里比对：</p>
   <pre><code># macOS
-shasum -a 256 ArchAI\ Studio-1.1.0-arm64.dmg
+shasum -a 256 ArchAI\ Studio-1.1.1-arm64.dmg   # Apple 芯片
+shasum -a 256 ArchAI\ Studio-1.1.1-x64.dmg     # Intel 芯片
 
 # Windows（PowerShell）
-Get-FileHash 'ArchAI Studio Setup 1.1.0-x64.exe' -Algorithm SHA256</code></pre>
+Get-FileHash 'ArchAI Studio Setup 1.1.1-x64.exe' -Algorithm SHA256</code></pre>
   <div class="sha">
-    dmg (macOS arm64) &nbsp;2a5ff9559beafbb67d7bf1ee3a48c92169eb156b0f1aa6390068c247ee0c2694<br>
-    exe x64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;302a9f553db8592f6dd71ca9d601d091a54ac1400548539a3dcfc8421187fa43<br>
-    exe arm64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;c1524ffb903399f0dc39ac5388bc02fbf9baa4e51170ecc140120f532c16bdab<br>
-    zip 免安装 x64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;d05590ccd3033c70f7a9b3298da3584b229253a494f2dce5004079f9d2c43368
+    dmg (macOS arm64) &nbsp;&nbsp;ae126fd63cc7980a1ed64b41d304d3e14ef8f28f57054cd0fc3326a8f04ac87d<br>
+    dmg (macOS Intel) &nbsp;&nbsp;&nbsp;15bd5d9dbd9438768c7a93af1f7bbef9975495142c2efff81b0fe5997d25d6c2<br>
+    exe x64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;2536c37c60ec551aabb45cc3a02bc73ab5221b5ec6962b07b94a0f94f26d2fca<br>
+    exe arm64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;186f049a5d8664b152c9bb15f9ca20b9fadaffa6b1cb77cf33075d90ba7c0e0d<br>
+    zip 免安装 x64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;466ffda657f7bab3e2cb40a4f120596d13c6d3b5b12ffaafa0184958b6b159cd
   </div>
 </section>
 

@@ -19,14 +19,17 @@
 
 | 平台 | 文件 |
 |---|---|
-| macOS (Apple Silicon) | [`ArchAI.Studio-1.1.0-arm64.dmg`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.1.0/ArchAI.Studio-1.1.0-arm64.dmg) |
-| Windows x64（绝大多数电脑） | [`ArchAI.Studio.Setup.1.1.0-x64.exe`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.1.0/ArchAI.Studio.Setup.1.1.0-x64.exe) |
-| Windows arm64（骁龙 X 等） | [`ArchAI.Studio.Setup.1.1.0-arm64.exe`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.1.0/ArchAI.Studio.Setup.1.1.0-arm64.exe) |
-| Windows x64 免安装 | [`ArchAI.Studio-1.1.0-win-x64.zip`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.1.0/ArchAI.Studio-1.1.0-win-x64.zip) |
+| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.1.1-arm64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-arm64.dmg) |
+| macOS Intel（2020 年以前） | [`ArchAI Studio-1.1.1-x64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-x64.dmg) |
+| Windows x64（绝大多数电脑） | [`ArchAI Studio Setup 1.1.1-x64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.1-x64.exe) |
+| Windows arm64（骁龙 X 等） | [`ArchAI Studio Setup 1.1.1-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.1-arm64.exe) |
+| Windows x64 免安装 | [`ArchAI Studio-1.1.1-win-x64.zip`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.1-win-x64.zip) |
 
-包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。Windows 装之前先看 `设置 → 系统 → 系统信息 → 系统类型`，装错架构不会报错、只是双击没反应。
+包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
 
-本机构建产物在 `docs/downloads/`（不进仓库）。**Windows 包必须是 x64**：在 Apple Silicon 上出包漏写 `--x64` 会得到 arm64 包，装得上但双击无反应，装完的目录里只剩卸载器——详见 `desktop/README.md`。
+**先对架构再下**：macOS 看「关于本机 → 芯片」（Apple M 系列下 arm64 那个，Intel 下 x64 那个）；Windows 看 `设置 → 系统 → 系统信息 → 系统类型`。macOS 装错架构会提示「无法打开」；Windows 装错不会报错、只是双击没反应——这时去「设置 → 应用」卸掉换一个包。
+
+本机构建产物在 `docs/downloads/`（不进仓库）。出包脚本已按架构命名（`-arm64` / `-x64`）：漏写 `--x64` 会在 Apple Silicon 上得到 arm64 包，装得上但双击无反应——详见 `desktop/README.md`。
 
 装完双击即用，数据落在系统用户目录，不写进应用包。
 
