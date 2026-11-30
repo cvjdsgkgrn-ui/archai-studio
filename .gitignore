@@ -29,3 +29,6 @@ docs/downloads/
 desktop/dist-x64/
 desktop/dist-x64-zip/
 desktop/dist-arm64/
+# 视频/演示渲染产物：体积大，随时可重算
+promo/
+smoke-silent/
