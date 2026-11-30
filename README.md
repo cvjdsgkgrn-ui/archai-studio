@@ -19,10 +19,14 @@
 
 | 平台 | 文件 |
 |---|---|
-| macOS (Apple Silicon) | [`ArchAI Studio-1.0.0-arm64.dmg`](../../releases/latest) |
-| Windows (x64) | [`ArchAI Studio Setup 1.0.0.exe`](../../releases/latest) |
+| macOS (Apple Silicon) | [`ArchAI.Studio-1.1.0-arm64.dmg`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.1.0/ArchAI.Studio-1.1.0-arm64.dmg) |
+| Windows x64（绝大多数电脑） | [`ArchAI.Studio.Setup.1.1.0-x64.exe`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.1.0/ArchAI.Studio.Setup.1.1.0-x64.exe) |
+| Windows arm64（骁龙 X 等） | [`ArchAI.Studio.Setup.1.1.0-arm64.exe`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.1.0/ArchAI.Studio.Setup.1.1.0-arm64.exe) |
+| Windows x64 免安装 | [`ArchAI.Studio-1.1.0-win-x64.zip`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.1.0/ArchAI.Studio-1.1.0-win-x64.zip) |
 
-两个包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
+包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。Windows 装之前先看 `设置 → 系统 → 系统信息 → 系统类型`，装错架构不会报错、只是双击没反应。
+
+本机构建产物在 `docs/downloads/`（不进仓库）。**Windows 包必须是 x64**：在 Apple Silicon 上出包漏写 `--x64` 会得到 arm64 包，装得上但双击无反应，装完的目录里只剩卸载器——详见 `desktop/README.md`。
 
 装完双击即用，数据落在系统用户目录，不写进应用包。
 
@@ -31,7 +35,7 @@
 ```bash
 npm start     # http://127.0.0.1:4399（Node ≥ 22）
 npm run dev   # 改动自动重启
-npm test      # 171 项
+npm test      # 230 项
 ```
 
 ---

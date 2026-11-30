@@ -15,7 +15,12 @@ npx electron-builder --mac dmg --arm64
 
 # Windows（x64），在 Windows 上跑
 npx electron-builder --win nsis --x64
+
+# 没有 Windows 机器时在 Mac 上交叉出包（同样必须写 --x64）
+npm run dist:win
 ```
+
+**`--x64` 不能省。** 在 Apple Silicon 上不写架构，electron-builder 会按宿主默认出 **win32-arm64**：包能装，装完双击报「此应用无法在你的电脑上运行」。早期 1.1.0 那个 exe 就是这么来的。
 
 产物在 `desktop/dist/`。`dist/` 已在 `.gitignore` 里，不进仓库。
 
@@ -31,7 +36,9 @@ npm config set registry https://registry.npmmirror.com
 | 平台 | 产物 | 大小 | 怎么验的 |
 |---|---|---|---|
 | macOS arm64 | `ArchAI Studio-1.0.0-arm64.dmg` | 115 MB | 挂载 dmg 检查包结构；包内 `Resources/server` 直接起服务，health 200 / index 3606 B |
-| Windows x64 | `ArchAI Studio Setup 1.0.0.exe` | 110 MB | 在 Windows 工作站跑 `win-unpacked` 版，`ARCHAI_SMOKE=1` 自检通过（health 200 / index 200 / 3606 B） |
+| Windows x64 | `ArchAI Studio Setup 1.1.0.exe` | 111 MB | 在 Windows 工作站跑 `win-unpacked` 版，`ARCHAI_SMOKE=1` 自检通过（health 200 / index 200 / 3606 B） |
+
+2026-11-30 复查：1.1.0 的 exe 是 **arm64 误包**（包内 `ArchAI Studio.exe` 的 PE machine 为 `0xAA64`），在 x64 Windows 上装完只剩卸载器。已在 Mac 上用 `--x64` 重出，包内 exe 为 `0x8664`，`resources/package.json`、`resources/server/src/app.mjs` 齐全，服务能起：health 200 / 首页 4098 B。另附免安装的 `ArchAI Studio-1.1.0-win-x64.zip`，解压双击即可跑。
 
 两个包都**未签名**。macOS 首次打开要走「右键 → 打开」或用 `xattr -dr com.apple.quarantine`；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
 

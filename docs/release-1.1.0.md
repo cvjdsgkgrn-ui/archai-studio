@@ -35,9 +35,15 @@
 
 ## 安装包
 
-- macOS：`ArchAI Studio-1.1.0-arm64.dmg`（115M）
-- Windows：`ArchAI Studio Setup 1.1.0.exe`（111M）
+- macOS arm64：`ArchAI Studio-1.1.0-arm64.dmg`（115M）
+- Windows **x64**：`ArchAI Studio Setup 1.1.0-x64.exe`（111M）—— 绝大多数 Windows 电脑用这个
+- Windows **arm64**：`ArchAI Studio Setup 1.1.0-arm64.exe`（111M）—— 骁龙 X 这类 ARM 版 Windows
+- Windows x64 免安装：`ArchAI Studio-1.1.0-win-x64.zip`（152M，解压即跑）
 - 均未签名。Mac 首次右键→打开；Windows 弹 SmartScreen 点「仍要运行」。
+
+装之前先确认架构：`设置 → 系统 → 系统信息 → 系统类型`。装错了不会报错，只是双击没反应。
+
+Windows 包曾经是 arm64 误包（首版 1.1.0 装完只剩卸载器），2026-11-30 用 `desktop/npm run dist:win` 重出为 x64，包内 exe 已核对为 `0x8664`。
 
 ## 已知问题
 

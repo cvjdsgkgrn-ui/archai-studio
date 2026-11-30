@@ -34,7 +34,21 @@ test('两个源都连不上时明确标 unknown，且不崩', async () => {
   assert.equal(typeof r.hasUpdate, 'boolean');
   assert.ok(Array.isArray(r.errors), 'errors 必须是数组');
   assert.ok(r.downloads && 'mac' in r.downloads && 'win' in r.downloads);
+  assert.ok('winArm64' in r.downloads && 'winPortable' in r.downloads,
+    'Windows 按架构分开给，arm64 与免安装各自要有字段');
   assert.ok(r.checkedAt, '应有检查时间');
+});
+
+test('下载项按架构区分：x64 与 arm64 不能混为同一个 win 字段', async () => {
+  const r = await checkUpdate('0.0.1');
+  if (r.unknown) return; // 离线环境只验结构
+  if (r.downloads.winArm64) {
+    assert.match(r.downloads.winArm64.name, /arm64/i, 'arm64 字段必须指向 arm64 包');
+  }
+  if (r.downloads.win) {
+    assert.doesNotMatch(r.downloads.win.name, /arm64/i,
+      'win 是 x64 那一档，名称里不该带 arm64；实际 ' + r.downloads.win.name);
+  }
 });
 
 test('两个源都查，取版本最高的（不能第一个就返回）', async () => {

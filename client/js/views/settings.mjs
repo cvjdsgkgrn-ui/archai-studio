@@ -157,7 +157,11 @@ export async function renderSettings(root, state) {
         status.innerHTML = '<strong style="color:var(--accent)">有新版本 ' + esc(r.latest) + '</strong>';
         const links = [];
         if (r.downloads.mac) links.push('<a class="btn sm" href="' + esc(r.downloads.mac.url) + '" target="_blank" rel="noopener">下载 macOS 版</a>');
-        if (r.downloads.win) links.push('<a class="btn sm" href="' + esc(r.downloads.win.url) + '" target="_blank" rel="noopener">下载 Windows 版</a>');
+        if (r.downloads.win) {
+          const arch = (r.downloads.win.arch || '').toLowerCase();
+          links.push('<a class="btn sm" href="' + esc(r.downloads.win.url) + '" target="_blank" rel="noopener">下载 Windows 版' + (arch ? '（' + esc(arch) + '）' : '') + '</a>');
+        }
+        if (r.downloads.winArm64) links.push('<a class="btn sm ghost" href="' + esc(r.downloads.winArm64.url) + '" target="_blank" rel="noopener">Windows arm64</a>');
         if (r.pageUrl) links.push('<a class="btn sm ghost" href="' + esc(r.pageUrl) + '" target="_blank" rel="noopener">查看说明</a>');
         body.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' + links.join('') + '</div>'
           + '<div class="faint" style="white-space:pre-wrap">' + esc(String(r.notes || '').slice(0, 800)) + '</div>'

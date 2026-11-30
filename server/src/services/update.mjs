@@ -54,7 +54,10 @@ function fromGithub(release) {
     publishedAt: release.published_at || '',
     pageUrl: release.html_url || '',
     mac: pick(/arm64.*\.dmg$/i) || pick(/\.dmg$/i),
-    win: pick(/Setup.*\.exe$/i) || pick(/\.exe$/i),
+    // Windows 按架构分开给：x64 是绝大多数机器，arm64 是骁龙本。
+    win: pick(/Setup.*-x64\.exe$/i) || pick(/Setup.*\.exe$/i) || pick(/\.exe$/i),
+    winArm64: pick(/Setup.*-arm64\.exe$/i),
+    winPortable: pick(/win-x64\.zip$/i),
   };
 }
 
@@ -80,6 +83,8 @@ export async function checkUpdate(currentVersion) {
         pageUrl: raw.pageUrl || '',
         mac: raw.mac || null,
         win: raw.win || null,
+        winArm64: raw.winArm64 || null,
+        winPortable: raw.winPortable || null,
       };
       if (!info.version) throw new Error('返回里没有版本号');
       found.push({ src, info });
@@ -103,7 +108,12 @@ export async function checkUpdate(currentVersion) {
       notes: best.info.notes,
       publishedAt: best.info.publishedAt,
       pageUrl: best.info.pageUrl,
-      downloads: { mac: best.info.mac, win: best.info.win },
+      downloads: {
+        mac: best.info.mac,
+        win: best.info.win,
+        winArm64: best.info.winArm64 || null,
+        winPortable: best.info.winPortable || null,
+      },
       checkedAt: new Date().toISOString(),
       errors,
     };
@@ -117,7 +127,7 @@ export async function checkUpdate(currentVersion) {
     notes: '',
     publishedAt: '',
     pageUrl: '',
-    downloads: { mac: null, win: null },
+    downloads: { mac: null, win: null, winArm64: null, winPortable: null },
     checkedAt: new Date().toISOString(),
     errors,
     unknown: true,

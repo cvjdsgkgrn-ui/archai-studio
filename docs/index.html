@@ -40,7 +40,7 @@
   "downloadUrl": "https://archaistudio.cn/",
   "softwareVersion": "1.1.0",
   "datePublished": "2026-10-29",
-  "dateModified": "2026-11-29",
+  "dateModified": "2026-11-30",
   "offers": {
     "@type": "Offer",
     "price": "0",
@@ -145,6 +145,7 @@ body::before{
 /* 首屏 */
 .hero{padding:72px 0 40px}
 .eyebrow{font-family:var(--mono); font-size:11.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--faint); margin:0 0 14px}
+@media (max-width:560px){ .eyebrow{letter-spacing:.08em; font-size:11px} }
 h1{font-family:var(--serif); font-size:clamp(38px,6vw,60px); line-height:1.08; font-weight:600; margin:0 0 18px; letter-spacing:-.01em}
 .lede{font-size:clamp(15px,2vw,18px); color:var(--ink2); max-width:56ch; margin:0 0 34px}
 
@@ -157,7 +158,14 @@ h1{font-family:var(--serif); font-size:clamp(38px,6vw,60px); line-height:1.08; f
 
 /* ── 下载按钮 ─────────────────────────────── */
 .dls{display:flex; flex-wrap:wrap; gap:12px; margin:0 0 20px}
-@media (max-width:560px){ .dls{flex-direction:column; align-items:stretch} }
+@media (max-width:560px){
+  .dls{flex-direction:column; align-items:stretch}
+  /* 小屏导航：压字号一行放齐，不让站点名折行、也不让 GitHub 被切掉 */
+  .top .wrap{height:50px; gap:9px; white-space:nowrap}
+  .logo{font-size:15px; flex:none; letter-spacing:0}
+  .top a{font-size:11.5px; flex:none}
+  .top .sp{flex:1 0 0}
+}
 
 .btn-dl{
   display:inline-flex; align-items:center; gap:11px; text-decoration:none;
@@ -176,11 +184,21 @@ h1{font-family:var(--serif); font-size:clamp(38px,6vw,60px); line-height:1.08; f
 
 .dl-hint{font-size:12.5px; color:var(--faint); font-family:var(--mono); margin:0 0 16px}
 
+/* 架构说明：x64 / arm64 / 免安装 */
+.dl-arch{
+  list-style:none; padding:0; margin:0 0 18px; display:grid; gap:7px;
+  font-size:13px; color:var(--muted); line-height:1.65;
+}
+.dl-arch li{padding-left:14px; position:relative}
+.dl-arch li::before{content:""; position:absolute; left:0; top:.62em; width:5px; height:5px; border-radius:50%; background:var(--line2)}
+.dl-arch b{color:var(--ink); font-weight:600}
+.dl-arch a{color:var(--accent); text-decoration:underline; text-underline-offset:2px}
+
 .note.quiet{background:transparent; border-left-color:var(--line2); color:var(--muted)}
 .note.quiet a{color:var(--ink2); text-decoration:underline; text-underline-offset:2px}
 
 /* 分区 */
-section{padding:40px 0; border-top:1px solid var(--line)}
+section{padding:40px 0; border-top:1px solid var(--line); scroll-margin-top:78px}
 h2{font-family:var(--serif); font-size:26px; font-weight:600; margin:0 0 8px}
 h2 .n{font-family:var(--mono); font-size:12px; color:var(--faint); margin-right:10px; vertical-align:2px}
 .sub{color:var(--muted); font-size:14px; margin:0 0 22px}
@@ -198,10 +216,14 @@ h2 .n{font-family:var(--mono); font-size:12px; color:var(--faint); margin-right:
 
 /* 步骤 */
 ol.steps{list-style:none; counter-reset:s; padding:0; margin:0; display:grid; gap:12px}
-ol.steps li{counter-increment:s; display:grid; grid-template-columns:30px 1fr; gap:14px; font-size:14.5px; color:var(--ink2)}
+/* 序号用绝对定位，正文保持普通行内流：
+   flex/grid 会把 li 里的 <b>、<code> 当成独立盒子，文字被拆散、行距乱掉。 */
+ol.steps li{counter-increment:s; position:relative; padding-left:44px; font-size:14.5px; color:var(--ink2); line-height:1.7}
 ol.steps li::before{
   content:counter(s); font-family:var(--mono); font-size:12px; color:var(--accent);
-  width:30px; height:30px; border:1px solid var(--accent); border-radius:50%;
+  position:absolute; left:0; top:0.1em;
+  width:28px; height:28px;
+  border:1px solid var(--accent); border-radius:50%;
   display:grid; place-items:center;
 }
 code{font-family:var(--mono); font-size:.9em; background:var(--accent2); padding:2px 6px; border-radius:4px; color:var(--ink)}
@@ -385,7 +407,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <div class="wrap">
 
 <div class="hero">
-  <p class="eyebrow">v1.1.0 · MIT 开源 · 免费 · 更新于 2026-11-29</p>
+  <p class="eyebrow">v1.1.0 · MIT 开源 · 免费 · 更新于 2026-11-30</p>
   <h1>建筑课设的方案推导工作台</h1>
   <p class="lede">
     读任务书 → 排分区 → 立体块 → 导出建模。<b>面积、层高、体块全部由代码算出</b>，
@@ -403,16 +425,23 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <span>下载 macOS 版</span>
     </a>
-    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.1.0.exe" download>
+    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.1.0-x64.exe" download>
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <span>下载 Windows 版</span>
     </a>
   </div>
-  <p class="dl-hint">macOS · Apple 芯片 M1–M4 · 121 MB　　·　　Windows · 64 位 · 116 MB</p>
+  <p class="dl-hint">macOS · Apple 芯片 M1–M4 · 115 MB　　·　　Windows · x64 架构 · 111 MB</p>
+
+  <ul class="dl-arch">
+    <li><b>x64</b>（绝大多数 Windows 电脑，Intel / AMD）—— 上面的按钮就是这个。装完桌面和开始菜单都有 <code>ArchAI Studio</code>。</li>
+    <li><b>arm64</b>（骁龙 X Elite / X Plus 这类 ARM 版 Windows）—— 需要单独下载：<a href="downloads/ArchAI%20Studio%20Setup%201.1.0-arm64.exe" download>ArchAI Studio Setup 1.1.0-arm64.exe</a>（111 MB）。</li>
+    <li><b>不想装</b>—— 免安装 zip，解压双击 <code>ArchAI Studio.exe</code>：<a href="downloads/ArchAI%20Studio-1.1.0-win-x64.zip" download>ArchAI Studio-1.1.0-win-x64.zip</a>（152 MB）。</li>
+    <li>装错了架构不会报错，只是双击没反应 —— 按 <code>设置 → 系统 → 系统信息</code> 里的「系统类型」选：显示 x64 就下 x64，显示 ARM 就下 arm64。</li>
+  </ul>
   <p class="dl-hint" style="margin-top:-8px">直接发给别人：<code>https://archaistudio.cn</code></p>
 
   <p class="note">
-    <b>两个包都没有代码签名。</b>
+    <b>所有包都没有代码签名。</b>
     macOS 首次打开要按住 Control 点图标 → 选「打开」；
     Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。装一次之后就不再提示。
   </p>
@@ -451,7 +480,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 
 <section id="install">
   <h2><span class="n">03</span>安装</h2>
-  <p class="sub">两个包都未签名，第一次打开需要手动放行。这是唯一需要留意的步骤。</p>
+  <p class="sub">包都未签名，第一次打开需要手动放行。这是唯一需要留意的步骤。</p>
 
   <h3 style="font-size:15px;margin:0 0 12px">macOS</h3>
   <ol class="steps">
@@ -464,9 +493,13 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 
   <h3 style="font-size:15px;margin:26px 0 12px">Windows</h3>
   <ol class="steps">
-    <li>双击 exe</li>
-    <li>SmartScreen 弹窗点「更多信息」→「仍要运行」</li>
+    <li><b>先确认架构</b>：「设置 → 系统 → 系统信息」，看「系统类型」。</li>
+    <li>显示 <b>x64</b>（绝大多数电脑）→ 下 <code>Setup 1.1.0-x64.exe</code>；显示 <b>ARM</b>（骁龙本）→ 下 <code>Setup 1.1.0-arm64.exe</code>。</li>
+    <li>双击 exe 安装，装完桌面和开始菜单都有入口。</li>
+    <li>SmartScreen 弹窗点「更多信息」→「仍要运行」。</li>
   </ol>
+  <p class="sub" style="margin:14px 0 0">不想装就直接解压免安装 zip，双击里面的 <code>ArchAI Studio.exe</code>，删目录等于卸载。</p>
+  <p class="sub" style="margin:10px 0 0">装错了架构不会报错，只是双击没有反应 —— 换另一个包重装即可，先「设置 → 应用 → 已安装的应用」里卸掉。</p>
 </section>
 
 <section>
@@ -595,10 +628,16 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <section>
   <h2><span class="n">07</span>校验码</h2>
   <p class="sub">想确认下载完整的话，在终端里比对：</p>
-  <pre><code>shasum -a 256 ArchAI\ Studio-1.1.0-arm64.dmg</code></pre>
+  <pre><code># macOS
+shasum -a 256 ArchAI\ Studio-1.1.0-arm64.dmg
+
+# Windows（PowerShell）
+Get-FileHash 'ArchAI Studio Setup 1.1.0-x64.exe' -Algorithm SHA256</code></pre>
   <div class="sha">
-    dmg &nbsp;2a5ff9559beafbb67d7bf1ee3a48c92169eb156b0f1aa6390068c247ee0c2694<br>
-    exe &nbsp;461e7e8d997e2fdda0321fac390513f150bdc6fff58593b2ac13dce420a48b0d
+    dmg (macOS arm64) &nbsp;2a5ff9559beafbb67d7bf1ee3a48c92169eb156b0f1aa6390068c247ee0c2694<br>
+    exe x64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;302a9f553db8592f6dd71ca9d601d091a54ac1400548539a3dcfc8421187fa43<br>
+    exe arm64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;c1524ffb903399f0dc39ac5388bc02fbf9baa4e51170ecc140120f532c16bdab<br>
+    zip 免安装 x64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;d05590ccd3033c70f7a9b3298da3584b229253a494f2dce5004079f9d2c43368
   </div>
 </section>
 
