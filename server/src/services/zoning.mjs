@@ -3,7 +3,7 @@
 import { all, one, run, touchProject } from '../db.mjs';
 import { HttpError, notFound } from '../http.mjs';
 import { nowIso, clamp, round, sliceRect, cnNumber } from '../util.mjs';
-import { buildAreaBudget, parseBudgetHints } from '../area-budget.mjs';
+import { buildAreaBudget, parseBudgetHints, parseExplicitPrograms } from '../area-budget.mjs';
 import { normalizeSetbacks, parseSetbacksFromText, buildableRect, checkConstraints } from './constraints.mjs';
 import { generate, aiStatus } from '../ai.mjs';
 import { appendEntry } from './chain.mjs';
@@ -194,7 +194,12 @@ export function planZones({ brief = '', site = '', siteData = {} } = {}) {
   // 任务书带总建面时，先分面积预算再切几何；没有总建面的旧任务书仍走固定 weight。
   // 基地面积必须按宽×进深算：brief 里的「3500㎡」是总建面，不能被 parseSite 当成基地面积。
   const hints = parseBudgetHints(`${site}\n${brief}`);
-  if (hints.totalGfa) {
+  // 任务书里写明的「门厅 320㎡」这类清单直接进预算，替代按关键词查面积库。
+  // 早先只认 7 组关键词，14 个功能丢一半，剩下全靠「未分配面积」兜底（实测占掉半张图）。
+  const explicit = parseExplicitPrograms(`${site}\n${brief}`);
+  if (explicit.length) hints.programs = explicit;
+  // 有总建面，或任务书给了明确的功能面积清单，都走面积预算。
+  if (hints.totalGfa || explicit.length) {
     const budgetInfo = { ...info, area: round(info.width * info.depth, 1) };
     const budget = buildAreaBudget({ site: budgetInfo, hints, setbacks: info.setbacks });
     const zones = budget.zones.map((zone, index) => ({
@@ -484,6 +489,13 @@ function normalizeZones(list, info = {}) {
     let id = z.id ? String(z.id) : `z${i + 1}`;
     while (used.has(id)) id = `${id}-${i + 1}`;
     used.add(id);
+    // 概念平面的多边形要原样留住：前端要画真实形状，体块要知道斜边从哪来。
+    // 归一化时丢掉它，库里就只剩外接矩形，和普通分区没区别了。
+    const polygon = Array.isArray(z.polygon)
+      ? z.polygon.filter((p) => p && typeof p === 'object'
+        && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+        .map((p) => ({ x: round(Number(p.x), 2), y: round(Number(p.y), 2) }))
+      : null;
     const w = clamp(z.w, 1, 100);
     const h = clamp(z.h, 1, 100);
     const floors = z.floors === undefined || z.floors === null || z.floors === '' ? 1 : clamp(z.floors, 0, 30);
@@ -493,6 +505,7 @@ function normalizeZones(list, info = {}) {
       kind: ZONE_KINDS[z.kind] ? z.kind : guessKind(label),
       weight: Number(z.weight) || 10,
       floors,
+      ...(polygon && polygon.length >= 3 ? { polygon } : {}),
       note: String(z.note || '').slice(0, 200),
       color: z.color || PALETTE[i % PALETTE.length],
       // 位置必须跟着尺寸一起夹紧：只夹 x 到 0–100 的话，x=95 宽 40 的分区会画到红线外面，
@@ -664,6 +677,132 @@ export async function createZoning(projectId, { site = '', brief = '', siteData 
     kind: 'zoning',
     title: strategy === 'ai' ? 'AI 辅助分区' : '生成分区',
     body: `${base.analysis}\n分区：${base.zones.map((z) => `${z.label}（${z.kind === 'plaza' || z.kind === 'landscape' ? '开放空间' : `${z.floors}F`}）`).join('、')}`,
+    refType: 'zoning',
+    refId: lastId,
+  });
+  return getZoning(lastId);
+}
+
+// 概念平面落库：ADR-0013 的四步管线算出多边形后，存成一份普通分区。
+//
+// 已存的 zones 是这套不规则单元的「外接矩形」—— 前端分区页、体块、
+// 剖面、OBJ/DXF/IFC 全都按轴对齐盒子算几何，直接吃多边形会得到互相穿插的体块。
+// 所以这次只把「形状证据」存进去（polygon + 偏差指标），体块仍按矩形落位，
+// 并在分析句里说明这一层差别，不假装体块已经是不规则形态。
+export function saveConceptZoning(projectId, { site = '', brief = '', siteData = {}, name = '' } = {}, concept) {
+  const info = parseSite({ site, brief, siteData });
+  // plan.box 的字段是 { w, h }（h 是进深），不是 d —— 写成 box.d 会得到 undefined，
+  // 缩放系数变 NaN，所有单元被夹到原点叠在一起。
+  const rawBox = concept?.plan?.box || { w: info.width, h: info.depth };
+  const box = { w: Number(rawBox.w) || info.width, d: Number(rawBox.h) || Number(rawBox.d) || info.depth };
+  // 体块用「单元块」而不是多边形：blocks 是管线第 5 步就排好、验证过零重叠的矩形，
+  // 而多边形是它们切出来的形状。体块、剖面、OBJ/DXF/IFC 全按轴对齐盒子算，
+  // 拿外接矩形会让咬合的多边形互相重叠（实测 12 对），拿内接矩形又太小（22 对）。
+  const cells = new Map((concept?.plan?.cells || []).map((c) => [c.id, c]));
+  const units = (concept?.plan?.blocksInBox || []).map((block) => {
+    const cell = cells.get(block.id);
+    return { block, cell, x: block.x, y: block.y, w: block.w, h: block.d };
+  }).filter((unit) => unit.w > 0.5 && unit.h > 0.5);
+  if (!units.length) throw new HttpError(400, '概念平面没有产出任何单元，先检查功能表');
+
+  // 概念平面的 box 是「面积预算后的基地」：边长按功能面积×1.43 反推，
+  // 与项目基地同一量级但不等值。要落进分区表（0–100 归一化 + 真实 site_area），
+  // 必须按项目的宽深换算，不能用 box 自己的宽深 —— 否则 1% 的场地宽度
+  // 对应的米数不对，面积整体偏大 43%（实测需求 2000㎡ 落成 2856㎡）。
+  const sx = 100 / Math.max(1, info.width);
+  const sy = 100 / Math.max(1, info.depth);
+  // 场地归一化后单元会缩到 (box/基地) 的尺寸上，宽深比一致时拓扑不变。
+  void box;
+  const zones = units.map((unit, index) => {
+    const { cell, block } = unit;
+    const id = cell?.id || block.id;
+    const program = (concept.plan.program || []).find((p) => p.id === id);
+    // 层数取概念平面给的（任务书面积按单层），没有才留 0 让体块按功能名查表。
+    // 早先一律留 0，任务书的房间面积被乘上 2–4 层，GFA 凭空变到 5467㎡。
+    const floors = Math.max(0, Number(program?.floors) || 0);
+    const w = round(unit.w * sx, 2);
+    const h = round(unit.h * sy, 2);
+    const area = round((w * h) / 10000 * info.area, 1);
+    return {
+      id,
+      label: cell?.label || block.label || id,
+      // 街区内部的功能都按建筑体量落位；开放空间由 outdoor 单独画，不在这里。
+      kind: ['public', 'service'].includes(cell?.kind) ? 'support' : 'volume',
+      floors,
+      weight: area,
+      x: round(unit.x * sx, 2),
+      y: round(unit.y * sy, 2),
+      w,
+      h,
+      area,
+      color: PALETTE[index % PALETTE.length],
+      note: `目标 ${cell?.needArea ?? program?.area ?? '—'} m²，单元块 ${round((unit.w * unit.h) , 1)} m²，多边形 ${round(cell?.area ?? 0, 1)} m²`,
+      // 多边形是最终形状，块是它的矩形近似。两个都存：前端画形状，
+      // 体块读矩形。换算成 0–100 是线性缩放，不改拓扑。
+      ...(cell && Array.isArray(cell.poly) && cell.poly.length >= 3
+        ? { polygon: cell.poly.map((p) => ({ x: round(p.x * sx, 2), y: round(p.y * sy, 2) })) }
+        : {}),
+    };
+  });
+
+  // 附着型小功能（卫生间 90㎡、咖啡 120㎡ 这类）面积已并入宿主单元，
+  // 不会单独占一块体块。这里是它们唯一能被看见的地方——不写出来就等于丢了。
+  const attached = (concept?.plan?.attached || []).filter((a) => a.host);
+  const attachByHost = new Map();
+  for (const a of attached) {
+    if (!attachByHost.has(a.host)) attachByHost.set(a.host, []);
+    attachByHost.get(a.host).push(`${a.label} ${a.area}㎡`);
+  }
+  for (const zone of zones) {
+    const list = attachByHost.get(zone.id);
+    if (list) zone.note = `${zone.note}；含附着 ${list.join('、')}`;
+  }
+
+  const report = concept.report || {};
+  // 单元块的尺寸由 layoutBlocks 按面积开方估出来，不是精确面积，
+  // 合计通常小于功能需求。这个缺口必须明说，否则用户拿到的是一份偷偷缩水的方案。
+  const needArea = round((concept.plan.program || []).reduce((sum, p) => sum + (Number(p.area) || 0), 0), 1);
+  const drawnArea = round(zones.reduce((sum, z) => sum + (Number(z.area) || 0), 0), 1);
+  const shortfall = round(needArea - drawnArea, 1);
+  const analysis = [
+    `概念平面（骨架驱动）：主轴 ${(report.spine || []).join(' → ') || '—'}`,
+    `${report.blockCount} 个单元块，面积偏差均值 ${report.areaDeviation}%（最差 ${report.worstDeviation}%），可开门 ${report.doorwayOk}/${report.doorwayTotal}`,
+    `吸附 ${report.snapped} 条轴向 / 保留 ${report.keptDiagonal} 条斜边（${report.snapRatio}%）`,
+    shortfall > 1
+      ? `单元块合计 ${drawnArea} ㎡，比功能需求 ${needArea} ㎡ 少 ${shortfall} ㎡ —— 块尺寸是按面积开方估的，不是精确面积；缺的部分要靠层数叠上去，或人工调整块的大小`
+      : `单元块合计 ${drawnArea} ㎡，功能需求 ${needArea} ㎡`,
+    (report.shrunk || []).length
+      ? `以下功能因场地拥挤被缩到 60% 落位：${report.shrunk.map((d) => d.label).join('、')}`
+      : '',
+    attached.length
+      ? `附着型小功能 ${attached.length} 项已并入宿主：${attached.map((a) => `${a.label}→${a.hostLabel || a.host}`).join('、')}`
+      : '',
+    '分区同时存矩形（体块用）与多边形（形状用）；体块按矩形落位，斜边尚未进入体量。',
+    '疏散距离与分区面积是几何估算，不构成规范合规判定。',
+  ].filter(Boolean).join('\n');
+
+  const ts = nowIso();
+  const { lastId } = run(
+    `INSERT INTO zonings (project_id, name, analysis, zones, svg, strategy, site_w, site_d, site_area, revision, site_data, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    projectId,
+    String(name || `概念平面 ${info.width}×${info.depth} m`).slice(0, 80),
+    analysis,
+    JSON.stringify(zones),
+    concept.svg || '',
+    'concept',
+    info.width,
+    info.depth,
+    info.area,
+    JSON.stringify(siteData || {}),
+    ts,
+    ts,
+  );
+  touchProject(projectId);
+  appendEntry(projectId, {
+    kind: 'zoning',
+    title: '概念平面（骨架驱动）',
+    body: `${zones.length} 个功能单元，面积偏差均值 ${report.areaDeviation}%，可开门 ${report.doorwayOk}/${report.doorwayTotal}。`,
     refType: 'zoning',
     refId: lastId,
   });

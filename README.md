@@ -35,7 +35,7 @@
 ```bash
 npm start     # http://127.0.0.1:4399（Node ≥ 22）
 npm run dev   # 改动自动重启
-npm test      # 230 项
+npm test      # 240 项
 ```
 
 ---
@@ -160,9 +160,9 @@ s = x·cos(wdir) + y·sin(wdir)      ← 世界坐标，不是局部坐标
 
 ## Agent 怎么做到的
 
-`server/src/services/agent.mjs` 里 10 个工具，全是确定性的：
+`server/src/services/agent.mjs` 里 11 个工具，全是确定性的：
 
-`list_projects` · `get_project` · `plan_zoning` · `build_massing` · `inspect_exports` · `list_zonings` · `read_zoning` · `list_references` · `read_reference` · `note_to_chain`
+`list_projects` · `get_project` · `plan_zoning` · `build_massing` · `inspect_exports` · `set_block_geometry` · `list_zonings` · `read_zoning` · `list_references` · `read_reference` · `note_to_chain`
 
 循环上限 6 轮：模型返回 `{"tool":"...","args":{...}}` → 服务端执行 → 结果回灌 → 再问一次。工具失败就把错误原文回给模型，不许换参数硬试。
 
@@ -227,14 +227,14 @@ AI 有三种来源：
 | 桌面 | Electron 壳内置本地服务，dmg / exe |
 | 桥接 | Python 3.13+ / `bridge/`，独立环境，不进主包依赖 |
 
-服务端 7,556 行、前端 3,459 行、23 个测试文件。
+服务端 10,531 行、前端 4,719 行、29 个测试文件。
 
 ---
 
 ## 测试
 
 ```bash
-npm test     # 171 项，23 个文件
+npm test     # 240 项，29 个文件
 ```
 
 覆盖：HTTP 接口与安全头、项目 CRUD、分区算法（铺满不重叠、入口朝街、面积预算）、体块与 OBJ 坐标、逐层高度与退台、剖面求交、构件与属性集、Level 实体、面积预算、案例抓取、PDF/docx 抽正文、图片归类、成果包 zip、阶段完成口径、SSRF 拦截、启动错误提示、Agent 工具表与工具调用解析、风格建议不许存模型结构化输出。

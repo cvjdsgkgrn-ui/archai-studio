@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { parseBudgetHints, buildAreaBudget, estimateBasement } = await import('../server/src/area-budget.mjs');
+const { parseBudgetHints, parseExplicitPrograms, buildAreaBudget, estimateBasement } = await import('../server/src/area-budget.mjs');
 
 const DRILL = '城市街角综合文化建筑：含300座小剧场、100座黑匣子、排练厅、咖啡厅、室外檐下广场。约3500㎡，地下一层设备房+车库，地上四层。临街有高差约3m。';
 const site = { width: 40, depth: 25, area: 1000 };
@@ -152,3 +152,40 @@ test('地面配套进分析句，且人防按地上建面估（不是含地下�
   assert.equal(result.budget.services.defense.max, 255);
   assert.match(result.analysis, /人防可能占用 51–255/);
 });
+
+test('任务书写明的功能面积直接进预算，不再只认关键词表', () => {
+  const text = '总建筑面积 3500 ㎡，地上 3 层。门厅 320㎡、观众厅 620㎡、主舞台 400㎡、排练厅 200㎡、咖啡 120㎡、办公 140㎡、卸货仓储 110㎡、卫生间 90㎡。';
+  const parsed = parseExplicitPrograms(text);
+  assert.deepEqual(parsed.map((p) => p.label), ['门厅', '观众厅', '主舞台', '排练厅', '咖啡', '办公', '卸货仓储', '卫生间']);
+  assert.equal(parsed.find((p) => p.label === '观众厅').area, 620);
+
+  // 场地与总面积不能被当成功能
+  assert.deepEqual(parseExplicitPrograms('用地面积 1200 平方米，建筑面积 2000 平方米'), []);
+  // 只有「座」没有面积的仍然走面积库
+  assert.deepEqual(parseExplicitPrograms('含300座小剧场、排练厅'), []);
+});
+
+test('写明面积的功能按单层落位，不再按面积库猜层数', () => {
+  const result = buildAreaBudget({
+    site: { width: 85.54, depth: 53.46, area: 4574.3 },
+    hints: {
+      totalGfa: 3500,
+      maxFloors: 3,
+      programs: [{ label: '观众厅', area: 620 }, { label: '门厅', area: 320 }],
+    },
+  });
+  const hall = result.budget.items.find((item) => item.label === '观众厅');
+  assert.equal(hall.targetFootprint, 620, '目标占地应等于写明面积');
+  assert.equal(hall.floors, 1, '写明面积的功能默认单层');
+});
+
+test('未分配面积是空地，不进体块', () => {
+  const result = buildAreaBudget({
+    site: { width: 85.54, depth: 53.46, area: 4574.3 },
+    hints: { totalGfa: 3500, maxFloors: 3, programs: [{ label: '门厅', area: 320 }] },
+  });
+  const spare = result.zones.find((zone) => zone.label === '未分配面积');
+  assert.ok(spare, '容量富余时应有未分配面积');
+  assert.notEqual(spare.kind, 'support', '未分配面积不能是可建体量');
+});
+

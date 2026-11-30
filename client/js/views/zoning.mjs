@@ -65,8 +65,15 @@ function drawSvg(zoning, list, selected) {
     const on = z.id === selected;
     const zoneArea = Math.round((z.w * z.h) / 10000 * area);
     const showMeta = w > 74 && h > 34;
+    // 概念平面落库的分区带真实多边形：按形状画，拖动仍按外接矩形（拖的是块不是形状）。
+    const poly = Array.isArray(z.polygon) && z.polygon.length >= 3
+      ? z.polygon.map((p) => `${(f.ox + (p.x / 100) * f.w).toFixed(1)},${(f.oy + (p.y / 100) * f.h).toFixed(1)}`).join(' ')
+      : '';
+    const shape = poly
+      ? `<polygon class="zone-fill" points="${poly}" fill="${zoneFill(z)}" stroke="#3c3c36" stroke-width="1" opacity="0.94"/>`
+      : `<rect class="zone-fill" x="${x}" y="${y}" width="${w}" height="${h}" fill="${zoneFill(z)}" stroke="#3c3c36" stroke-width="1" opacity="0.94"/>`;
     return `<g class="zone-shape ${on ? 'is-selected' : ''}" data-zone="${esc(z.id)}" tabindex="0" role="button" aria-label="${esc(z.label)}，${zoneArea} 平方米">
-      <rect class="zone-fill" x="${x}" y="${y}" width="${w}" height="${h}" fill="${zoneFill(z)}" stroke="#3c3c36" stroke-width="1" opacity="0.94"/>
+      ${shape}
       <text class="zone-label" x="${x + w / 2}" y="${y + h / 2 - (showMeta ? 4 : 0)}" text-anchor="middle" dominant-baseline="middle" font-size="${w > 140 ? 15 : 12}" fill="#23231f">${esc(z.label)}</text>
       ${showMeta ? `<text class="zone-label" x="${x + w / 2}" y="${y + h / 2 + 14}" text-anchor="middle" font-size="10.5" fill="#5b5b52">${zoneArea} m²${z.floors ? ` · ${z.floors}F` : ''}</text>` : ''}
       ${on ? `<rect class="zone-handle" data-handle="${esc(z.id)}" x="${x + w - 9}" y="${y + h - 9}" width="14" height="14" fill="#a8402f" stroke="#fff" stroke-width="1.5"/>` : ''}
@@ -535,7 +542,32 @@ export async function renderZoning(root, state) {
     const btn = $('#gen-concept');
     const restore = busy(btn, '推演骨架…');
     try {
+      // 落库版本：算完直接存成分区，体块能接着用。
+      // 只读的 /plan/concept 保留给「先看一眼」的场景。
+      const siteDataNow = {
+        width: Number($('#site-w').value) || 0,
+        depth: Number($('#site-d').value) || 0,
+        area: Number($('#site-a').value) || 0,
+        street: $('#street').value,
+      };
+      await api.patch(`/projects/${p.id}`, { site_data: siteDataNow });
+      const created = await api.post(`/projects/${p.id}/zonings/concept`, { site_data: siteDataNow });
+      await load(created.id);
+      toast('已生成概念平面并存入分区');
+      return;
+    } catch (err) {
+      toast(err.message, 'error');
+      restore();
+    }
+  };
+
+  // 只读预览：不落库，看清了再决定要不要存。
+  const previewConcept = async () => {
+    const btn = $('#concept-preview');
+    const restore = busy(btn, '推演骨架…');
+    try {
       const data = await api.post('/plan/concept', {
+        project_id: p.id,
         road_side: $('#street').value || 'south',
         aspect: (Number($('#site-w').value) || 40) / (Number($('#site-d').value) || 25),
       });
@@ -564,7 +596,7 @@ export async function renderZoning(root, state) {
         svgEl.style.height = 'auto';
       }
       $('#concept-back').addEventListener('click', () => load(current ? current.id : null));
-      toast('已生成概念平面');
+      toast('已生成概念平面（预览，未存库）');
     } catch (err) {
       toast(err.message, 'error');
     } finally {

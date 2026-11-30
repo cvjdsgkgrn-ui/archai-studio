@@ -16,18 +16,66 @@ import { checkAdjacency } from './plan-adjacency.mjs';
 import { flowControlPoints } from './plan-flowpath.mjs';
 import { renderPlan } from './plan-render.mjs';
 import { THEATER_PROGRAM } from './plan-program.mjs';
+import { parseExplicitPrograms } from '../area-budget.mjs';
 import { POPULATIONS, weightsFromPopulations, checkAllCrossings, SEPARATION_MATRIX } from './plan-flows.mjs';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
+// 任务书里的功能名 → 剧场功能表的 id。
+// 流线（POPULATIONS）按 id 认站，名字对不上整条流线会被截断，
+// 所以这里做一张别名表，而不是直接把「主舞台」当新 id 塞进去。
+const ID_ALIAS = [
+  [['门厅', '前厅', '入口'], 'foyer'],
+  [['售票'], 'ticket'],
+  [['观众厅', '剧场', '剧院', '报告厅'], 'hall'],
+  [['主舞台', '舞台'], 'stage'],
+  [['侧台', '后台'], 'backstage'],
+  [['化妆'], 'dressing'],
+  [['排练'], 'rehearsal'],
+  [['黑匣子'], 'blackbox'],
+  [['咖啡', '茶室', '餐饮'], 'cafe'],
+  [['卫生间', '洗手间'], 'wc'],
+  [['办公', '办公区', '工作室'], 'office'],
+  [['设备', '机房'], 'plant'],
+  [['卸货', '仓储', '库房'], 'loading'],
+];
+
+// 从任务书里取功能表。写明了「观众厅 620㎡」就用它，取不到才退回剧场默认表。
+export function programFromBrief(brief = '') {
+  const explicit = parseExplicitPrograms(brief);
+  if (!explicit.length) return null;
+  const used = new Set();
+  return explicit.map((item) => {
+    const alias = ID_ALIAS.find(([kws]) => kws.some((kw) => item.label.includes(kw)));
+    let id = alias ? alias[1] : `p${explicit.indexOf(item) + 1}`;
+    while (used.has(id)) id = `${id}_${used.size}`;
+    used.add(id);
+    // 任务书写的是「观众厅 620㎡」这种房间面积，按单层理解。
+    // 不写 floors 的话体会块按功能名猜 2–4 层，GFA 被乘成 5467㎡，
+    // 超过任务书 3500 的硬约束 —— 那是凭空变出来的面积。
+    // 与 area-budget 对显式面积的口径保持一致。
+    return { id, label: item.label, area: item.area, floors: 1, level: 0, kind: alias ? undefined : 'public' };
+  }).map((p) => ({ ...p, kind: p.kind || (['plant', 'loading'].includes(p.id) ? 'service' : 'public') }));
+}
+
 export function buildConceptPlan(input = {}) {
-  const program = input.program && input.program.length ? input.program : THEATER_PROGRAM;
+  const program = input.program && input.program.length
+    ? input.program
+    : (programFromBrief(input.brief) || THEATER_PROGRAM);
   const roadSide = input.roadSide || 'south';
   const aspect = Number(input.aspect) || 1.6;
   const snapDeg = Number(input.snapDeg) || 12;
 
   // 1 场地
-  const site = deriveSite(program, { aspect, roadSide });
+  // 项目里有真实基地尺寸时必须用它：早先只按功能面积反推，
+  // 于是「分区/概念平面」算的是另一块地，和任务书写的 85.5×53.5 对不上。
+  const site = deriveSite(program, {
+    aspect,
+    roadSide,
+    siteW: Number(input.siteW) || undefined,
+    siteD: Number(input.siteD) || undefined,
+    siteArea: Number(input.siteArea) || undefined,
+  });
   const outdoor = placeOutdoor(site, { roadSide });
   const netArea = netBuildableArea(site, outdoor);
 
@@ -65,6 +113,20 @@ export function buildConceptPlan(input = {}) {
   const blockCheck = checkBlocks(layout, blockBox);
   const mapScale = { x: box.w / blockBox.w, y: box.d / blockBox.d };
   const seeds = layout.seeds.map((s) => ({ ...s, x: s.x * mapScale.x, y: s.y * mapScale.y }));
+  // 块要交给体块用，必须严格不重叠。blockBox 的比例是 box 的 1.5 倍
+  // （w = √(面积×1.5×aspect)），所以 mapScale.x ≠ mapScale.y ——
+  // 分轴缩放会把不重叠的块拉成互相重叠（实测 6 对）。
+  // 这里改用单一缩放系数并居中，矩形关系原样保留。
+  const fitScale = Math.min(box.w / blockBox.w, box.d / blockBox.d);
+  const offsetX = (box.w - blockBox.w * fitScale) / 2;
+  const offsetY = (box.d - blockBox.d * fitScale) / 2;
+  const blocksInBox = layout.blocks.map((b) => ({
+    ...b,
+    x: b.x * fitScale + offsetX,
+    y: b.y * fitScale + offsetY,
+    w: b.w * fitScale,
+    d: b.d * fitScale,
+  }));
 
   // 6 分区 + 吸附
   const needById = new Map(programForLayout.map((p) => [p.id, p.area]));
@@ -106,6 +168,7 @@ export function buildConceptPlan(input = {}) {
     attached: attachedList,
     skeleton: { spine: skeleton.spine, source: skeleton.spineSource },
     blocks: layout.blocks,
+    blocksInBox,
     cells, flows, entries,
     crossings, adjacency,
     meta: {
@@ -116,11 +179,22 @@ export function buildConceptPlan(input = {}) {
       worstErr: fitted.worstErr,
       snap: snapped.stats,
       snapDeg,
+      dropped: layout.dropped || [],
+      shrunk: layout.shrunk || [],
     },
   };
 
   const svg = renderPlan(diagram);
-  return { svg, plan: diagram, report: makeReport(diagram) };
+  const report = makeReport(diagram);
+  // 一条块都排不出来时不能说「成了」。早先直接在空骨架上出图，
+  // 前端拿到一张只有场地红线的 SVG 和 0 个分区，看不出是失败了。
+  if (!cells.length) {
+    const why = report.spine.length
+      ? `概念平面排不出单元：主轴 ${report.spine.join('→')} 诸元面积不足，检查功能表的面积`
+      : '概念平面排不出单元：功能之间没有足够的关系强度定出主轴。这条管线面向有明确人流关系的建筑（剧场、展馆、交通建筑），住宅、办公这类以房间重复为主的类型请用规则分区';
+    throw new Error(why);
+  }
+  return { svg, plan: diagram, report };
 }
 
 function separationLevel(a, b) {
@@ -156,6 +230,9 @@ function makeReport(d) {
     wallOnly: d.adjacency.wallOnly,
     unconnected: d.adjacency.unconnected,
     hardCrossings: hardX.length,
+    // 放不下的功能要报出来：早先静默丢弃，清单 8 项只落 6 块也没人知道。
+    dropped: d.meta.dropped || [],
+    shrunk: d.meta.shrunk || [],
     hints: [
       '疏散距离与分区面积是几何估算，不构成规范合规判定。',
       '日照、消防间距、耐火等级需注册建筑师复核。',

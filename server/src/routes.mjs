@@ -13,7 +13,7 @@ import {
 import { storyboard, listCaseImages, updateImage, removeImage, ensureImageFile } from './services/images.mjs';
 import { createDebate, listDebates, getDebate, removeDebate, DIMENSIONS } from './services/debate.mjs';
 import {
-  createZoning, listZonings, getZoning, updateZoning, deleteZoning, duplicateZoning, ZONE_KINDS,
+  createZoning, saveConceptZoning, listZonings, getZoning, updateZoning, deleteZoning, duplicateZoning, ZONE_KINDS,
 } from './services/zoning.mjs';
 import {
   createMassing, listMassings, getMassing, updateMassing, deleteMassing, massingExports, siteOfMassing,
@@ -217,14 +217,59 @@ export function buildRouter(meta) {
   r.post('/api/v1/plan/concept', async (ctx) => {
     const body = await readJson(ctx.req, config.jsonLimit);
     const { buildConceptPlan } = await import('./services/plan-concept.mjs');
-    const result = buildConceptPlan({
-      program: body.program,
-      roadSide: body.road_side,
-      aspect: body.aspect,
-      snapDeg: body.snap_deg,
-      mustPass: body.must_pass,
-    });
+    // 项目里的真实基地尺寸与功能表：概念平面早先只按功能面积反推场地，
+    // 算出来的 84.85×53.03 和任务书的 85.5×53.5 是两块地。
+    const project = body.project_id ? ensureProject(intParam(body.project_id, 'project_id')) : null;
+    let result;
+    try {
+      result = buildConceptPlan({
+        program: body.program,
+        roadSide: body.road_side || project?.site_data?.street,
+        aspect: body.aspect || (project?.site_data?.width && project?.site_data?.depth
+          ? Number(project.site_data.width) / Number(project.site_data.depth)
+          : undefined),
+        snapDeg: body.snap_deg,
+        mustPass: body.must_pass,
+        siteW: body.site_w || project?.site_data?.width,
+        siteD: body.site_d || project?.site_data?.depth,
+        siteArea: body.site_area,
+      });
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
     return { report: result.report, svg: result.svg, plan: result.plan };
+  });
+
+  // 概念平面落到库里：算完存成一份普通分区，体块就能接着用。
+  // 之前这条管线只读计算，算完就没了，八阶段走到第 5 步接不上。
+  r.post('/api/v1/projects/:id/zonings/concept', async (ctx) => {
+    const projectId = intParam(ctx.params.id);
+    const project = ensureProject(projectId);
+    const body = await readJson(ctx.req, config.jsonLimit);
+    const { buildConceptPlan } = await import('./services/plan-concept.mjs');
+    let concept;
+    try {
+      concept = buildConceptPlan({
+        program: body.program,
+        // 任务书里的「观众厅 620㎡」这类清单要能进概念平面，否则永远排的是内置剧场表。
+        brief: trimOr(body.brief, project.brief),
+        roadSide: body.road_side || project.site_data?.street,
+        aspect: body.aspect,
+        snapDeg: body.snap_deg,
+        mustPass: body.must_pass,
+        siteW: project.site_data?.width,
+        siteD: project.site_data?.depth,
+      });
+    } catch (err) {
+      // 排不出单元是输入不适用，不是服务器故障 —— 回 400 并把原因说清楚。
+      throw new HttpError(400, err.message);
+    }
+    return saveConceptZoning(projectId, {
+      site: trimOr(body.site, project.site),
+      brief: trimOr(body.brief, project.brief),
+      siteData: body.site_data || project.site_data || {},
+      name: body.name || '',
+    }, concept);
   });
 
   r.get('/api/v1/zonings/:id', (ctx) => getZoning(intParam(ctx.params.id)));

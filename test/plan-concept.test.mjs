@@ -116,3 +116,68 @@ test('概念平面：主入口服务于门厅且贴场地边界（这是曾落�
   const edge = Math.min(main.x, main.y, r.plan.box.w - main.x, r.plan.box.h - main.y);
   assert.ok(edge < 6, '主入口应贴场地边界，实际距边 ' + edge.toFixed(1) + 'm');
 });
+test('概念平面：项目真实基地尺寸优先于按功能面积反推', () => {
+  const r = buildConceptPlan({ siteW: 85.54, siteD: 53.46 });
+  assert.ok(Math.abs(r.report.site.w - 85.54) < 0.2, '场地宽应取项目基地，实为 ' + r.report.site.w);
+  assert.ok(Math.abs(r.report.site.d - 53.46) < 0.2, '场深应取项目基地，实为 ' + r.report.site.d);
+});
+
+test('概念平面：任务书写明的功能面积进功能表，不是内置剧场表', () => {
+  const brief = '观众厅 620㎡、主舞台 400㎡、门厅 320㎡、排练厅 200㎡、咖啡 120㎡、办公 140㎡、卸货仓储 110㎡、卫生间 90㎡。';
+  const r = buildConceptPlan({ brief });
+  assert.equal(r.report.programCount, 8, '应按任务书的 8 个功能排');
+  const hall = r.plan.program.find((p) => p.id === 'hall');
+  assert.ok(hall && Math.abs(hall.area - 620) < 1, '观众厅面积应取 620');
+});
+
+test('概念平面：单元块之间不重叠（体块直接吃它）', () => {
+  const r = buildConceptPlan({});
+  const bs = r.plan.blocksInBox;
+  assert.ok(bs.length > 0, '应有单元块');
+  let worst = 0;
+  for (let i = 0; i < bs.length; i += 1) {
+    for (let j = i + 1; j < bs.length; j += 1) {
+      const a = bs[i];
+      const b = bs[j];
+      const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const oy = Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y);
+      if (ox > 0.3 && oy > 0.3) worst += 1;
+    }
+  }
+  assert.equal(worst, 0, '单元块重叠 ' + worst + ' 对（容差 0.3 m）');
+});
+
+test('概念平面：单元块落在场地内', () => {
+  const r = buildConceptPlan({});
+  const box = r.plan.box;
+  for (const b of r.plan.blocksInBox) {
+    assert.ok(b.x >= -0.5 && b.y >= -0.5, b.id + ' 出界');
+    assert.ok(b.x + b.w <= box.w + 0.5, b.id + ' 超出东西边界');
+    assert.ok(b.y + b.d <= box.h + 0.5, b.id + ' 超出南北边界');
+  }
+});
+
+
+test('概念平面：任务书的 8 个功能一个都不丢（曾静默丢舞台与卸货仓储）', () => {
+  const brief = '观众厅 620㎡、主舞台 400㎡、门厅 320㎡、排练厅 200㎡、咖啡 120㎡、办公 140㎡、卸货仓储 110㎡、卫生间 90㎡。';
+  const r = buildConceptPlan({ brief });
+  assert.equal(r.report.programCount, 8);
+  assert.equal(r.report.blockCount, 8, '块数应与功能数一致，实为 ' + r.report.blockCount);
+  assert.deepEqual(r.report.dropped, [], '不应有被丢弃的功能：' + JSON.stringify(r.report.dropped));
+  const ids = r.plan.blocks.map((b) => b.id);
+  for (const need of ['stage', 'loading']) assert.ok(ids.includes(need), '缺少 ' + need);
+});
+
+test('概念平面：功能表里没有 backstage 时，主轴仍包含舞台', () => {
+  const brief = '观众厅 620㎡、主舞台 400㎡、门厅 320㎡。';
+  const r = buildConceptPlan({ brief });
+  assert.deepEqual(r.report.spine, ['foyer', 'hall', 'stage']);
+  assert.equal(r.report.spineSource, 'mustPass');
+});
+
+
+test('概念平面：关系强度不足以定主轴时报错，不出空方案', () => {
+  const brief = '展厅 400㎡、咖啡 100㎡、办公 200㎡、储藏 80㎡。';
+  assert.throws(() => buildConceptPlan({ brief }), /排不出单元/);
+});
+

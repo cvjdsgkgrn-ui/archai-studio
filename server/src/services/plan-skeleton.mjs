@@ -30,7 +30,7 @@ export function findSpine(nodes, edges, opts = {}) {
   // 端点候选：度数低、但连着强关系的（通常是入口侧与最深处的功能）
   const anchor = opts.anchor || null;
   // 必经序列：建筑语义上的主轴线（入口→观演→演出→后台）
-  const mustPass = Array.isArray(opts.mustPass) ? opts.mustPass : [];
+  let mustPass = Array.isArray(opts.mustPass) ? opts.mustPass : [];
 
   let bestPath = [];
   // 用「路径上的最小边权」做评分（max-min path）：
@@ -71,8 +71,15 @@ export function findSpine(nodes, edges, opts = {}) {
     dfs(st, visited, [st], 0, 0, null);
   }
 
-  // 有必经序列时，以它为准 —— 图论评分选不出「观演顺序」这种语义
-  if (mustPass.length >= 2) {
+  // 有必经序列时，以它为准 —— 图论评分选不出「观演顺序」这种语义。
+  //
+  // 先按实际存在的功能过滤：概念平面的功能表可以由任务书决定，
+  // 没有 backstage 时整条 mustPass 会被判无效而退回图论主轴，
+  // 结果「门厅→观众厅→舞台」只剩「门厅→观众厅」，舞台被挂到枝上。
+  // 实测任务书写了「主舞台 400㎡」，主轴却只有两个节点。
+  const present = mustPass.filter((id) => adj.has(id));
+  if (present.length >= 2) {
+    mustPass = present;
     const ok = mustPass.every((id) => adj.has(id));
     if (ok) {
       // 校验相邻两段在图上真有关系，否则报警但不阻断
@@ -171,7 +178,12 @@ export function buildSkeleton(nodes, edges, opts = {}) {
       orphan: true,
     });
     branches.push({ id: n.id, host, weight: 0, orphan: true });
-    rest.splice(rest.findIndex((r) => r.id === n.id) >>> 0, 1);
+    // 这里早先是 rest.splice(findIndex(...) >>> 0, 1)：
+    // 节点已经不在 rest 里时 findIndex 返回 -1，>>> 0 变成 4294967295，
+    // splice 从末尾删一个 —— 于是每兜底一个孤儿就误删掉一个还没处理的节点。
+    // 实测任务书 8 个功能只落了 6 个，舞台和卸货仓储被静默吃掉。
+    const at = rest.findIndex((r) => r.id === n.id);
+    if (at >= 0) rest.splice(at, 1);
   }
 
   return {

@@ -40,6 +40,36 @@ function matchLibrary(label = '') {
   return AREA_LIBRARY.find((entry) => entry.kw.some((kw) => text.includes(kw))) || FALLBACK;
 }
 
+// 任务书里写明的功能清单：「观众厅 620㎡」「门厅：320 平方米」「排练厅(200㎡)」。
+//
+// 为什么需要这条：面积库 AREA_LIBRARY 只有 7 组关键词，任务书写 14 个功能只会命中 5 个，
+// 剩下的全靠一块“未分配面积”兜着（实测占掉半张图）。用户已经把面积写清楚了，
+// 再拿关键词表去猜，等于扔掉输入。
+//
+// 只认「名字 + 面积」紧挨着的写法；名字后面必须紧跟数字。名字取前一个分隔符之后的部分，
+// 所以「300 座小剧场、含与咖啡厅」这种没有数字的仍然走面积库，不会误吃。
+const EXPLICIT_PROGRAM_RE = /([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9/]{0,9})\s*[（(]?\s*[:：=]?\s*(\d+(?:\.\d+)?)\s*(?:㎡|m²|m2|平方米|平米)/g;
+
+export function parseExplicitPrograms(text = '') {
+  const source = String(text ?? '');
+  const out = [];
+  const seen = new Set();
+  for (const match of source.matchAll(EXPLICIT_PROGRAM_RE)) {
+    // 名字前面可能粘着「含」「、」「和」之类的连接词，取最后一个分隔符之后
+    const label = match[1].split(/[、，,；;。和与及含]/).pop().trim();
+    const area = Number(match[2]);
+    if (!label || !(area > 0)) continue;
+    // 基地/用地/占地/红线写的是场地面积，不是功能
+    if (/基地|用地|占地|红线|总建|建筑|面积|层$/.test(label)) continue;
+    if (/^(约|共|计|合)/.test(label)) continue;
+    const key = label + '|' + area;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label: label.slice(0, 12), area: round(area, 1) });
+  }
+  return out;
+}
+
 // 任务书预填：只提示，不直接当数据。3500㎡ 只有和“总建筑面积/总建面”同句时才算 GFA，
 // 避免再次把总建面当成基地面积。
 export function parseBudgetHints(text = '') {
@@ -106,12 +136,17 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
       const label = String(program.label || `功能 ${index + 1}`).slice(0, 20);
       const lib = matchLibrary(label);
       const seats = Number(program.seats) || Number(hints.seats?.[label]) || 0;
-      const floors = clamp(Number(program.floors) || lib.floors || 2, 1, 40);
+      const explicit = Number(program.area);
+      // 写明面积时按单层理解：用户报的是这个房间的面积，不该再猜它叠几层。
+      // 早先沿用面积库的 2–3 层，把 2440㎡ 的清单算成 3500㎡ 地上建面，凭空报出「超出硬约束」。
+      const floors = clamp(Number(program.floors) || (explicit > 0 ? 1 : lib.floors) || 2, 1, 40);
       const range = lib.perSeat
         ? [lib.perSeat[0] * seats, lib.perSeat[1] * seats]
         : lib.fixed;
-      const [minFootprint, maxFootprint] = [round(range[0], 1), round(range[1], 1)];
-      const targetFootprint = round((minFootprint + maxFootprint) / 2, 1);
+      const [minFootprint, maxFootprint] = explicit > 0
+        ? [round(explicit, 1), round(explicit, 1)]
+        : [round(range[0], 1), round(range[1], 1)];
+      const targetFootprint = explicit > 0 ? round(explicit, 1) : round((minFootprint + maxFootprint) / 2, 1);
       return {
         label,
         kind: program.kind === 'support' ? 'support' : lib.kind,
@@ -272,7 +307,9 @@ export function buildAreaBudget({ site = {}, hints = {}, programs = [], openRati
     zones.push({
       id: 'unassigned',
       label: '未分配面积',
-      kind: 'support',
+      // 这是容量富余的用地，不是建筑。早先给成 support，体块阶段把它当可建体量，
+      // 于是轴测图上凭空多出一块「未分配面积 2F」占了半张图。
+      kind: 'circulation',
       floors: 0,
       weight: spare.weight,
       x: spare.x,

@@ -82,6 +82,8 @@ export function deriveBlocks(zoning, brief = '') {
       mD: round(d, 1),
       ox: round(ox, 1),
       oy: round(oy, 1),
+      // floors 为 0 表示「按功能名查层数表」：概念平面落库时把这一步留给体块，
+      // 因为层数取决于建筑类型而不是画图时的层号。
       layers: Math.max(1, Number(zone.floors) || defaultLayers(zone)),
       floorH: 3.6,
       // 楼面基准标高：默认 ±0.000；地下层由调用方给负值。

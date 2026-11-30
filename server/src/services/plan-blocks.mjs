@@ -179,6 +179,8 @@ export function layoutBlocks(skeleton, nodes, box, opts = {}) {
   // 枝：挂在宿主旁边
   const branches = [...skeleton.order.entries()].filter(([, pos]) => !pos.onSpine);
   const slotCount = new Map();
+  const dropped = [];
+  const shrunk = [];
 
   for (const [id, pos] of branches) {
     const n = byId.get(id);
@@ -191,18 +193,29 @@ export function layoutBlocks(skeleton, nodes, box, opts = {}) {
 
     const k = slotCount.get(pos.host) || 0;
     slotCount.set(pos.host, k + 1);
-    const slot = findFreeSlot(host, bw, bd, k % 2 === 0 ? 1 : -1);
-    if (!slot) continue;
+    // 放不下时先缩到 60% 再试一次 —— 早先直接 continue，功能被静默吃掉
+    // （实测任务书 8 个功能只落了 6 个，舞台 400㎡ 与卸货仓储 110㎡ 消失）。
+    // 缩小后仍放不下才放弃，并记进 dropped 让上层报出来，不假装没这回事。
+    let slot = findFreeSlot(host, bw, bd, k % 2 === 0 ? 1 : -1);
+    let useW = bw;
+    let useD = bd;
+    if (!slot) {
+      useW = Math.max(3, bw * 0.6);
+      useD = Math.max(3, bd * 0.6);
+      slot = findFreeSlot(host, useW, useD, k % 2 === 0 ? 1 : -1);
+      if (slot) shrunk.push({ id, label: n.label, area: n.area });
+    }
+    if (!slot) { dropped.push({ id, label: n.label, area: n.area }); continue; }
     const bx = slot.x;
     const by = slot.y;
-    placed.push({ x: bx, y: by, w: bw, d: bd });
+    placed.push({ x: bx, y: by, w: useW, d: useD });
     const side = slot.side;
     const tier = slot.ring;
 
     blocks.push({
       id, label: n.label, area: n.area,
       onSpine: false, host: pos.host, side, tier,
-      x: r2(bx), y: r2(by), w: r2(bw), d: r2(bd),
+      x: r2(bx), y: r2(by), w: r2(useW), d: r2(useD),
     });
   }
 
@@ -223,6 +236,9 @@ export function layoutBlocks(skeleton, nodes, box, opts = {}) {
     horizontal,
     bandDepth: r2(bandDepth),
     coverage: r2(blocks.reduce((a, b) => a + b.w * b.d, 0) / (W * H)),
+    // 放不下的功能必须能被上层看见，否则「缺了一块」只能靠肉眼比对清单发现。
+    dropped,
+    shrunk,
   };
 }
 
