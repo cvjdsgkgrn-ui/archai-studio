@@ -48,6 +48,27 @@ test('数据目录不可写：指出换目录的办法', () => {
   assert.match(output, /ARCHAI_DATA_DIR=/, '应给出换目录的办法');
 });
 
+test('用旧版本打开新版本写的库：拒绝启动，不静默写坏', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'dsh-future-db-'));
+  // 造一个「未来版本」的库：本程序只认到 v2
+  const seed = `
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(${JSON.stringify(path.join(dir, 'archai.sqlite'))});
+    db.exec('PRAGMA user_version = 9');
+    db.close();
+  `;
+  const seeded = runNode(['--input-type=module', '-e', seed], {});
+  assert.equal(seeded.ok, true, seeded.err);
+
+  const result = runNode(['--input-type=module', '-e', `await import(${JSON.stringify(DB)})`], {
+    ARCHAI_DATA_DIR: dir,
+  });
+  assert.equal(result.ok, false, '旧版本不该打开更新的库');
+  const output = clean(result.err + result.out);
+  assert.match(output, /更新版本的程序写的/, '应说明是本程序太旧');
+  assert.match(output, /ARCHAI_DATA_DIR=/, '应给出换目录的办法');
+});
+
 test('health 返回真实数据目录，设置页不必写死 server/data', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'dsh-health-'));
   const script = `

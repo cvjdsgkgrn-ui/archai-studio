@@ -1,6 +1,7 @@
 // 设置：AI 接入、本机网关、风格维度、界面。密钥只写不读。
 import { api } from '../api.mjs';
 import { $, esc, toast, busy, fmtDate } from '../ui.mjs';
+import { isDesktop } from '../env.mjs';
 
 export async function renderSettings(root, state) {
   let settings;
@@ -116,8 +117,22 @@ export async function renderSettings(root, state) {
         <section class="settings-section" id="about">
           <h2>关于</h2>
           <p class="desc">ArchAI Studio ${esc(state.meta?.version || '')} · 本地运行，数据保存在 <span class="mono" title="${esc(health?.dataDir || '')}">${esc(health?.dataDir || 'server/data')}</span>。项目文件与图纸不会上传到任何服务器。</p>
-          ${health?.dataDir ? `<p class="faint small">备份就是把上面这个目录整个复制走（里面的 <span class="mono">archai.sqlite</span> 是全部数据）；迁移到别的机器时把目录放回原位，或设 <span class="mono">ARCHAI_DATA_DIR</span> 指过去。</p>` : ''}
+          ${health?.dataDir ? `<p class="faint small">数据全在 <span class="mono">archai.sqlite</span> 一个文件里。换电脑或重装前点下面的「导出备份」拿一个 zip；迁移时把目录放回原位，或设 <span class="mono">ARCHAI_DATA_DIR</span> 指过去。</p>` : ''}
+
+          <div class="update-box" id="backup-box" style="margin-top:14px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r,6px)">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <strong style="font-size:13.5px">数据备份</strong>
+              <span class="faint small">含全部项目与附件，不含 AI Key</span>
+              <span class="spacer" style="flex:1"></span>
+              <a class="btn sm" href="/api/v1/backup" download>导出备份</a>
+            </div>
+            <div class="faint small" style="margin-top:8px;line-height:1.7">
+              得到一个 zip：<span class="mono">archai.sqlite</span> + <span class="mono">uploads/</span> + 恢复说明。恢复时先完全退出应用，再覆盖回数据目录。
+            </div>
+          </div>
           <p class="faint small">服务状态：${health?.ok ? `正常 · 已运行 ${Math.round((health.uptime || 0) / 60)} 分钟` : '未连接'} ${health?.ai ? `· ${health.ai.provider === 'mock' ? '离线模式' : '已接入模型'}` : ''}</p>
+
+          <p class="faint small">问题反馈：QQ 群 <span class="mono">1090949083</span>（软件测试群）· <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues" target="_blank" rel="noopener">GitHub issue</a> · <a href="https://archaistudio.cn/#community" target="_blank" rel="noopener">官网</a></p>
 
           <div class="update-box" id="update-box" style="margin-top:18px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r,6px)">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -165,7 +180,11 @@ export async function renderSettings(root, state) {
         if (r.pageUrl) links.push('<a class="btn sm ghost" href="' + esc(r.pageUrl) + '" target="_blank" rel="noopener">查看说明</a>');
         body.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' + links.join('') + '</div>'
           + '<div class="faint" style="white-space:pre-wrap">' + esc(String(r.notes || '').slice(0, 800)) + '</div>'
-          + '<div class="faint" style="margin-top:6px">装新版本不会动你的数据目录。</div>';
+          + '<div class="faint" style="margin-top:6px">'
+          + (isDesktop
+            ? '下载后关掉应用再安装，覆盖安装即可；数据在你的用户目录里，不会被覆盖。'
+            : '装新版本不会动你的数据目录。')
+          + '</div>';
       } catch (err) {
         status.textContent = '检查失败';
         body.innerHTML = '<span class="faint">' + esc(err.message) + '</span>';

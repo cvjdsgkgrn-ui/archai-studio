@@ -14,6 +14,7 @@ import { renderChain } from './views/chain.mjs';
 import { renderAssets } from './views/assets.mjs';
 import { renderSettings, applyTheme } from './views/settings.mjs';
 import { renderAgent } from './views/agent.mjs';
+import { isDesktop, offlineHint, offlineTitle } from './env.mjs';
 
 const state = {
   meta: null,
@@ -180,9 +181,12 @@ async function boot() {
     state.settings = settings;
   } catch (err) {
     $('#view').innerHTML = emptyState({
-      title: '无法连接本地服务',
-      body: `${err.message}。请在项目目录运行 npm start，然后刷新。`,
+      title: offlineTitle,
+      body: err.code === 'offline' ? offlineHint : err.message,
+      action: isDesktop ? '' : '<button class="btn" id="retry-boot">重试连接</button>',
     });
+    if (isDesktop) return;
+    $('#retry-boot')?.addEventListener('click', () => boot());
     return;
   }
 

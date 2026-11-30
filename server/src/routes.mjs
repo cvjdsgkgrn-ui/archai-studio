@@ -41,6 +41,7 @@ import { toIfc, ifcSummary } from './services/ifc.mjs';
 import { facadeSummary, facadeToObj } from './services/facade.mjs';
 import { facadeSvg } from './services/facade-svg.mjs';
 import { checkUpdate } from './services/update.mjs';
+import { buildBackupZip } from './services/backup.mjs';
 import { GROUP_DEFS } from './services/images.mjs';
 import { SHAPE_DIMS, FUNCTION_DIMS } from './services/classifier.mjs';
 import { STAGES } from './stages.mjs';
@@ -468,6 +469,17 @@ export function buildRouter(meta) {
   r.get('/api/v1/agent/tools', () => ({ tools: toolSpecs(), skill: skillInfo() }));
   // 应用内更新：只查不装。
   r.get('/api/v1/update/check', () => checkUpdate(meta.version || '0'));
+
+  // 整库备份：桌面版的数据目录藏在系统目录里，用户找不到，必须能一键导出。
+  r.get('/api/v1/backup', async () => {
+    const pack = buildBackupZip(meta.version || '');
+    return rawResponse(pack.zip, 'application/zip', {
+      'Content-Disposition': `attachment; filename="backup.zip"; filename*=UTF-8''${encodeURIComponent(pack.name)}`,
+      'Cache-Control': 'no-store',
+      'X-Backup-Files': String(pack.files),
+      'X-Backup-Uploads': String(pack.uploads),
+    });
+  });
   r.post('/api/v1/agent/run', async (ctx) => {
     const body = await readJson(ctx.req, config.jsonLimit);
     const projectId = body.project_id ? intParam(body.project_id) : null;

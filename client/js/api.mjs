@@ -1,4 +1,6 @@
 // API 客户端：统一错误结构，附件走原始字节上传。
+import { offlineHint } from './env.mjs';
+
 const BASE = '/api/v1';
 
 export class ApiError extends Error {
@@ -20,7 +22,7 @@ async function request(path, { method = 'GET', body, headers = {}, signal } = {}
     res = await fetch(BASE + path, opts);
   } catch (err) {
     if (err.name === 'AbortError') throw err;
-    throw new ApiError('无法连接本地服务，请确认 npm start 仍在运行', 0, 'offline');
+    throw new ApiError(offlineHint, 0, 'offline');
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {

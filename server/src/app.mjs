@@ -6,6 +6,7 @@ import path from 'node:path';
 import { config } from './config.mjs';
 import { buildRouter } from './routes.mjs';
 import { applySecurityHeaders, HttpError, mimeOf, resolveInside, sendJson, sendText } from './http.mjs';
+import { rejectReason } from './security/localhost.mjs';
 import { runHandler } from './router.mjs';
 import { stat } from 'node:fs/promises';
 
@@ -48,6 +49,11 @@ async function serveStatic(req, res, pathname) {
 export function createApp() {
   return async function handler(req, res) {
     applySecurityHeaders(res);
+    // 只给本机用：非本机 Host 直接拒（DNS 重绑定），跨站非 GET 也拒。
+    const denied = rejectReason(req);
+    if (denied) {
+      return sendJson(res, 403, { error: denied, code: 'not_local' });
+    }
     let url;
     try {
       url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);

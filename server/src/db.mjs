@@ -321,6 +321,20 @@ function migrateV2() {
   db.exec('PRAGMA user_version = 2');
 }
 
+const SCHEMA_VERSION = 2;
+
+// 用新版本开过库、再拿旧版本打开时，旧代码会看不懂新列并可能写坏数据。
+// 这是发行版才有的问题：源码版升级是连续的，装了安装包的人会降级重装。
+if (existsSync(paths.db)) {
+  const found = userVersion();
+  if (found > SCHEMA_VERSION) {
+    console.error(`数据是用更新版本的程序写的（库版本 ${found}，本程序只认 ${SCHEMA_VERSION}）。`);
+    console.error('  旧版本打开新数据会有丢数据的风险，已停止启动。');
+    console.error('  请装回更新版本，或换一个数据目录：ARCHAI_DATA_DIR=/path/to/dir');
+    process.exit(1);
+  }
+}
+
 createLegacy();
 migrateV2();
 

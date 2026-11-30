@@ -8,6 +8,9 @@
 <meta name="keywords" content="建筑课设工具,建筑学生软件,建筑方案设计,功能分区,建筑体块,概念平面,建筑设计软件,课设,建筑学,ArchiCAD替代,SketchUp前置">
 <meta name="author" content="ArchAI Studio">
 <link rel="canonical" href="https://archaistudio.cn/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231e1e19'/%3E%3Cpath d='M9 23 L16 9 L23 23' fill='none' stroke='%23f2efe6' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M12.2 19 h7.6' stroke='%23a8402f' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#f2efe6" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#15140f" media="(prefers-color-scheme:dark)">
 
 <!-- Open Graph：微信/QQ/微博分享时显示的卡片 -->
 <meta property="og:type" content="website">
@@ -57,6 +60,13 @@
   "author": {
     "@type": "Person",
     "name": "Frozen persimmons"
+  },
+  "sameAs": "https://github.com/cvjdsgkgrn-ui/archai-studio",
+  "contactPoint": {
+    "@type": "ContactPoint",
+    "contactType": "technical support",
+    "name": "软件测试群（QQ 群）",
+    "description": "QQ 群 1090949083，安装问题、bug 反馈、功能建议"
   }
 }
 </script>
@@ -88,6 +98,14 @@
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "不能，也不打算替代。它是前期概念阶段的工具，把面积、分区、体块算准，再导出 OBJ / DXF / IFC 交给建模软件深化。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "有问题在哪里反馈？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "加 QQ 群 1090949083（软件测试群），附上系统版本和截图；也可以在 GitHub issue 里提。群内同步发布新版本与已知问题。"
       }
     },
     {
@@ -165,6 +183,8 @@ h1{font-family:var(--serif); font-size:clamp(38px,6vw,60px); line-height:1.08; f
   .logo{font-size:15px; flex:none; letter-spacing:0}
   .top a{font-size:11.5px; flex:none}
   .top .sp{flex:1 0 0}
+  /* 小屏省一位：更新日志在页面里滚得到，顶栏优先留群、安装、FAQ、源码 */
+  .top a[href="#changelog"]{display:none}
 }
 
 .btn-dl{
@@ -242,8 +262,8 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 .log {
   margin-top: 26px;
   padding: 34px 38px;
-  background: #fffdf7;
-  border: 1px solid #ddd6c4;
+  background: var(--surface);
+  border: 1px solid var(--line2);
   border-radius: 3px;
 }
 .log-head {
@@ -251,26 +271,26 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   align-items: baseline;
   gap: 16px;
   padding-bottom: 18px;
-  border-bottom: 1px solid #e6e0d0;
+  border-bottom: 1px solid var(--line);
   margin-bottom: 22px;
 }
 .log-ver {
   font-family: Georgia, serif;
   font-size: 34px;
   font-weight: 700;
-  color: #b0533c;
+  color: var(--accent);
   letter-spacing: 0.5px;
 }
 .log-date {
   font-family: monospace;
   font-size: 13px;
-  color: #9c9484;
+  color: var(--faint);
   letter-spacing: 0.5px;
 }
 .log-h3 {
   font-size: 15px;
   font-weight: 600;
-  color: #8a8275;
+  color: var(--muted);
   letter-spacing: 2px;
   margin: 22px 0 10px;
 }
@@ -286,7 +306,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   margin-bottom: 12px;
   font-size: 14.5px;
   line-height: 1.75;
-  color: #4a463c;
+  color: var(--ink2);
 }
 .log-list li::before {
   content: '';
@@ -295,31 +315,31 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   top: 10px;
   width: 5px;
   height: 5px;
-  background: #c9c2b1;
+  background: var(--line2);
   border-radius: 50%;
 }
 .log-list li b {
-  color: #1a1a14;
+  color: var(--ink);
   font-weight: 600;
 }
 .log-list li code {
   font-family: monospace;
   font-size: 13px;
-  background: #f2eee2;
+  background: var(--accent2);
   padding: 1px 5px;
   border-radius: 2px;
-  color: #7a4a32;
+  color: var(--accent);
 }
 .log-num {
   display: inline-block;
   margin-top: 4px;
   font-size: 13.5px;
-  color: #8a8275;
+  color: var(--muted);
 }
 .log-note {
   margin-top: 18px;
   font-size: 13px;
-  color: #9c9484;
+  color: var(--faint);
   line-height: 1.7;
 }
 
@@ -365,6 +385,48 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 }
 .faq details a { color: var(--accent); }
 
+/* 窄屏顶栏：5 个入口在 360px 宽度下要多省一点 */
+@media (max-width:400px){
+  .top .wrap{gap:6px}
+  .top a{font-size:11px}
+}
+/* 320px 这类极窄屏：再压一号字，避免横向滚动 */
+@media (max-width:345px){
+  .top .wrap{gap:5px}
+  .top a{font-size:10.5px}
+  .logo{font-size:14px}
+}
+
+/* 交流群 */
+.community{
+  display:flex; align-items:center; gap:22px; flex-wrap:wrap;
+  margin:22px 0 4px; padding:20px 22px;
+  background:var(--surface); border:1px solid var(--line2); border-radius:var(--r);
+}
+.community-main{flex:1 1 300px; min-width:0}
+.community h2{font-size:20px; margin:0 0 8px}
+.community p{margin:0 0 8px; font-size:14px; color:var(--ink2); line-height:1.7}
+.community p:last-child{margin-bottom:0}
+.community b{color:var(--ink)}
+.community-num{font-family:var(--mono); font-size:13px; color:var(--muted); letter-spacing:.02em}
+.community-num b{font-size:15px; color:var(--accent); letter-spacing:.06em; user-select:all}
+.community-tip{margin:0; font-size:12.5px; color:var(--faint); line-height:1.6}
+.copy-btn{
+  font-family:var(--sans); font-size:12.5px; margin-left:12px; padding:4px 12px;
+  color:var(--accent); background:transparent; cursor:pointer;
+  border:1px solid var(--accent); border-radius:999px; vertical-align:1px;
+  transition:background .15s, color .15s;
+}
+.copy-btn:hover{background:var(--accent); color:var(--paper)}
+.copy-ok{font-size:12px; color:var(--accent); margin-left:8px}
+.community-qr{flex:0 0 auto; margin:0; text-align:center}
+.community-qr img{display:block; width:152px; height:152px; border:1px solid var(--line2); border-radius:6px; background:#fff}
+.community-qr figcaption{font-size:11.5px; color:var(--faint); font-family:var(--mono); margin-top:7px; letter-spacing:.04em}
+@media (max-width:560px){
+  .community{padding:18px; gap:16px}
+  .community-qr{margin:0 auto}
+}
+
 /* 首屏要点 */
 .hero-points {
   list-style: none;
@@ -398,6 +460,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <div class="top"><div class="wrap">
   <span class="logo">ArchAI Studio</span>
   <span class="sp"></span>
+  <a href="#community">交流群</a>
   <a href="#faq">常见问题</a>
   <a href="#install">安装说明</a>
   <a href="#changelog">更新日志</a>
@@ -438,7 +501,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
     <li><b>不想装</b>—— 免安装 zip，解压双击 <code>ArchAI Studio.exe</code>：<a href="downloads/ArchAI%20Studio-1.1.0-win-x64.zip" download>ArchAI Studio-1.1.0-win-x64.zip</a>（152 MB）。</li>
     <li>装错了架构不会报错，只是双击没反应 —— 按 <code>设置 → 系统 → 系统信息</code> 里的「系统类型」选：显示 x64 就下 x64，显示 ARM 就下 arm64。</li>
   </ul>
-  <p class="dl-hint" style="margin-top:-8px">直接发给别人：<code>https://archaistudio.cn</code></p>
+  <p class="dl-hint" style="margin-top:-8px">直接发给别人：<code>https://archaistudio.cn</code>　·　装不上就进 <a href="#community" style="color:var(--accent)">QQ 群 1090949083</a></p>
 
   <p class="note">
     <b>所有包都没有代码签名。</b>
@@ -450,6 +513,25 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
     Intel 芯片的 Mac 暂不支持。需要的话在 <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues" style="color:var(--muted)">issue</a> 里说一声。
   </p>
 </div>
+
+<section id="community">
+  <div class="community">
+    <div class="community-main">
+      <h2>软件测试群</h2>
+      <p>装完有问题、遇到 bug、想要某个功能，进群说一句最快 —— <b>版本更新和已知问题都在群里发</b>，不用等 GitHub issue。</p>
+      <p class="community-num">
+        群号 <b id="qq-num">1090949083</b>
+        <button type="button" class="copy-btn" id="copy-qq" data-num="1090949083">复制群号</button>
+        <span class="copy-ok" id="copy-ok" aria-live="polite"></span>
+      </p>
+      <p class="community-tip">QQ 里搜群号就能加；手机 QQ 扫二维码直接进群。</p>
+    </div>
+    <figure class="community-qr">
+      <img src="assets/qq-group.png" alt="ArchAI Studio 软件测试群二维码（群号 1090949083）" width="152" height="152" loading="lazy">
+      <figcaption>QQ 扫码进群</figcaption>
+    </figure>
+  </div>
+</section>
 
 <section>
   <h2><span class="n">01</span>长什么样</h2>
@@ -551,6 +633,13 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
       <summary>为什么叫「数字不由 AI 编」？</summary>
       <p>因为很多 AI 工具会把面积、层高这些数字随口说个大概。这里的数字全部由代码算出，
         模型只负责判断方向和组织措辞。Agent 每一步调了什么工具都显示出来，可以核对。</p>
+    </details>
+
+    <details>
+      <summary>有问题在哪里反馈？</summary>
+      <p>加 QQ 群 <b>1090949083</b>（软件测试群）说一声，附上系统版本和截图就行。
+        也可以在 <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues" target="_blank" rel="noopener">GitHub issue</a> 里提。
+        群里会发新版本和已知问题，装完卡住了先问群里比等 issue 快。</p>
     </details>
 
     <details>
@@ -656,11 +745,44 @@ Get-FileHash 'ArchAI Studio Setup 1.1.0-x64.exe' -Algorithm SHA256</code></pre>
     <span>
       <a href="https://github.com/cvjdsgkgrn-ui/archai-studio">源码</a> ·
       <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/issues">提 issue</a> ·
-      <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/releases">所有版本</a>
+      <a href="https://github.com/cvjdsgkgrn-ui/archai-studio/releases">所有版本</a> ·
+      <a href="#community">QQ 群 1090949083</a>
     </span>
   </div>
 </footer>
 
+<script>
+// 复制群号：navigator.clipboard 在 file:// 或旧浏览器不可用，退回选中文本让用户手动复制。
+(function () {
+  var btn = document.getElementById('copy-qq');
+  var ok = document.getElementById('copy-ok');
+  var num = document.getElementById('qq-num');
+  if (!btn) return;
+  function flash(t) {
+    if (!ok) return;
+    ok.textContent = t;
+    setTimeout(function () { ok.textContent = ''; }, 1800);
+  }
+  btn.addEventListener('click', function () {
+    var text = btn.getAttribute('data-num') || '';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { flash('已复制'); }, function () { selectFallback(); });
+    } else {
+      selectFallback();
+    }
+  });
+  function selectFallback() {
+    try {
+      var r = document.createRange();
+      r.selectNodeContents(num);
+      var s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      flash('已选中，按 ⌘/Ctrl+C');
+    } catch (e) { flash('请手动记下群号'); }
+  }
+})();
+</script>
 </div>
 </body>
 </html>

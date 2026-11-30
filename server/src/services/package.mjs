@@ -26,7 +26,7 @@ function crc32(buffer) {
 }
 
 // 只写 store 模式：零依赖不需要压缩率，能稳定被系统解压工具打开更重要。
-function buildZip(files = []) {
+export function buildZip(files = []) {
   const chunks = [];
   const central = [];
   let offset = 0;

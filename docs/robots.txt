@@ -1,8 +1,9 @@
 User-agent: *
 Allow: /
 
-# 图片与下载目录可抓取，便于图片搜索与直接下载
+# 图片、二维码素材与下载目录可抓取，便于图片搜索与直接下载
 Allow: /screenshots/
+Allow: /assets/
 Allow: /downloads/
 
 Sitemap: https://archaistudio.cn/sitemap.xml
