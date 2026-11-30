@@ -1,6 +1,6 @@
 // AI 接入层：mock（离线可用）/ OpenAI 兼容接口 / 本机免费模型网关。
 // 约定：密钥只在进程内使用，logger 与接口都不得输出。
-import { getApiKey, getGatewayKey, getSettings } from './services/settings.mjs';
+import { getAccountToken, getApiKey, getGatewayKey, getSettings } from './services/settings.mjs';
 import { extractJson, truncate } from './util.mjs';
 
 export class AiError extends Error {
@@ -14,8 +14,29 @@ export class AiError extends Error {
 export function resolveAiConfig(settings = getSettings()) {
   const ai = settings.ai || {};
   const gateway = settings.gateway || {};
+  const account = settings.account || {};
   const useGateway = Boolean(gateway.useGatewayKey);
-  const provider = ai.provider === 'openai' ? 'openai' : 'mock';
+  // 三种出口：离线 / 自己填的 OpenAI 兼容接口 / 账号额度（走我们的网关）
+  const provider = ai.provider === 'openai' ? 'openai' : ai.provider === 'account' ? 'account' : 'mock';
+
+  if (provider === 'account') {
+    // baseUrl 固定用配置里的官方地址，忽略 ai.baseUrl：
+    // 用户改了地址就等于绕开计费，这一项不该由前端决定。
+    return {
+      provider,
+      baseUrl: String(account.baseUrl || 'https://api.archaistudio.cn/v1').replace(/\/+$/, ''),
+      // ai.model 默认值是 openai 的 gpt-4o-mini，账号模式下那个模型不存在。
+      // 只有用户显式改成别的名字才用它，否则按网关的默认模型走。
+      model: ai.model && ai.model !== 'gpt-4o-mini' ? ai.model : 'deepseek-flash',
+      apiKey: getAccountToken(),
+      temperature: ai.temperature ?? 0.7,
+      timeoutMs: ai.timeoutMs || 30000,
+      maxTokens: ai.maxTokens || 1200,
+      viaGateway: false,
+      viaAccount: true,
+    };
+  }
+
   const baseUrl = (useGateway ? gateway.baseUrl : ai.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const model = (useGateway ? gateway.model || ai.model : ai.model) || 'gpt-4o-mini';
   const key = useGateway ? getGatewayKey() : getApiKey();
@@ -28,6 +49,7 @@ export function resolveAiConfig(settings = getSettings()) {
     timeoutMs: ai.timeoutMs || 30000,
     maxTokens: ai.maxTokens || 1200,
     viaGateway: useGateway,
+    viaAccount: false,
   };
 }
 
@@ -38,6 +60,7 @@ export function aiStatus(settings = getSettings()) {
     model: cfg.provider === 'mock' ? 'offline-mock' : cfg.model,
     hasKey: Boolean(cfg.apiKey),
     viaGateway: cfg.viaGateway,
+    viaAccount: Boolean(cfg.viaAccount),
     ready: cfg.provider === 'mock' || Boolean(cfg.apiKey),
   };
 }
@@ -89,6 +112,21 @@ async function chat(cfg, { prompt, system, task = 'generate', signal }) {
     try { data = JSON.parse(text); } catch { data = null; }
     if (!res.ok) {
       const detail = data?.error?.message || truncate(text, 200) || `HTTP ${res.status}`;
+      // 额度类错误单独成句：用户看到「402」不知道怎么处理。
+      const code = data?.error?.code || '';
+      if (res.status === 402 || code === 'quota_exceeded') {
+        // 网关的 detail 已经是给人看的话，直接透传，别再套前缀
+        throw new AiError(detail, 402);
+      }
+      if (res.status === 429 && code === 'daily_cap') {
+        throw new AiError(`今日额度已用完：${detail}。明天再试，或升级套餐。`, 429);
+      }
+      if (res.status === 429 && code === 'concurrency_limit') {
+        throw new AiError('同时进行的请求太多，请等上一个完成后再点。', 429);
+      }
+      if (res.status === 401) {
+        throw new AiError('账号令牌无效或已失效，请到「设置 → 账号」重新输入激活码。', 401);
+      }
       throw new AiError(`AI 请求失败（${res.status}）：${detail}`);
     }
     const message = data?.choices?.[0]?.message || {};

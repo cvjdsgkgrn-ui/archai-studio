@@ -25,6 +25,8 @@ export async function renderSettings(root, state) {
       <nav class="settings-nav" aria-label="设置目录">
         <a href="#ai">AI 接入</a>
         <a href="#gateway">本机网关</a>
+        <a href="#account">账号额度</a>
+        <a href="#account">账号额度</a>
         <a href="#style">风格维度</a>
         <a href="#ui">界面</a>
         <a href="#about">关于</a>
@@ -40,6 +42,7 @@ export async function renderSettings(root, state) {
               <select class="select" name="provider">
                 <option value="mock" ${settings.ai.provider === 'mock' ? 'selected' : ''}>离线（本地占位，不联网）</option>
                 <option value="openai" ${settings.ai.provider === 'openai' ? 'selected' : ''}>OpenAI 兼容接口</option>
+                <option value="account" ${settings.ai.provider === 'account' ? 'selected' : ''}>账号额度（激活码）</option>
               </select>
             </label>
             <label class="field">
@@ -84,6 +87,58 @@ export async function renderSettings(root, state) {
           </div>
           <div id="model-list" class="tag-row"></div>
           <p class="faint small" style="margin-top:10px" id="gateway-note">${settings.gateway.hasKey ? '已检测到网关密钥，可直接使用。' : '未检测到网关密钥（~/.dsh/openai-gateway/api-key）。'}</p>
+        </section>
+
+        <section class="settings-section" id="account">
+          <h2>账号</h2>
+          <p class="desc">登录后在线 AI 从这里扣额度，「AI 接入」里的地址和密钥都不用填。不登录也能用全部几何功能。</p>
+
+          <div id="account-state" class="account-state">
+            <span class="faint small">正在读取…</span>
+          </div>
+
+          <div id="auth-panel" style="margin-top:16px">
+            <div style="display:flex;gap:8px;margin-bottom:14px">
+              <button class="btn sm" type="button" id="tab-login" data-mode="login">登录</button>
+              <button class="btn sm" type="button" id="tab-register" data-mode="register">注册</button>
+            </div>
+
+            <div id="auth-form" autocomplete="off">
+              <label class="field">
+                <span class="field-label">邮箱</span>
+                <input class="input mono" name="email" type="email" placeholder="you@example.com" required autocomplete="email">
+              </label>
+              <label class="field">
+                <span class="field-label" id="password-label">密码 <span class="field-hint">至少 8 位</span></span>
+                <input class="input mono" name="password" type="password" placeholder="••••••••" autocomplete="current-password">
+              </label>
+              <div id="code-field" hidden>
+                <label class="field">
+                  <span class="field-label">邮箱验证码 <span class="field-hint">注册需要验证邮箱</span></span>
+                  <div class="btn-row">
+                    <input class="input mono" name="code" inputmode="numeric" maxlength="6" placeholder="6 位数字" style="flex:1">
+                    <button class="btn sm" type="button" id="send-code">获取验证码</button>
+                  </div>
+                </label>
+              </div>
+              <label class="check" id="agree-field" style="margin-top:12px">
+                <input type="checkbox" id="agree-terms">
+                我已阅读并同意<a href="https://archaistudio.cn/terms" target="_blank" rel="noopener">服务条款与隐私说明</a>
+              </label>
+              <div class="btn-row" style="margin-top:16px">
+                <button class="btn primary" type="button" id="auth-submit">登录</button>
+                <span class="faint small" id="auth-msg"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-top:14px">
+            <button class="btn" type="button" id="logout-btn" hidden>退出登录</button>
+          </div>
+
+          <p class="faint small" style="margin-top:14px">
+            额度用完后 AI 会停下并提示充值；分区、体块、导出这些几何功能不受影响。
+          </p>
         </section>
 
         <section class="settings-section" id="style">
@@ -146,6 +201,161 @@ export async function renderSettings(root, state) {
         </section>
       </form>
     </div>`;
+
+  // ---- 账号：注册 / 登录 / 退出 ----
+  (() => {
+    const stateBox = $('#account-state');
+    const panel = $('#auth-panel');
+    const form = $('#auth-form');
+    const logoutBtn = $('#logout-btn');
+    const msg = $('#auth-msg');
+    const codeField = $('#code-field');
+    const submitBtn = $('#auth-submit');
+    const tabLogin = $('#tab-login');
+    const tabRegister = $('#tab-register');
+    if (!stateBox || !form) return;
+
+    let mode = 'login';
+
+    const say = (text, kind) => {
+      if (!msg) return;
+      msg.textContent = text || '';
+      msg.style.color = kind === 'error' ? 'var(--accent)' : 'var(--muted)';
+    };
+
+    const setMode = (next) => {
+      mode = next;
+      const isReg = mode === 'register';
+      if (codeField) codeField.hidden = !isReg;
+      const agree = $('#agree-field');
+      if (agree) agree.hidden = !isReg;
+      if (submitBtn) submitBtn.textContent = isReg ? '注册并登录' : '登录';
+      if (tabLogin) tabLogin.classList.toggle('primary', !isReg);
+      if (tabRegister) tabRegister.classList.toggle('primary', isReg);
+      const pw = form.querySelector('input[name="password"]');
+      if (pw) pw.setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
+      say('');
+    };
+
+    const renderState = (me) => {
+      const signedIn = me && me.ready;
+      if (!signedIn) {
+        const why = me && me.reason && me.reason !== '未登录' && me.reason !== '未激活' ? ' · ' + esc(me.reason) : '';
+        stateBox.innerHTML = `<span class="faint small">未登录${why}</span>`;
+        if (panel) panel.hidden = false;
+        if (logoutBtn) logoutBtn.hidden = true;
+        return;
+      }
+      const used = me.dailyUsed != null && me.dailyCap ? ` · 今日已用 ${me.dailyUsed}/${me.dailyCap}` : '';
+      stateBox.innerHTML = `
+        <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:baseline">
+          <span><b style="font-size:22px">${Number(me.balance || 0)}</b> <span class="faint small">剩余额度</span></span>
+          <span class="faint small">${esc(me.email || me.plan || '')}${used}</span>
+          ${me.status && me.status !== 'active' ? '<span style="color:var(--accent)">账号已冻结</span>' : ''}
+        </div>`;
+      // 已登录就把表单收起来，只留余额和退出
+      if (panel) panel.hidden = true;
+      if (logoutBtn) logoutBtn.hidden = false;
+    };
+
+    // 账号服务没开通时（域名没解析、后端没部署），不显示注册表单 ——
+    // 让用户填半天再看到「连不上」是最差的设计。
+    const checkService = async () => {
+      try {
+        const s = await api.get('/account/service');
+        if (!s.ok) {
+          const sec = $('#account');
+          // 顶部描述也得改：这时候还说「登录后…」是自相矛盾
+          const desc = sec?.querySelector('p.desc');
+          if (desc) {
+            desc.textContent = '在线账号暂未开放。现在可以在上面的「AI 接入」里填自己的 API Key，功能完全一样。';
+          }
+          const box = $('#auth-panel');
+          if (box) {
+            box.innerHTML = '<div class="faint small" style="line-height:1.9">'
+              + 'DeepSeek、Kimi、Ollama 都支持，填法见上面的「AI 接入」。'
+              + '用自己的 Key 不经过我们的服务器，额度和数据都在你自己手里。'
+              + '</div>';
+          }
+          if (stateBox) stateBox.hidden = true;
+          if (logoutBtn) logoutBtn.hidden = true;
+          return false;
+        }
+        return true;
+      } catch {
+        return true;   // 探测本身失败就当可用，不挡住正常流程
+      }
+    };
+
+    const refresh = async () => {
+      try { renderState(await api.get('/account/me')); }
+      catch { renderState(null); }
+    };
+
+    tabLogin?.addEventListener('click', () => setMode('login'));
+    tabRegister?.addEventListener('click', () => setMode('register'));
+
+    // 注册：先发验证码，再提交邮箱 + 密码 + 验证码
+    $('#send-code')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const email = String(form.querySelector('input[name="email"]')?.value || '').trim();
+      if (!email) { say('请先填邮箱', 'error'); return; }
+      const restore = busy(btn, '发送中…');
+      try {
+        await api.post('/account/send-code', { email });
+        say('验证码已发出，10 分钟内有效', 'ok');
+      } catch (err) {
+        say(err.message, 'error');
+      } finally {
+        restore();
+      }
+    });
+
+    submitBtn?.addEventListener('click', async () => {
+      const val = (name) => String(form.querySelector(`input[name="${name}"]`)?.value || '').trim();
+      const email = val('email');
+      const password = val('password');
+      const code = val('code');
+      if (!email) { say('请填邮箱', 'error'); return; }
+      if (!password) { say('请填密码', 'error'); return; }
+      if (mode === 'register' && !code) { say('请填邮箱验证码', 'error'); return; }
+      if (mode === 'register') {
+        const agreed = form.querySelector('#agree-terms');
+        if (!agreed || !agreed.checked) { say('请先阅读并同意服务条款', 'error'); return; }
+      }
+
+      const restore = busy(submitBtn, mode === 'register' ? '注册中…' : '登录中…');
+      try {
+        const r = mode === 'register'
+          ? await api.post('/account/register', { email, password, code })
+          : await api.post('/account/login', { email, password });
+        say(mode === 'register' ? '注册成功，已登录' : '登录成功', 'ok');
+        form.querySelectorAll('input').forEach((el) => { el.value = ''; });
+        renderState(r);
+        toast(mode === 'register' ? '账号已创建' : '已登录');
+      } catch (err) {
+        say(err.message, 'error');
+      } finally {
+        restore();
+      }
+    });
+
+    logoutBtn?.addEventListener('click', async () => {
+      const restore = busy(logoutBtn, '处理中…');
+      try {
+        await api.post('/account/logout', {});
+        say('已退出登录', 'ok');
+        await refresh();
+      } catch (err) {
+        say(err.message, 'error');
+      } finally {
+        restore();
+      }
+    });
+
+    setMode('login');
+    checkService().then((ok) => { if (ok) refresh(); });
+  })();
 
   // 应用内更新：只检查、给出下载链接，不自动安装。
   (() => {

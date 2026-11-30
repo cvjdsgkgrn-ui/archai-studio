@@ -20,6 +20,14 @@ const DEFAULTS = {
     useGatewayKey: false,
     model: '',
   },
+  // 账号模式：用激活码换来的额度调在线服务。baseUrl 固定，不给用户改 ——
+  // 用户改了就绕过了计费，那是我们自己的损失。
+  account: {
+    baseUrl: 'https://api.archaistudio.cn/v1',
+    token: '',
+    plan: '',
+    activatedAt: '',
+  },
   ui: {
     theme: 'auto',
     density: 'comfortable',
@@ -107,6 +115,13 @@ export function getApiKey() {
   return typeof secrets.apiKey === 'string' ? secrets.apiKey.trim() : '';
 }
 
+// 账号模式的令牌：环境变量优先（便于测试），其次 secrets.json。
+export function getAccountToken() {
+  if (process.env.ARCHAI_ACCOUNT_TOKEN) return process.env.ARCHAI_ACCOUNT_TOKEN.trim();
+  const secrets = readJson(paths.secrets, {});
+  return typeof secrets.accountToken === 'string' ? secrets.accountToken.trim() : '';
+}
+
 export function getGatewayKey() {
   const env = String(process.env.DSH_OPENAI_GATEWAY_API_KEY || '').trim();
   if (env) return env;
@@ -133,7 +148,7 @@ export function updateSettings(patch) {
     for (const key of ['provider', 'baseUrl', 'model', 'temperature', 'timeoutMs', 'maxTokens']) {
       if (ai[key] !== undefined) allowed.ai[key] = ai[key];
     }
-    if (allowed.ai.provider && !['mock', 'openai'].includes(allowed.ai.provider)) {
+    if (allowed.ai.provider && !['mock', 'openai', 'account'].includes(allowed.ai.provider)) {
       allowed.ai.provider = current.ai.provider;
     }
     if (allowed.ai.baseUrl !== undefined) allowed.ai.baseUrl = asString(allowed.ai.baseUrl, current.ai.baseUrl) || current.ai.baseUrl;
@@ -157,6 +172,15 @@ export function updateSettings(patch) {
     if (allowed.gateway.baseUrl !== undefined) allowed.gateway.baseUrl = asString(allowed.gateway.baseUrl, current.gateway.baseUrl) || current.gateway.baseUrl;
     if (allowed.gateway.model !== undefined) allowed.gateway.model = asString(allowed.gateway.model, current.gateway.model, 120);
   }
+  if (isPlainObject(patch.account)) {
+    allowed.account = {};
+    // 允许改 baseUrl 是为了自测与私有部署；正式包里前端不给这个输入框。
+    if (patch.account.baseUrl !== undefined) {
+      allowed.account.baseUrl = asString(patch.account.baseUrl, current.account.baseUrl) || current.account.baseUrl;
+    }
+    if (patch.account.plan !== undefined) allowed.account.plan = asString(patch.account.plan, '', 40);
+    if (patch.account.activatedAt !== undefined) allowed.account.activatedAt = asString(patch.account.activatedAt, '', 40);
+  }
   if (isPlainObject(patch.ui)) {
     allowed.ui = {};
     for (const key of ['theme', 'density', 'showGrid']) {
@@ -174,9 +198,27 @@ export function updateSettings(patch) {
     }
   }
 
+  // account.token 属于凭据，不写进 settings.json，先剔掉再合并
+  if (isPlainObject(allowed.account) && Object.hasOwn(allowed.account, 'token')) {
+    delete allowed.account.token;
+  }
+
   const next = merge(current, allowed);
   writeJson(paths.settings, next, 0o600);
   cache = next;
+
+  // 账号 token 也进 secrets.json：它不是配置，是凭据。
+  if (isPlainObject(patch.account) && Object.hasOwn(patch.account, 'token')) {
+    const value = patch.account.token;
+    const secrets = readJson(paths.secrets, {});
+    if (value === null || value === '') {
+      delete secrets.accountToken;
+      writeJson(paths.secrets, secrets, 0o600);
+    } else if (typeof value === 'string' && value.trim()) {
+      secrets.accountToken = value.trim();
+      writeJson(paths.secrets, secrets, 0o600);
+    }
+  }
 
   // 只有明确传入新的非占位字符串才改写密钥；传 null 表示清除。
   if (isPlainObject(patch.ai) && Object.hasOwn(patch.ai, 'apiKey')) {
@@ -200,6 +242,7 @@ export function getPublicSettings() {
   return {
     ai: { ...aiPublic, hasKey: Boolean(getApiKey()) },
     gateway: { ...s.gateway, hasKey: Boolean(getGatewayKey()) },
+    account: { ...s.account, hasToken: Boolean(getAccountToken()), baseUrl: s.account?.baseUrl || '' },
     ui: s.ui,
     style: s.style,
   };

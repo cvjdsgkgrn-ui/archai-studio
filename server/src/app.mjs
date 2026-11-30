@@ -71,8 +71,11 @@ export function createApp() {
       }
       await serveStatic(req, res, url.pathname);
     } catch (err) {
-      const status = err instanceof HttpError ? err.status : 500;
-      const message = err instanceof HttpError ? err.message : '服务器内部错误';
+      // AiError 带 status（402 额度不足、429 限流、401 令牌失效），
+      // 只认 HttpError 会把这些全变成 500，前端就没法给针对性提示。
+      const known = err instanceof HttpError || (typeof err?.status === 'number' && err.status >= 400 && err.status < 600);
+      const status = err instanceof HttpError ? err.status : (known ? err.status : 500);
+      const message = known ? err.message : '服务器内部错误';
       if (!(err instanceof HttpError)) console.error('[error]', err);
       if (res.headersSent) {
         res.destroy();

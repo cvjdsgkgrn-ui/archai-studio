@@ -1,8 +1,11 @@
 // API v1 路由表：这里只做参数校验和调用服务，业务逻辑留在 services/。
 import { config } from './config.mjs';
-import { readBody, readJson, sendFile, downloadResponse, rawResponse, HttpError } from './http.mjs';
+import { readBody, readJson, sendFile, downloadResponse, rawResponse, HttpError, badRequest } from './http.mjs';
+import { createHash } from 'node:crypto';
+import os from 'node:os';
 import { Router, intParam } from './router.mjs';
-import { getPublicSettings, updateSettings } from './services/settings.mjs';
+import { getPublicSettings, getSettings, updateSettings } from './services/settings.mjs';
+import { resolveAiConfig } from './ai.mjs';
 import { aiStatus, testConnection, listGatewayModels } from './ai.mjs';
 import {
   listProjects, createProject, getProject, updateProject, deleteProject, projectOverview,
@@ -467,6 +470,147 @@ export function buildRouter(meta) {
   r.delete('/api/v1/memoranda/:id', (ctx) => removeMemo(intParam(ctx.params.id)));
   // Agent：模型决定调哪个工具，工具全在服务端确定性执行。
   r.get('/api/v1/agent/tools', () => ({ tools: toolSpecs(), skill: skillInfo() }));
+  // ---------- 账号：注册 / 登录 / 退出 ----------
+  // 密码只存 scrypt 哈希；注册要邮箱验证码；同 IP 限流，挡批量注册。
+  r.post('/api/v1/account/send-code', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw badRequest('邮箱格式不对');
+
+    const settings = getSettings();
+    const baseUrl = String(settings.account?.baseUrl || '').replace(/\/+$/, '');
+    if (!baseUrl) throw new HttpError(500, '未配置账号服务地址', 'not_configured');
+
+    let res;
+    try {
+      res = await fetch(baseUrl + '/account/send-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (err) {
+      throw new HttpError(502, '连不上账号服务：' + err.message, 'network');
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new HttpError(res.status, (data && data.error && data.error.message) || '发送失败', 'send_code_failed');
+    return { ok: true, ...(data && data.devCode ? { devCode: data.devCode } : {}) };
+  });
+
+  r.post('/api/v1/account/register', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const code = String(body.code || '').trim();
+    if (!email || !password || !code) throw badRequest('邮箱、密码、验证码都要填');
+
+    const settings = getSettings();
+    const baseUrl = String(settings.account?.baseUrl || '').replace(/\/+$/, '');
+    if (!baseUrl) throw new HttpError(500, '未配置账号服务地址', 'not_configured');
+
+    let res;
+    try {
+      res = await fetch(baseUrl + '/account/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, code }),
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch (err) {
+      throw new HttpError(502, '连不上账号服务：' + err.message, 'network');
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new HttpError(res.status, (data && data.error && data.error.message) || '注册失败', (data && data.error && data.error.code) || 'register_failed');
+    }
+    if (!data || !data.token) throw new HttpError(502, '账号服务没有返回令牌', 'bad_response');
+
+    updateSettings({
+      ai: { provider: 'account' },
+      account: { token: data.token, plan: data.plan || 'free', activatedAt: new Date().toISOString() },
+    });
+    return { ready: true, email, balance: data.balance || 0, plan: data.plan || 'free', status: 'active' };
+  });
+
+  r.post('/api/v1/account/login', async (ctx) => {
+    const body = await readJson(ctx.req, config.jsonLimit);
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    if (!email || !password) throw badRequest('邮箱和密码都要填');
+
+    const settings = getSettings();
+    const baseUrl = String(settings.account?.baseUrl || '').replace(/\/+$/, '');
+    if (!baseUrl) throw new HttpError(500, '未配置账号服务地址', 'not_configured');
+
+    let res;
+    try {
+      res = await fetch(baseUrl + '/account/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch (err) {
+      throw new HttpError(502, '连不上账号服务：' + err.message, 'network');
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new HttpError(res.status, (data && data.error && data.error.message) || '登录失败', (data && data.error && data.error.code) || 'login_failed');
+    }
+    if (!data || !data.token) throw new HttpError(502, '账号服务没有返回令牌', 'bad_response');
+
+    updateSettings({
+      ai: { provider: 'account' },
+      account: { token: data.token, plan: data.plan || '', activatedAt: new Date().toISOString() },
+    });
+    return { ready: true, email, balance: data.balance || 0, plan: data.plan || '', status: data.status || 'active' };
+  });
+
+  // 账号服务是否已开通：域名没解析时，页面不该显示可用的注册表单。
+  // 结果缓存 5 分钟，避免每次开设置页都去探测。
+  let accountProbe = { at: 0, ok: false, reason: '' };
+  r.get('/api/v1/account/service', async () => {
+    if (Date.now() - accountProbe.at < 5 * 60_000) return accountProbe;
+
+    const settings = getSettings();
+    const baseUrl = String(settings.account?.baseUrl || '').replace(/\/+$/, '');
+    if (!baseUrl) {
+      accountProbe = { at: Date.now(), ok: false, reason: '未配置账号服务地址' };
+      return accountProbe;
+    }
+    try {
+      const res = await fetch(baseUrl + '/terms', { signal: AbortSignal.timeout(6000) });
+      accountProbe = res.ok
+        ? { at: Date.now(), ok: true, reason: '' }
+        : { at: Date.now(), ok: false, reason: '账号服务返回 ' + res.status };
+    } catch {
+      accountProbe = { at: Date.now(), ok: false, reason: '账号服务暂未开放' };
+    }
+    return accountProbe;
+  });
+
+  r.get('/api/v1/account/me', async () => {
+    const cfg = resolveAiConfig();
+    if (cfg.provider !== 'account' || !cfg.apiKey) return { ready: false, reason: '未激活' };
+    try {
+      const res = await fetch(cfg.baseUrl + '/account/me', {
+        headers: { Authorization: 'Bearer ' + cfg.apiKey },
+        signal: AbortSignal.timeout(10000),
+      });
+      const d = await res.json().catch(() => null);
+      if (!res.ok) return { ready: false, reason: (d && d.error && d.error.message) || 'HTTP ' + res.status };
+      return Object.assign({ ready: true }, d);
+    } catch (err) {
+      return { ready: false, reason: '连不上账号服务：' + err.message };
+    }
+  });
+
+  // 退出账号：清 token，回到离线模式
+  r.post('/api/v1/account/logout', () => {
+    updateSettings({ ai: { provider: 'mock' }, account: { token: null, plan: '', activatedAt: '' } });
+    return { ok: true };
+  });
+
   // 应用内更新：只查不装。
   r.get('/api/v1/update/check', () => checkUpdate(meta.version || '0'));
 

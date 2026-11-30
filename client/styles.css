@@ -237,6 +237,9 @@ svg { display: block; }
   transition: background .15s, border-color .15s, color .15s, transform .1s;
 }
 .btn:hover { background: var(--surface-2); }
+/* .btn 设了 display，会盖掉浏览器默认的 [hidden] { display: none }。
+   这条兜底让 hidden 属性真正生效，省得每处都单独排查。 */
+.btn[hidden], [hidden] { display: none !important; }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: .5; cursor: not-allowed; transform: none; }
 .btn svg { width: 15px; height: 15px; flex: none; }
