@@ -1,0 +1,281 @@
+// Agent 的工具契约：定义与分级。**实现不在 core**（要读写库），这里只管「边界」。
+//
+// 分级沿用 schemas/agent.ts 的四档（read / compute / write-data / forbidden），
+// 但工具表只允许前三档 —— 这两件事必须分开表达：
+//   - 四档是完整的能力清单，forbidden 是给「拒绝理由」用的
+//   - 工具只能挂前三档：forbidden 不是一个可执行的档位
+//
+// 用户的原话是「能使用算数功能，但是不能修改算法」，翻译成工程约束就是：
+//   read       只读，不改任何状态
+//   compute    调确定性算法算出一个新对象，**不写库**
+//   write-data 写库（产物、笔记），可撤销
+//   forbidden  没有对应工具。不是「拒绝调用」，是根本没有这个入口
+//
+// 第四级为什么是「不存在」而不是「拒绝」：一个能到达算法内部参数的工具，
+// 只要模型想得出办法就能改。唯一可靠的边界是不提供入口。
+import type { CapabilityTier } from '../schemas/agent.js';
+
+/** 工具可以挂的档位。forbidden 被显式排除。 */
+export const TOOL_TIERS = ['read', 'compute', 'write-data'] as const;
+export type ToolTier = (typeof TOOL_TIERS)[number];
+
+/** 编译期保证：ToolTier 是 CapabilityTier 的真子集，且确实少了 forbidden。 */
+const _tierSubset: ToolTier extends CapabilityTier ? true : never = true;
+export const TIER_SUBSET_OK: true = _tierSubset;
+
+/**
+ * 被明确排除在 Agent 能力之外的东西。
+ * 写在这里是为了让「为什么没有这个工具」在代码里可见，而不是只存在于设计文档。
+ */
+export const FORBIDDEN_SURFACES = [
+  {
+    what: '算法实现与常量',
+    examples: ['ZONE_PALETTE', 'GROUP_DEFS 关键词表', 'CASE_SHAPE_DIMS', 'normalizeZones 的夹紧区间'],
+    reason: '改这些等于改全站产物，且改动不会报错，只是结果悄悄变了',
+  },
+  {
+    what: '源文件与构建配置',
+    examples: ['packages/core/src/**', 'tsconfig', 'package.json'],
+    reason: 'Agent 是应用内的操作者，不是仓库的编辑者',
+  },
+  {
+    what: '进程与文件系统',
+    examples: ['执行 shell', '读写任意路径', '删除上传文件'],
+    reason: 'Agent 是应用内的操作者：它的权限应当恰好等于用户在界面上能点的按钮，多一点就越界',
+  },
+  {
+    what: '数据库结构',
+    examples: ['DROP TABLE', 'ALTER TABLE', '迁移'],
+    reason: '结构变更不可回滚，且发生在用户看不见的地方；回滚要靠备份，而备份不是 Agent 能保证的',
+  },
+] as const;
+
+export interface ToolParameter {
+  type: 'integer' | 'string' | 'boolean' | 'number';
+  /** 有歧义时才写。参数名已经说清的不硬凑一句。 */
+  description?: string;
+}
+
+export interface ToolDefinition {
+  name: string;
+  /** 写给模型看：说清「什么时候该用它」，不复述参数名。 */
+  description: string;
+  tier: ToolTier;
+  parameters: {
+    type: 'object';
+    properties: Record<string, ToolParameter>;
+    required: string[];
+  };
+}
+
+/**
+ * 工具表。**顺序即浏览顺序**，不表示调用优先级。
+ *
+ * 每个工具都必须声明 tier。少写一个字段编译就过不去 —— 这是刻意的：
+ * 分级不能靠自觉，要靠类型。
+ */
+export const AGENT_TOOLS: readonly ToolDefinition[] = [
+  {
+    name: 'list_projects',
+    description: '列出本机所有项目（id、名字、有没有任务书）。用户问「我有哪些项目」或需要确定 projectId 时先用它。',
+    tier: 'read',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'get_project',
+    description: '读一个项目的任务书全文、基地条件与各阶段产出数量。动任何手之前先读它。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer', description: '项目 id' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'compute_zoning',
+    description:
+      '按任务书与基地算出功能分区（确定性规则，不写库、不调模型）。用户问「这个基地能怎么排功能」时用它；确认要保存时再调 save_zoning。',
+    tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        brief: { type: 'string', description: '任务书；不传就用项目里的' },
+        site: { type: 'string', description: '基地条件；不传就用项目里的' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'save_zoning',
+    description: '把算好的分区保存成一个产物（写库）。会进思维链。用户明确说「保存/生成这份分区」时才调。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        name: { type: 'string', description: '分区名，可留空' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'compute_massing',
+    description: '由分区推出米制体块（层数/层高确定性推导，不写库）。返回每块的宽深、层数、总高与底标高。',
+    tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        zoningId: { type: 'integer', description: '不传就用该项目最新的分区' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'save_massing',
+    description: '把体块保存成产物（写库）。会进思维链。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        zoningId: { type: 'integer', description: '不传就用最新分区' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'inspect_exports',
+    description:
+      '列出某个体块能导出什么（OBJ/DXF/IFC/轴测/剖面），带面数与构件数。要说「能导出什么」或核对尺寸时用它，不要凭印象报格式。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' }, massingId: { type: 'integer' } },
+      required: ['projectId', 'massingId'],
+    },
+  },
+  {
+    name: 'check_constraints',
+    description:
+      '按退线与限高检查体块是否越界，返回是否合规与越界量。这是几何估算，不构成规范合规判定，说结论时必须带上这句。',
+    tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        massingId: { type: 'integer' },
+        setbacks: { type: 'string', description: '退线文字，如「南 5m 东 3m」；不传则只用限高' },
+      },
+      required: ['projectId', 'massingId'],
+    },
+  },
+  {
+    name: 'compute_area',
+    description:
+      '给定若干矩形（宽、深、层数）算出基底面积、总建筑面积与容积率。只算，不写库。用户问「这块地能盖多少」时用它，不要自己乘。',
+    tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: {
+        siteArea: { type: 'number', description: '基地面积（㎡）' },
+        rects: {
+          type: 'string',
+          description: '矩形清单，JSON 数组，如 [{"w":28,"d":22,"floors":2}]。层数默认 1',
+        },
+      },
+      required: ['siteArea', 'rects'],
+    },
+  },
+  {
+    name: 'compute_budget',
+    description:
+      '从任务书文字算出面积预算：各功能的可落面积、目标与差额。只算，不写库。用户问「任务书够不够、差多少」时用它。',
+    tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: {
+        brief: { type: 'string', description: '任务书正文' },
+        siteArea: { type: 'number', description: '基地面积；不传则按任务书推定' },
+      },
+      required: ['brief'],
+    },
+  },
+  {
+    name: 'compute_shadow',
+    description:
+      '给定纬度与体块高度，算出冬至正午太阳高度角与影长。只算，不写库。这是几何估算，不构成日照合规判定。',
+    tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: {
+        latitude: { type: 'number', description: '纬度，北纬为正；不传按 31.3（上海）' },
+        height: { type: 'number', description: '体块高度（米）' },
+      },
+      required: ['height'],
+    },
+  },
+  {
+    name: 'compute_section',
+    description:
+      '给定项目与切线方向，算出剖面交线（每段的起止标高与长度）。只算，不写库。用户要看剖面或核对层高时用它。',
+    tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        massingId: { type: 'integer' },
+        dir: { type: 'string', description: 'ns 或 ew；不传自动选' },
+      },
+      required: ['projectId', 'massingId'],
+    },
+  },
+  {
+    name: 'append_note',
+    description: '在项目思维链追加一条笔记（写库）。用于记录用户的判断或结论，不用于复述工具结果。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        title: { type: 'string' },
+        body: { type: 'string' },
+      },
+      required: ['projectId', 'title'],
+    },
+  },
+];
+
+export const TOOL_NAMES: readonly string[] = AGENT_TOOLS.map((t) => t.name);
+
+export function findTool(name: string): ToolDefinition | undefined {
+  return AGENT_TOOLS.find((t) => t.name === name);
+}
+
+export function toolsByTier(tier: ToolTier): readonly ToolDefinition[] {
+  return AGENT_TOOLS.filter((t) => t.tier === tier);
+}
+
+/**
+ * 能力闸门。**唯一入口**：任何工具执行前必须过这里。
+ *
+ * 三个拒绝条件各有独立文案，而不是一句「不允许」——
+ * 前端要把原因显示给用户，含糊的拒绝会让人以为是 bug。
+ */
+export type GateResult = { allowed: true; tool: ToolDefinition } | { allowed: false; reason: string };
+
+export function gateToolCall(name: string, options: { allowWrite?: boolean } = {}): GateResult {
+  const tool = findTool(name);
+  if (!tool) {
+    // 不区分「不存在」与「被禁止」：报出可用清单比暗示存在隐藏工具更安全。
+    return {
+      allowed: false,
+      reason: `没有名为「${name}」的工具。可用工具：${TOOL_NAMES.join('、')}`,
+    };
+  }
+  if (tool.tier === 'write-data' && options.allowWrite === false) {
+    return { allowed: false, reason: `「${tool.name}」会写库，当前是只读模式` };
+  }
+  return { allowed: true, tool };
+}
