@@ -1,0 +1,288 @@
+{
+ "parseSite": {
+  "area": 4800,
+  "depth": 60,
+  "features": [],
+  "hasGreen": false,
+  "hasWater": false,
+  "north": "up",
+  "raw": "",
+  "setbacks": null,
+  "setbacksInvalid": false,
+  "street": "south",
+  "vertical": null,
+  "width": 80
+ },
+ "planZones": {
+  "analysis": "面积预算：基地 60×40 m（2400 m²），室外檐下广场 360 m²，可建基底 2040 m²；总建面 3500 m²（硬约束）：地下 0 + 地上功能 1520 + 未分配 1980 = 3500；地上 3500 m² 对四层可建容量 8160 m²（可建基底 2040 × 4 层），容量不是瓶颈；按半地下错层，剧场/舞台可落到半地下层；半地下判定：楼面在 -1.7–-1.13 m 之间按半地下（净高 3.4 m、埋深 1/3–1/2），更低的算地下；非机动车约 386 位（内部 123 + 外部 263），需 579–694.8 ㎡；地面开放空间只有 360㎡，放不下 694.8㎡；需贴地棚架、半地下外露部分或另找场地；人防可能占用 70–350 ㎡，需按当地要求确认。",
+  "budget": {
+   "aboveGroundAchieved": 1520,
+   "aboveGroundTarget": 3500,
+   "basement": {
+    "equipmentGfa": null,
+    "garageGfa": null,
+    "splitLevel": true,
+    "totalGfa": 0
+   },
+   "basementGfa": 0,
+   "capacityGapGfa": -4660,
+   "capacityGfa": 8160,
+   "demandFootprint": 1520,
+   "hardConstraintMet": true,
+   "items": [
+    {
+     "achievedGfa": 620,
+     "anchor": false,
+     "drawnFootprint": 620,
+     "floors": 1,
+     "gapFootprint": 0,
+     "label": "观众厅",
+     "meetsMinimum": true,
+     "rangeFootprint": [
+      620,
+      620
+     ],
+     "seats": 0,
+     "targetFootprint": 620,
+     "targetGfa": 620
+    },
+    {
+     "achievedGfa": 320,
+     "anchor": false,
+     "drawnFootprint": 320,
+     "floors": 1,
+     "gapFootprint": 0,
+     "label": "门厅",
+     "meetsMinimum": true,
+     "rangeFootprint": [
+      320,
+      320
+     ],
+     "seats": 0,
+     "targetFootprint": 320,
+     "targetGfa": 320
+    },
+    {
+     "achievedGfa": 400,
+     "anchor": false,
+     "drawnFootprint": 400,
+     "floors": 1,
+     "gapFootprint": 0,
+     "label": "主舞台",
+     "meetsMinimum": true,
+     "rangeFootprint": [
+      400,
+      400
+     ],
+     "seats": 0,
+     "targetFootprint": 400,
+     "targetGfa": 400
+    },
+    {
+     "achievedGfa": 180,
+     "anchor": false,
+     "drawnFootprint": 180,
+     "floors": 1,
+     "gapFootprint": 0,
+     "label": "后台",
+     "meetsMinimum": true,
+     "rangeFootprint": [
+      180,
+      180
+     ],
+     "seats": 0,
+     "targetFootprint": 180,
+     "targetGfa": 180
+    }
+   ],
+   "overrunGfa": 0,
+   "services": {
+    "bikes": {
+     "area": {
+      "max": 694.8,
+      "min": 579
+     },
+     "external": 263,
+     "internal": 123,
+     "note": "按上海 DG/TJ 08-7-2014 表 5.2.6 内部 3.5 + 外部 7.5 位/100㎡；单车位 1.5–1.8㎡ 为经验值",
+     "ok": true,
+     "rate": {
+      "external": 7.5,
+      "internal": 3.5
+     },
+     "slots": 386,
+     "totalGfa": 3500
+    },
+    "defense": {
+     "aboveGroundGfa": 3500,
+     "max": 350,
+     "min": 70,
+     "note": "按地上建筑面积的 2–10% 粗估；实际比例与是否易地建设由当地人防部门核定，本模型不画进几何",
+     "ok": true,
+     "ratio": {
+      "max": 0.1,
+      "min": 0.02
+     }
+    },
+    "humanOnly": [
+     "人防配建比例与易地建设条件：由当地人防部门按项目性质核定，任务书通常不写。",
+     "非机动车位的最终数量与位置：地方配建标准 + 现场可用场地共同决定。",
+     "机动车坡道的形式与位置：依赖总图开口与市政道路条件。",
+     "装卸车位与货车通行：依赖商业/后勤流线。"
+    ],
+    "messages": [
+     "非机动车约 386 位（内部 123 + 外部 263），需 579–694.8 ㎡",
+     "地面开放空间只有 360㎡，放不下 694.8㎡；需贴地棚架、半地下外露部分或另找场地",
+     "人防可能占用 70–350 ㎡，需按当地要求确认"
+    ],
+    "ramp": {
+     "needed": false,
+     "note": ""
+    },
+    "zone": {
+     "allocated": 252,
+     "available": 360,
+     "fits": false,
+     "needed": 694.8,
+     "note": "地面开放空间只有 360㎡，放不下 694.8㎡；需贴地棚架、半地下外露部分或另找场地",
+     "ok": true
+    }
+   },
+   "totalGfaRequired": 3500,
+   "unassignedGfa": 1980
+  },
+  "constraints": {
+   "conflicts": [],
+   "ok": true,
+   "rect": {
+    "area": 2400,
+    "d": 40,
+    "w": 60,
+    "x": 0,
+    "y": 0
+   },
+   "setbacks": null
+  },
+  "info": {
+   "area": 2400,
+   "depth": 40,
+   "features": [],
+   "hasGreen": false,
+   "hasWater": false,
+   "north": "up",
+   "raw": "[object Object]",
+   "setbacks": null,
+   "setbacksInvalid": false,
+   "street": "south",
+   "vertical": null,
+   "width": 60
+  },
+  "zones": [
+   {
+    "area": 108,
+    "color": "#e6d9b4",
+    "floors": 0,
+    "h": 15,
+    "id": "entry",
+    "kind": "plaza",
+    "label": "入口广场",
+    "note": "按面积预算落位",
+    "w": 30,
+    "x": 70,
+    "y": 85
+   },
+   {
+    "area": 252,
+    "color": "#ced8c9",
+    "floors": 0,
+    "h": 15,
+    "id": "bike",
+    "kind": "circulation",
+    "label": "非机动车",
+    "note": "约 386 位，占地 252 ㎡（需求 579–694.8 ㎡）",
+    "w": 70,
+    "x": 0,
+    "y": 85
+   },
+   {
+    "area": 620,
+    "color": "#cfd6c7",
+    "floors": 1,
+    "h": 59.626865671641795,
+    "id": "p1",
+    "kind": "volume",
+    "label": "观众厅",
+    "note": "1F，目标占地 620 m²",
+    "w": 43.324989570296204,
+    "weight": {
+     "__t": "undef"
+    },
+    "x": 0,
+    "y": 0
+   },
+   {
+    "area": 320,
+    "color": "#d9cfc0",
+    "floors": 1,
+    "h": 59.626865671641795,
+    "id": "p2",
+    "kind": "support",
+    "label": "门厅",
+    "note": "1F，目标占地 320 m²",
+    "w": 22.36128493950772,
+    "weight": {
+     "__t": "undef"
+    },
+    "x": 43.324989570296204,
+    "y": 0
+   },
+   {
+    "area": 400,
+    "color": "#c9d2d6",
+    "floors": 1,
+    "h": 25.373134328358205,
+    "id": "p3",
+    "kind": "volume",
+    "label": "主舞台",
+    "note": "1F，目标占地 400 m²",
+    "w": 65.68627450980392,
+    "weight": {
+     "__t": "undef"
+    },
+    "x": 0,
+    "y": 59.626865671641795
+   },
+   {
+    "area": 180,
+    "color": "#dcd2bd",
+    "floors": 1,
+    "h": 21.857142857142854,
+    "id": "p4",
+    "kind": "volume",
+    "label": "后台",
+    "note": "1F，目标占地 180 m²",
+    "w": 34.31372549019608,
+    "weight": {
+     "__t": "undef"
+    },
+    "x": 65.68627450980392,
+    "y": 0
+   },
+   {
+    "area": 520,
+    "color": "#c3ccd4",
+    "floors": 0,
+    "h": 63.142857142857146,
+    "id": "unassigned",
+    "kind": "circulation",
+    "label": "未分配面积",
+    "note": "容量富余，尚未指定功能",
+    "w": 34.31372549019608,
+    "weight": 520,
+    "x": 65.68627450980392,
+    "y": 21.857142857142854
+   }
+  ]
+ },
+ "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 700\" role=\"img\" aria-label=\"功能分区\">\n  <defs><pattern id=\"h-volume\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\"><path d=\"M0,6 l6,-6 M-2,2 l6,-6 M2,10 l6,-6\" stroke=\"#6b6b63\" stroke-width=\"0.8\"/></pattern><pattern id=\"h-support\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\"><path d=\"M0,0 l6,6 M0,6 l6,6\" stroke=\"#6b6b63\" stroke-width=\"0.7\"/></pattern><pattern id=\"h-plaza\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\"><circle cx=\"3\" cy=\"3\" r=\"0.9\" fill=\"#6b6b63\"/><circle cx=\"9\" cy=\"7\" r=\"0.9\" fill=\"#6b6b63\"/></pattern><pattern id=\"h-landscape\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\"><path d=\"M0,6 l6,-6 M-2,2 l6,-6 M2,10 l6,-6 M0,0 l6,6\" stroke=\"#5c6b57\" stroke-width=\"0.6\" opacity=\"0.7\"/></pattern></defs>\n  <rect width=\"960\" height=\"700\" fill=\"#f7f4ec\"/>\n  <text x=\"64\" y=\"38\" font-family=\"Songti SC, Noto Serif CJK SC, serif\" font-size=\"22\" fill=\"#1f1f1b\">功能分区</text>\n  <text x=\"64\" y=\"60\" font-family=\"PingFang SC, sans-serif\" font-size=\"11.5\" fill=\"#6a6a60\">红线范围 60 × 40 m　用地 2400 m²　面积预算：基地 60×40 m（2400 m²），室外檐下广场 360 m²，可建基底 2040 m²；总建面 3500 m²（硬约束）：地下 0 + 地上功能 1520 + 未分配 1980 = 3500；地上 3500 m² 对四层可建容量 8160 m²（可建基底 2040 × 4 层），容量不是瓶颈；按半地下错层，剧场/舞台可落到半地下层；半地下判定：楼面在 -1.7–-1.13 m 之间按半地下（净高 3.4 m、埋深 1/3–1/2），更低的算地下；非</text>\n  <g stroke=\"#dcd6c8\" stroke-width=\"0.5\"><line x1=\"216.0\" y1=\"84\" x2=\"216.0\" y2=\"612.0\"/><line x1=\"348.0\" y1=\"84\" x2=\"348.0\" y2=\"612.0\"/><line x1=\"480.0\" y1=\"84\" x2=\"480.0\" y2=\"612.0\"/><line x1=\"612.0\" y1=\"84\" x2=\"612.0\" y2=\"612.0\"/><line x1=\"744.0\" y1=\"84\" x2=\"744.0\" y2=\"612.0\"/><line x1=\"84\" y1=\"216.0\" x2=\"876.0\" y2=\"216.0\"/><line x1=\"84\" y1=\"348.0\" x2=\"876.0\" y2=\"348.0\"/><line x1=\"84\" y1=\"480.0\" x2=\"876.0\" y2=\"480.0\"/></g>\n  <rect x=\"84\" y=\"84\" width=\"792.0\" height=\"528.0\" fill=\"none\" stroke=\"#b0392b\" stroke-width=\"1.2\" stroke-dasharray=\"9 5\"/>\n  <rect x=\"79.0\" y=\"79.0\" width=\"802.0\" height=\"538.0\" fill=\"none\" stroke=\"#b0392b\" stroke-width=\"0.6\" stroke-dasharray=\"3 4\" opacity=\"0.6\"/>\n  <g class=\"zone\">\n      <rect x=\"638.4\" y=\"532.8\" width=\"237.6\" height=\"79.2\" fill=\"#e6d9b4\" stroke=\"#3c3c36\" stroke-width=\"0.8\"/>\n      <rect x=\"638.4\" y=\"532.8\" width=\"237.6\" height=\"79.2\" fill=\"url(#h-plaza)\" opacity=\"0.55\"/>\n      <text x=\"757.2\" y=\"568.4\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-size=\"15\" fill=\"#23231f\">入口广场</text>\n      <text x=\"757.2\" y=\"586.4\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#55554c\">108 m²</text>\n    </g>\n<g class=\"zone\">\n      <rect x=\"84.0\" y=\"532.8\" width=\"554.4\" height=\"79.2\" fill=\"#ced8c9\" stroke=\"#3c3c36\" stroke-width=\"0.8\"/>\n      <rect x=\"84.0\" y=\"532.8\" width=\"554.4\" height=\"79.2\" fill=\"url(#h-circulation)\" opacity=\"0.55\"/>\n      <text x=\"361.2\" y=\"568.4\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-size=\"15\" fill=\"#23231f\">非机动车</text>\n      <text x=\"361.2\" y=\"586.4\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#55554c\">252 m²</text>\n    </g>\n<g class=\"zone\">\n      <rect x=\"84.0\" y=\"84.0\" width=\"343.1\" height=\"314.8\" fill=\"#cfd6c7\" stroke=\"#3c3c36\" stroke-width=\"0.8\"/>\n      <rect x=\"84.0\" y=\"84.0\" width=\"343.1\" height=\"314.8\" fill=\"url(#h-volume)\" opacity=\"0.55\"/>\n      <text x=\"255.6\" y=\"237.4\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-size=\"15\" fill=\"#23231f\">观众厅</text>\n      <text x=\"255.6\" y=\"255.4\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#55554c\">620 m² · 1F</text>\n    </g>\n<g class=\"zone\">\n      <rect x=\"427.1\" y=\"84.0\" width=\"177.1\" height=\"314.8\" fill=\"#d9cfc0\" stroke=\"#3c3c36\" stroke-width=\"0.8\"/>\n      <rect x=\"427.1\" y=\"84.0\" width=\"177.1\" height=\"314.8\" fill=\"url(#h-support)\" opacity=\"0.55\"/>\n      <text x=\"515.7\" y=\"237.4\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-size=\"15\" fill=\"#23231f\">门厅</text>\n      <text x=\"515.7\" y=\"255.4\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#55554c\">320 m² · 1F</text>\n    </g>\n<g class=\"zone\">\n      <rect x=\"84.0\" y=\"398.8\" width=\"520.2\" height=\"134.0\" fill=\"#c9d2d6\" stroke=\"#3c3c36\" stroke-width=\"0.8\"/>\n      <rect x=\"84.0\" y=\"398.8\" width=\"520.2\" height=\"134.0\" fill=\"url(#h-volume)\" opacity=\"0.55\"/>\n      <text x=\"344.1\" y=\"461.8\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-size=\"15\" fill=\"#23231f\">主舞台</text>\n      <text x=\"344.1\" y=\"479.8\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#55554c\">400 m² · 1F</text>\n    </g>\n<g class=\"zone\">\n      <rect x=\"604.2\" y=\"84.0\" width=\"271.8\" height=\"115.4\" fill=\"#dcd2bd\" stroke=\"#3c3c36\" stroke-width=\"0.8\"/>\n      <rect x=\"604.2\" y=\"84.0\" width=\"271.8\" height=\"115.4\" fill=\"url(#h-volume)\" opacity=\"0.55\"/>\n      <text x=\"740.1\" y=\"137.7\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-size=\"15\" fill=\"#23231f\">后台</text>\n      <text x=\"740.1\" y=\"155.7\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#55554c\">180 m² · 1F</text>\n    </g>\n<g class=\"zone\">\n      <rect x=\"604.2\" y=\"199.4\" width=\"271.8\" height=\"333.4\" fill=\"#c3ccd4\" stroke=\"#3c3c36\" stroke-width=\"0.8\"/>\n      <rect x=\"604.2\" y=\"199.4\" width=\"271.8\" height=\"333.4\" fill=\"url(#h-circulation)\" opacity=\"0.55\"/>\n      <text x=\"740.1\" y=\"362.1\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-size=\"15\" fill=\"#23231f\">未分配面积</text>\n      <text x=\"740.1\" y=\"380.1\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#55554c\">520 m²</text>\n    </g>\n  <g transform=\"translate(878,46)\">\n    <path d=\"M0,-18 L7,8 L0,3 L-7,8 Z\" fill=\"#23231f\"/>\n    <text x=\"0\" y=\"22\" text-anchor=\"middle\" font-size=\"10\" fill=\"#23231f\" font-family=\"PingFang SC, sans-serif\">N</text>\n  </g>\n  <g transform=\"translate(64,660)\">\n    <line x1=\"0\" y1=\"0\" x2=\"132.0\" y2=\"0\" stroke=\"#23231f\" stroke-width=\"1.2\"/>\n    <line x1=\"0\" y1=\"-4\" x2=\"0\" y2=\"4\" stroke=\"#23231f\" stroke-width=\"1.2\"/>\n    <line x1=\"132.0\" y1=\"-4\" x2=\"132.0\" y2=\"4\" stroke=\"#23231f\" stroke-width=\"1.2\"/>\n    <text x=\"66.0\" y=\"-8\" text-anchor=\"middle\" font-size=\"10\" fill=\"#23231f\">10 m</text>\n  </g>\n  <g transform=\"translate(64.0,684)\"><rect x=\"0\" y=\"-8\" width=\"10\" height=\"10\" fill=\"#e6d9b4\" stroke=\"#3c3c36\" stroke-width=\"0.5\"/><text x=\"15\" y=\"1\" font-size=\"10\" fill=\"#55554c\" font-family=\"PingFang SC, sans-serif\">入口广场</text></g><g transform=\"translate(182.9,684)\"><rect x=\"0\" y=\"-8\" width=\"10\" height=\"10\" fill=\"#ced8c9\" stroke=\"#3c3c36\" stroke-width=\"0.5\"/><text x=\"15\" y=\"1\" font-size=\"10\" fill=\"#55554c\" font-family=\"PingFang SC, sans-serif\">非机动车</text></g><g transform=\"translate(301.7,684)\"><rect x=\"0\" y=\"-8\" width=\"10\" height=\"10\" fill=\"#cfd6c7\" stroke=\"#3c3c36\" stroke-width=\"0.5\"/><text x=\"15\" y=\"1\" font-size=\"10\" fill=\"#55554c\" font-family=\"PingFang SC, sans-serif\">观众厅</text></g><g transform=\"translate(420.6,684)\"><rect x=\"0\" y=\"-8\" width=\"10\" height=\"10\" fill=\"#d9cfc0\" stroke=\"#3c3c36\" stroke-width=\"0.5\"/><text x=\"15\" y=\"1\" font-size=\"10\" fill=\"#55554c\" font-family=\"PingFang SC, sans-serif\">门厅</text></g><g transform=\"translate(539.4,684)\"><rect x=\"0\" y=\"-8\" width=\"10\" height=\"10\" fill=\"#c9d2d6\" stroke=\"#3c3c36\" stroke-width=\"0.5\"/><text x=\"15\" y=\"1\" font-size=\"10\" fill=\"#55554c\" font-family=\"PingFang SC, sans-serif\">主舞台</text></g><g transform=\"translate(658.3,684)\"><rect x=\"0\" y=\"-8\" width=\"10\" height=\"10\" fill=\"#dcd2bd\" stroke=\"#3c3c36\" stroke-width=\"0.5\"/><text x=\"15\" y=\"1\" font-size=\"10\" fill=\"#55554c\" font-family=\"PingFang SC, sans-serif\">后台</text></g><g transform=\"translate(777.1,684)\"><rect x=\"0\" y=\"-8\" width=\"10\" height=\"10\" fill=\"#c3ccd4\" stroke=\"#3c3c36\" stroke-width=\"0.5\"/><text x=\"15\" y=\"1\" font-size=\"10\" fill=\"#55554c\" font-family=\"PingFang SC, sans-serif\">未分配面积</text></g>\n</svg>"
+}

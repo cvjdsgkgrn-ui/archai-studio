@@ -1,0 +1,171 @@
+{
+ "autoTag": [
+  [
+   {
+    "alt": "",
+    "context": "",
+    "src": "https://x/floor-plan-2f.jpg"
+   },
+   {
+    "confidence": 1,
+    "group_type": "平面图",
+    "reason": "plan（URL）、floor（URL）",
+    "tags": [
+     "平面图"
+    ]
+   }
+  ],
+  [
+   {
+    "alt": "总平面图",
+    "context": "",
+    "src": "https://x/a.jpg"
+   },
+   {
+    "confidence": 1,
+    "group_type": "平面图",
+    "reason": "平面图（alt）、平面（alt）",
+    "tags": [
+     "平面图",
+     "场地图"
+    ]
+   }
+  ],
+  [
+   {
+    "alt": "",
+    "context": "剖透视 内部空间",
+    "src": "https://x/b.jpg"
+   },
+   {
+    "confidence": 0.16666666666666666,
+    "group_type": "空间图",
+    "reason": "内部空间（正文）",
+    "tags": [
+     "空间图"
+    ]
+   }
+  ]
+ ],
+ "extracted": [
+  {
+   "alt": "平面图",
+   "src": "https://x/floor-plan.jpg"
+  },
+  {
+   "alt": "体块",
+   "src": "https://x/model.jpg"
+  },
+  {
+   "alt": "总平面",
+   "src": "https://x/site.jpg"
+  }
+ ],
+ "groups": [
+  {
+   "key": "site",
+   "kw": [
+    "基地",
+    "场地",
+    "区位",
+    "总平面",
+    "总平",
+    "鸟瞰",
+    "航拍",
+    "site",
+    "location",
+    "context",
+    "aerial"
+   ],
+   "label": "场地图",
+   "strong": [
+    "总平面",
+    "鸟瞰",
+    "航拍",
+    "aerial"
+   ]
+  },
+  {
+   "key": "mass",
+   "kw": [
+    "体块",
+    "体量",
+    "造型",
+    "概念",
+    "外观",
+    "massing",
+    "concept",
+    "axonometric",
+    "轴测"
+   ],
+   "label": "体块图",
+   "strong": [
+    "体块",
+    "massing",
+    "axonometric",
+    "轴测"
+   ]
+  },
+  {
+   "key": "plan",
+   "kw": [
+    "平面图",
+    "平面",
+    "首层",
+    "二层",
+    "三层",
+    "布局",
+    "plan",
+    "floor",
+    "layout",
+    "diagram"
+   ],
+   "label": "平面图",
+   "strong": [
+    "平面图",
+    "平面",
+    "plan",
+    "floor"
+   ]
+  },
+  {
+   "key": "space",
+   "kw": [
+    "室内",
+    "内部空间",
+    "中庭",
+    "大厅",
+    "通高",
+    "interior",
+    "atrium",
+    "室内空间"
+   ],
+   "label": "空间图",
+   "strong": []
+  },
+  {
+   "key": "detail",
+   "kw": [
+    "细部",
+    "节点",
+    "材质",
+    "材料",
+    "构造",
+    "detail",
+    "material",
+    "facade",
+    "façade",
+    "construction"
+   ],
+   "label": "细部图",
+   "strong": [
+    "细部",
+    "节点",
+    "材质",
+    "构造",
+    "detail",
+    "material"
+   ]
+  }
+ ]
+}

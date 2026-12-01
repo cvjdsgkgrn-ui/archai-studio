@@ -1,0 +1,74 @@
+{
+ "built": {
+  "cut": {
+   "at": 26.3,
+   "auto": true,
+   "axis": "x",
+   "blocksHit": 2,
+   "direction": "ns"
+  },
+  "direction": "ns",
+  "floating": [],
+  "missed": [
+   {
+    "blockId": "p2",
+    "label": "门厅"
+   },
+   {
+    "blockId": "p4",
+    "label": "后台"
+   }
+  ],
+  "range": {
+   "maxY": 7.5,
+   "minY": -1.5
+  },
+  "sliced": [
+   {
+    "blockId": "p1",
+    "bottom": 0,
+    "floors": 1,
+    "label": "观众厅",
+    "top": 3.6
+   },
+   {
+    "blockId": "p3",
+    "bottom": 0,
+    "floors": 1,
+    "label": "主舞台",
+    "top": 3.6
+   }
+  ],
+  "span": 60,
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 560\" width=\"960\" height=\"560\" role=\"img\" aria-label=\"基准剖面 南北向剖面\">\n<defs>\n<pattern id=\"hatch\" width=\"8\" height=\"8\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\">\n<line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"8\" stroke=\"#3a3a33\" stroke-width=\"0.8\"/>\n</pattern>\n</defs>\n<rect x=\"0\" y=\"0\" width=\"960\" height=\"560\" fill=\"#fbf8f1\"/>\n<g stroke=\"#e3ddcc\" stroke-width=\"0.6\"><line x1=\"78.0\" y1=\"210.7\" x2=\"78.0\" y2=\"333.4\"/><line x1=\"214.3\" y1=\"210.7\" x2=\"214.3\" y2=\"333.4\"/><line x1=\"350.7\" y1=\"210.7\" x2=\"350.7\" y2=\"333.4\"/><line x1=\"487.0\" y1=\"210.7\" x2=\"487.0\" y2=\"333.4\"/><line x1=\"623.3\" y1=\"210.7\" x2=\"623.3\" y2=\"333.4\"/><line x1=\"759.7\" y1=\"210.7\" x2=\"759.7\" y2=\"333.4\"/><line x1=\"896.0\" y1=\"210.7\" x2=\"896.0\" y2=\"333.4\"/></g>\n<g stroke=\"#e3ddcc\" stroke-width=\"0.6\" stroke-dasharray=\"3 3\"><line x1=\"78.0\" y1=\"263.8\" x2=\"896.0\" y2=\"263.8\"/><line x1=\"78.0\" y1=\"312.9\" x2=\"896.0\" y2=\"312.9\"/></g>\n<path d=\"M78.0,312.9 L896.0,312.9\" fill=\"none\" stroke=\"#8b8578\" stroke-width=\"2\"/>\n<rect x=\"78.0\" y=\"263.8\" width=\"488.1\" height=\"49.1\" fill=\"#c3ccd4\" fill-opacity=\"0.85\" stroke=\"#3a3a33\" stroke-width=\"1\"/>\n<rect x=\"78.0\" y=\"263.8\" width=\"488.1\" height=\"49.1\" fill=\"url(#hatch)\" opacity=\"0.5\"/>\n<text x=\"322.0\" y=\"291.9\" text-anchor=\"middle\" font-size=\"9.5\" fill=\"#23231f\">观众厅</text>\n<text x=\"322.0\" y=\"303.4\" text-anchor=\"middle\" font-size=\"8.5\" fill=\"#5b564a\">切面内 35.8 m</text>\n<rect x=\"566.1\" y=\"263.8\" width=\"207.2\" height=\"49.1\" fill=\"#c3ccd4\" fill-opacity=\"0.85\" stroke=\"#3a3a33\" stroke-width=\"1\"/>\n<rect x=\"566.1\" y=\"263.8\" width=\"207.2\" height=\"49.1\" fill=\"url(#hatch)\" opacity=\"0.5\"/>\n<text x=\"669.7\" y=\"291.9\" text-anchor=\"middle\" font-size=\"9.5\" fill=\"#23231f\">主舞台</text>\n<text x=\"669.7\" y=\"303.4\" text-anchor=\"middle\" font-size=\"8.5\" fill=\"#5b564a\">切面内 15.2 m</text>\n<rect x=\"78.0\" y=\"210.7\" width=\"818.0\" height=\"122.7\" fill=\"none\" stroke=\"#d9d3c3\" stroke-width=\"1\"/>\n<g font-size=\"10\" fill=\"#6f6b5f\"><text x=\"78.0\" y=\"349.4\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6f6b5f\">0</text><text x=\"214.3\" y=\"349.4\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6f6b5f\">10</text><text x=\"350.7\" y=\"349.4\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6f6b5f\">20</text><text x=\"487.0\" y=\"349.4\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6f6b5f\">30</text><text x=\"623.3\" y=\"349.4\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6f6b5f\">40</text><text x=\"759.7\" y=\"349.4\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6f6b5f\">50</text><text x=\"896.0\" y=\"349.4\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6f6b5f\">60</text><text x=\"70.0\" y=\"266.8\" text-anchor=\"end\" font-size=\"10\" fill=\"#6f6b5f\">+3.60</text><text x=\"70.0\" y=\"315.9\" text-anchor=\"end\" font-size=\"10\" fill=\"#6f6b5f\">±0.000</text></g>\n<text x=\"78\" y=\"30\" font-size=\"14\" font-weight=\"600\" fill=\"#23231f\">基准剖面 · 南北向剖面</text>\n<text x=\"78\" y=\"50\" font-size=\"11\" fill=\"#6f6b5f\">切线 x = 26.3 m　切面内跨度 60 m　竖向 -1.5–7.5 m</text>\n<text x=\"78\" y=\"546\" font-size=\"10\" fill=\"#8b8578\">斜线为切到的实体；未切到的体块不画。标高单位 m，±0.000 为基准。</text>\n</svg>"
+ },
+ "cutEw": {
+  "at": 9.8,
+  "auto": true,
+  "axis": "z",
+  "blocksHit": 3,
+  "direction": "ew"
+ },
+ "cutNs": {
+  "at": 26.3,
+  "auto": true,
+  "axis": "x",
+  "blocksHit": 2,
+  "direction": "ns"
+ },
+ "directions": [
+  {
+   "axis": "x",
+   "key": "ns",
+   "label": "南北向剖面",
+   "note": "沿 x 切线，看 y-z 平面：能看高差与退台"
+  },
+  {
+   "axis": "z",
+   "key": "ew",
+   "label": "东西向剖面",
+   "note": "沿 z 切线，看 x-z 平面：能看长边与进深"
+  }
+ ],
+ "pickDirection": "ew"
+}

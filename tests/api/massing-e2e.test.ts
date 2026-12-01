@@ -1,0 +1,203 @@
+import { describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { mkdtempSync, copyFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { AppModule } from '../../packages/api/src/app.module.js';
+import { configureAppAfterInit, configureAppBeforeInit } from '../../packages/api/src/configure-app.js';
+import { inject } from '../helpers/inject.js';
+
+function tempDir(): string {
+  return mkdtempSync(path.join(tmpdir(), 'archai-massing-'));
+}
+
+const realDb = path.join(process.cwd(), 'server/data/archai.sqlite');
+
+describe('P4 体块模块 · 端到端', () => {
+  let app: INestApplication;
+  let projectId: number;
+  let zoningId: number;
+
+  beforeAll(async () => {
+    const dir = tempDir();
+    const copy = path.join(dir, 'archai.sqlite');
+    if (existsSync(realDb)) copyFileSync(realDb, copy);
+    process.env.ARCHAI_DATA_DIR = dir;
+    process.env.ARCHAI_DB = copy;
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    configureAppBeforeInit(app as NestFastifyApplication);
+    await app.init();
+    configureAppAfterInit(app as NestFastifyApplication, { docs: false, serveStatic: false });
+    await (app as NestFastifyApplication).getHttpAdapter().getInstance().ready();
+
+    const created = await (app as NestFastifyApplication).inject({
+      method: 'POST',
+      url: '/api/v1/projects',
+      payload: {
+        name: '体块测试项目',
+        brief: '街角小剧场。观众厅 620㎡、门厅 320㎡、主舞台 400㎡、后台 180㎡。',
+        site: '基地 60m×40m，南侧临街',
+        site_data: { width: 60, depth: 40 },
+      },
+    });
+    projectId = JSON.parse(created.payload).id;
+
+    const zon = await (app as NestFastifyApplication).inject({
+      method: 'POST',
+      url: `/api/v1/projects/${projectId}/zonings`,
+      payload: {
+        brief: '街角小剧场。观众厅 620㎡、门厅 320㎡、主舞台 400㎡、后台 180㎡。',
+        site: '基地 60m×40m，南侧临街',
+        site_data: { width: 60, depth: 40 },
+      },
+    });
+    zoningId = JSON.parse(zon.payload).id;
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+
+  it('POST 生成体块：blocks / rules / levels 三件都落库', async () => {
+    const { status, body } = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${projectId}/massings`, {
+      zoning_id: zoningId,
+      brief: '街角小剧场。观众厅 620㎡、门厅 320㎡。',
+    });
+    expect(status).toBe(201);
+    expect(body.blocks.length).toBeGreaterThan(0);
+    expect(body.levels.length).toBeGreaterThan(0);
+    expect(body.rules.summary.gfa).toBeGreaterThan(0);
+    expect(body.total_floor_area).toBe(body.rules.summary.gfa);
+    expect(body.zoning_id).toBe(zoningId);
+  });
+
+  it('体块必有 levelId（挂上 Level 才能整层联动）', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const blocks = list.body[0].blocks;
+    for (const b of blocks) {
+      expect(typeof b.levelId).toBe('string');
+      expect(b.levelId.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('GET /obj 返回 text/plain 且含 site_boundary', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const id = list.body[0].id;
+    const res = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${id}/obj`);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/plain');
+    expect(res.payload).toContain('o site_boundary');
+    expect(res.payload).toContain('# 单位：米');
+  });
+
+  it('GET /obj?mode=envelope 走包络（面数更少）', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const id = list.body[0].id;
+    const perFloor = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${id}/obj`);
+    const envelope = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${id}/obj?mode=envelope`);
+    expect(envelope.payload).toContain('整体包络');
+    expect(envelope.payload.length).toBeLessThan(perFloor.payload.length + 200);
+  });
+
+  it('GET /dxf 返回 application/dxf，含 3DFACE 与毫米单位', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const id = list.body[0].id;
+    const res = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${id}/dxf`);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('application/dxf');
+    expect(res.payload).toContain('3DFACE');
+    expect(res.payload).toContain('$INSUNITS');
+    expect(res.payload).toContain('AC1015');
+  });
+
+  it('GET /ifc 返回 STEP，含 IFC4 与楼层', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const id = list.body[0].id;
+    const res = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${id}/ifc`);
+    expect(res.status).toBe(200);
+    expect(res.payload).toContain('ISO-10303-21');
+    expect(res.payload).toContain("FILE_SCHEMA(('IFC4')");
+    expect(res.payload).toContain('IFCBUILDINGSTOREY');
+  });
+
+  it('GET /axo 与 /section 都返回 SVG', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const id = list.body[0].id;
+    for (const url of [
+      `/api/v1/massings/${id}/axo`,
+      `/api/v1/massings/${id}/section`,
+      `/api/v1/massings/${id}/section?dir=ew`,
+    ]) {
+      const res = await inject(app as NestFastifyApplication, 'GET', url);
+      expect(res.status, url).toBe(200);
+      expect(res.headers['content-type']).toContain('image/svg+xml');
+      expect(res.payload).toContain('<svg');
+    }
+  });
+
+  it('export-summary 三个口径都有数', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const id = list.body[0].id;
+    const { body } = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${id}/export-summary`);
+    expect(body.dxf.faces).toBeGreaterThan(0);
+    expect(body.ifc.slabs).toBeGreaterThan(0);
+    expect(body.facade.totalFaces).toBeGreaterThan(0);
+  });
+
+  it('PATCH 改层数会重算 rules 与 levels', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const row = list.body[0];
+    const first = row.blocks[0];
+    const patched = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/massings/${row.id}`, {
+      blocks: [{ ...first, layers: 6 }],
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.blocks[0].layers).toBe(6);
+    // 改层数后 GFA 必须跟着变（不是原样返回）
+    expect(patched.body.rules.summary.gfa).not.toBe(row.rules.summary.gfa);
+  });
+
+  it('PATCH 传空 blocks 时 400，不让导出的模型变空', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const id = list.body[0].id;
+    const bad = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/massings/${id}`, { blocks: [] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe('至少要保留一个体块，否则导出的模型是空的');
+
+    const notArray = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/massings/${id}`, { blocks: 'x' });
+    expect(notArray.status).toBe(400);
+    expect(notArray.body.error).toBe('体块数据必须是数组');
+  });
+
+  it('没有分区的项目生成体块时 400，文案说清缺什么', async () => {
+    const created = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', { name: '空项目' });
+    const emptyId = JSON.parse(JSON.stringify(created.body)).id;
+    const res = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${emptyId}/massings`, {});
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('还没有分区，请先在「分区」里生成一版');
+  });
+
+  it('分区属于别的项目时 400', async () => {
+    const other = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', { name: '另一个项目' });
+    const otherId = other.body.id;
+    const res = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${otherId}/massings`, { zoning_id: zoningId });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('这个分区属于别的项目，不能在当前项目里生成体块');
+  });
+
+  it('DELETE 后 GET 404，文案一致', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const id = list.body[0].id;
+    const del = await inject(app as NestFastifyApplication, 'DELETE', `/api/v1/massings/${id}`);
+    expect(del.status).toBe(200);
+    expect(del.body).toEqual({ ok: true, deleted: id });
+    const after = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${id}`);
+    expect(after.status).toBe(404);
+    expect(after.body.error).toBe('体块模型不存在');
+  });
+});

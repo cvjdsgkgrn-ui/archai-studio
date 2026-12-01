@@ -1,0 +1,40 @@
+{
+ "heuristic": [
+  [
+   {
+    "content": "整体盒子，封闭立面，中庭串联",
+    "title": "单一体块的美术馆"
+   },
+   {
+    "confidence": null,
+    "function": "待定",
+    "shape": "待定",
+    "via": "heuristic"
+   }
+  ],
+  [
+   {
+    "content": "多个体块，连廊串联，院落组织",
+    "title": "分散体量的学校"
+   },
+   {
+    "confidence": null,
+    "function": "待定",
+    "shape": "待定",
+    "via": "heuristic"
+   }
+  ],
+  [
+   {
+    "content": "",
+    "title": ""
+   },
+   {
+    "confidence": null,
+    "function": "待定",
+    "shape": "待定",
+    "via": "heuristic"
+   }
+  ]
+ ]
+}

@@ -1,0 +1,105 @@
+import { describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { AppModule } from '../../packages/api/src/app.module.js';
+import { configureAppAfterInit, configureAppBeforeInit } from '../../packages/api/src/configure-app.js';
+import { inject, zipEntryNames } from '../helpers/inject.js';
+
+function tempDir(): string {
+  return mkdtempSync(path.join(tmpdir(), 'archai-pkgtest-'));
+}
+
+describe('备份与成果包', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    const dir = tempDir();
+    process.env.ARCHAI_DATA_DIR = dir;
+    process.env.ARCHAI_DB = path.join(dir, 'archai.sqlite');
+    process.env.ARCHAI_SETTINGS = path.join(dir, 'settings.json');
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    configureAppBeforeInit(app as NestFastifyApplication);
+    await app.init();
+    configureAppAfterInit(app as NestFastifyApplication, { docs: false, serveStatic: false });
+    await (app as NestFastifyApplication).getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+
+
+  it('GET /backup 返回可用的 zip，且不含 secrets', async () => {
+    const res = await inject(app as NestFastifyApplication, 'GET', '/api/v1/backup');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('application/zip');
+    // 文件名按 RFC 5987 双写：ASCII 兜底 + filename* 才是中文正确形式
+    expect(String(res.headers['content-disposition'])).toContain('filename*=UTF-8');
+    expect(String(res.headers['x-backup-notes'])).toContain('API%20Key');
+
+    // 二进制要读 rawPayload 而不是 payload（light-my-request 对非 JSON 的行为）
+    const raw = res.raw;
+    expect(raw.length).toBeGreaterThan(1000);
+    // zip 魔数 PK\\x03\\x04
+    expect(raw[0]).toBe(0x50);
+    expect(raw[1]).toBe(0x4b);
+    const names = zipEntryNames(raw);
+    expect(names).toContain('README.md');
+    expect(names).toContain('archai.sqlite');
+    // 关键：条目里绝不能有密钥文件。
+    // 注意不能对整份字节做 text 搜索 —— README 正文里写着「包里没有 secrets.json」，
+    // 那个词本来就会出现。必须查条目名。
+    expect(names).not.toContain('secrets.json');
+    expect(names).not.toContain('settings.json');
+    expect(names.filter((n) => /secret|token|key/i.test(n))).toEqual([]);
+  });
+
+  it('GET /projects/:id/package 缺件时点名，不静默跳过', async () => {
+    const created = await inject(
+      app as NestFastifyApplication,
+      'POST',
+      '/api/v1/projects',
+      { name: '空项目', brief: '' },
+      { host: '127.0.0.1:4399' },
+    );
+    const projectId = (created.body as { id: number }).id;
+    const res = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/package`);
+    expect(res.statusCode).toBe(200);
+    const missing = decodeURIComponent(String(res.headers['x-package-missing']));
+    expect(missing).toContain('功能分区');
+    expect(missing).toContain('体块');
+    expect(missing).toContain('风格评估');
+
+    const names = zipEntryNames(res.raw);
+    expect(names).toContain('README.md');
+    expect(names).toContain('indicators.csv');
+  });
+
+  it('GET /projects/999999/package 未知项目 404', async () => {
+    const res = await inject(app as NestFastifyApplication, 'GET', '/api/v1/projects/999999/package');
+    expect(res.statusCode).toBe(404);
+    const body = res.body as { error: string };
+    expect(body.error).toBe('项目不存在');
+  });
+
+  it('GET /update/check 检查不到时返回结构化结果而非 500', async () => {
+    const res = await inject(app as NestFastifyApplication, 'GET', '/api/v1/update/check');
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload) as {
+      current: string;
+      latest: string;
+      hasUpdate: boolean;
+      error?: string;
+    };
+    // 网络不通时 error 有值、hasUpdate 为 false；通时 error 为空。两种都必须 200。
+    expect(typeof body.current).toBe('string');
+    expect(typeof body.hasUpdate).toBe('boolean');
+    if (body.error) expect(body.hasUpdate).toBe(false);
+  });
+});

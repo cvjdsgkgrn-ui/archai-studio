@@ -1,0 +1,216 @@
+{
+ "built": {
+  "components": [
+   {
+    "componentId": "b1",
+    "ifcExportAs": "IfcBuildingElementProxy",
+    "instanceParams": {
+     "d": 22,
+     "elevation": 0,
+     "floors": 2,
+     "height": 0,
+     "w": 28
+    },
+    "levelId": "",
+    "levelName": "",
+    "name": "观众厅",
+    "psets": {
+     "Pset_Common": {
+      "Floors": {
+       "unit": "层",
+       "value": 2
+      },
+      "IfcExportAs": {
+       "unit": "",
+       "value": "IfcBuildingElementProxy"
+      },
+      "Name": {
+       "unit": "",
+       "value": "观众厅"
+      },
+      "Type": {
+       "unit": "",
+       "value": "体量"
+      }
+     },
+     "Pset_Geometry": {
+      "BaseElevation": {
+       "unit": "m",
+       "value": 0
+      },
+      "Depth": {
+       "unit": "m",
+       "value": 22
+      },
+      "FootprintArea": {
+       "unit": "m²",
+       "value": 616
+      },
+      "GrossFloorArea": {
+       "unit": "m²",
+       "value": 1232
+      },
+      "Height": {
+       "unit": "m",
+       "value": 0
+      },
+      "Width": {
+       "unit": "m",
+       "value": 28
+      }
+     }
+    },
+    "type": "mass",
+    "typeLabel": "体量",
+    "typeParams": {
+     "fireRating": "",
+     "material": ""
+    }
+   },
+   {
+    "componentId": "b2",
+    "ifcExportAs": "IfcBuildingElementProxy",
+    "instanceParams": {
+     "d": 8,
+     "elevation": 0,
+     "floors": 1,
+     "height": 0,
+     "w": 10
+    },
+    "levelId": "",
+    "levelName": "",
+    "name": "门厅",
+    "psets": {
+     "Pset_Common": {
+      "Floors": {
+       "unit": "层",
+       "value": 1
+      },
+      "IfcExportAs": {
+       "unit": "",
+       "value": "IfcBuildingElementProxy"
+      },
+      "Name": {
+       "unit": "",
+       "value": "门厅"
+      },
+      "Type": {
+       "unit": "",
+       "value": "体量"
+      }
+     },
+     "Pset_Geometry": {
+      "BaseElevation": {
+       "unit": "m",
+       "value": 0
+      },
+      "Depth": {
+       "unit": "m",
+       "value": 8
+      },
+      "FootprintArea": {
+       "unit": "m²",
+       "value": 80
+      },
+      "GrossFloorArea": {
+       "unit": "m²",
+       "value": 80
+      },
+      "Height": {
+       "unit": "m",
+       "value": 0
+      },
+      "Width": {
+       "unit": "m",
+       "value": 10
+      }
+     }
+    },
+    "type": "mass",
+    "typeLabel": "体量",
+    "typeParams": {
+     "fireRating": "",
+     "material": ""
+    }
+   }
+  ],
+  "generatedBy": "ArchAI Studio",
+  "levels": [
+   {
+    "elevation": {
+     "__t": "undef"
+    },
+    "id": "L1",
+    "kind": {
+     "__t": "undef"
+    },
+    "name": "1F",
+    "unit": "m"
+   },
+   {
+    "elevation": {
+     "__t": "undef"
+    },
+    "id": "L2",
+    "kind": {
+     "__t": "undef"
+    },
+    "name": "2F",
+    "unit": "m"
+   }
+  ],
+  "project": "基准项目",
+  "schema": "archai-properties/1",
+  "units": {
+   "area": "m²",
+   "floors": "层",
+   "length": "m"
+  }
+ },
+ "psets": [
+  [
+   "观众厅",
+   {
+    "level": null,
+    "psets": {
+     "Pset_Common": {
+      "IfcExportAs": {
+       "unit": "",
+       "value": ""
+      },
+      "Name": {
+       "unit": "",
+       "value": ""
+      },
+      "Type": {
+       "unit": "",
+       "value": "mass"
+      }
+     }
+    }
+   }
+  ],
+  [
+   "门厅",
+   {
+    "level": null,
+    "psets": {
+     "Pset_Common": {
+      "IfcExportAs": {
+       "unit": "",
+       "value": ""
+      },
+      "Name": {
+       "unit": "",
+       "value": ""
+      },
+      "Type": {
+       "unit": "",
+       "value": "mass"
+      }
+     }
+    }
+   }
+  ]
+ ]
+}

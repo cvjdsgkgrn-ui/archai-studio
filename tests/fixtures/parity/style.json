@@ -1,0 +1,82 @@
+{
+ "dims": [
+  {
+   "key": "modern",
+   "label": "现代简约"
+  },
+  {
+   "key": "local",
+   "label": "乡土在地"
+  },
+  {
+   "key": "tech",
+   "label": "参数化表达"
+  },
+  {
+   "key": "space",
+   "label": "空间营造"
+  },
+  {
+   "key": "warm",
+   "label": "温暖人文"
+  },
+  {
+   "key": "green",
+   "label": "绿色低碳"
+  }
+ ],
+ "scored": {
+  "dims": [
+   {
+    "basis": "none",
+    "evidence": [],
+    "hits": [],
+    "key": "modern",
+    "label": "现代简约",
+    "score": 3
+   },
+   {
+    "basis": "none",
+    "evidence": [],
+    "hits": [],
+    "key": "local",
+    "label": "乡土在地",
+    "score": 3
+   },
+   {
+    "basis": "none",
+    "evidence": [],
+    "hits": [],
+    "key": "tech",
+    "label": "参数化表达",
+    "score": 3
+   },
+   {
+    "basis": "none",
+    "evidence": [],
+    "hits": [],
+    "key": "space",
+    "label": "空间营造",
+    "score": 3
+   },
+   {
+    "basis": "none",
+    "evidence": [],
+    "hits": [],
+    "key": "warm",
+    "label": "温暖人文",
+    "score": 3
+   },
+   {
+    "basis": "none",
+    "evidence": [],
+    "hits": [],
+    "key": "green",
+    "label": "绿色低碳",
+    "score": 3
+   }
+  ],
+  "leading": [],
+  "note": "任务书与案例里没有出现明显的风格线索，先按中性处理；补充材料描述后重新评估会更准。"
+ }
+}

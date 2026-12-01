@@ -1,17 +1,58 @@
 {
   "name": "archai-studio",
-  "version": "1.1.2",
+  "version": "2.0.0-dev",
   "private": true,
-  "description": "ArchAI Studio — 本地建筑设计的 AI 工作台：任务书 · 案例 · 辩论 · 分区 · 体块 · 风格 · 思维链",
   "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
-    "start": "node server/src/main.mjs",
-    "serve": "node server/src/main.mjs",
-    "dev": "node --watch server/src/main.mjs",
-    "test": "node --test test/*.test.mjs",
-    "test:watch": "node --test --watch test/*.test.mjs"
+    "prestart": "npm run build",
+    "start": "node packages/api/dist/main.js",
+    "predev": "npm run build -w @archai/core",
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev -w @archai/api\" \"npm run dev -w @archai/web\"",
+    "build": "npm run clean && npm run build -w @archai/core && npm run build -w @archai/api && npm run build -w @archai/web",
+    "start:legacy": "node server/src/main.mjs",
+    "dev:legacy": "node --watch server/src/main.mjs",
+    "test": "npm run test:legacy && npm run test:new",
+    "test:legacy": "ARCHAI_DATA_DIR=$(mktemp -d -t archai-legacy) node --test --test-concurrency=1 test/*.test.mjs",
+    "test:new": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -b packages/core packages/api --pretty false",
+    "lint:arch": "eslint packages --max-warnings=0",
+    "knip": "knip",
+    "coverage:any": "type-coverage -p packages/core --at-least 99",
+    "verify": "npm run typecheck && npm run lint:arch && npm run knip && npm run test",
+    "clean": "node scripts/clean.mjs",
+    "hooks:install": "sh scripts/install-hooks.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@nestjs/platform-fastify": "^11.2.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "concurrently": "^10.0.7",
+    "eslint": "^10.16.0",
+    "eslint-plugin-boundaries": "^7.4.5",
+    "knip": "^6.49.0",
+    "lint-staged": "^17.6.3",
+    "prettier": "^3.10.1",
+    "reflect-metadata": "^0.2.2",
+    "type-coverage": "^2.31.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "unplugin-swc": "^2.0.0",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22"
+  },
+  "lint-staged": {
+    "*.{ts,tsx}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,md,yml}": [
+      "prettier --write"
+    ]
   }
 }
