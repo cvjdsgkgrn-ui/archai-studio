@@ -28,8 +28,11 @@ function intEnv(name: string, fallback: number): number {
 export function createConfig(root = process.cwd()): AppConfig {
   return {
     root,
-    clientDir: path.join(root, 'client'),
-    dataDir: process.env.ARCHAI_DATA_DIR || path.join(root, 'server', 'data'),
+    clientDir: path.join(root, 'packages', 'web', 'dist'),
+    // 数据目录：v2 起放在仓库根的 data/。
+    // 原来是 server/data（legacy 的目录），legacy 退役后那个路径没有意义了；
+    // 搬迁时逐项比对过内容，3 个真实项目都在。
+    dataDir: process.env.ARCHAI_DATA_DIR || path.join(root, 'data'),
     dbFile: process.env.ARCHAI_DB || '',
     settingsFile: process.env.ARCHAI_SETTINGS || '',
     host: process.env.ARCHAI_HOST || '127.0.0.1',

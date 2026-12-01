@@ -1,7 +1,10 @@
 """从 archai 取几何。
 
-纪律：几何只有一份真源（server/src/services/massing.mjs）。
+纪律：几何只有一份真源（@archai/core，编译产物在 packages/core/dist/）。
 Python 侧不重算尺寸、不重算层高、不猜层数，只调 Node 一次性拿 JSON，再读 SQLite 的项目与分区。
+
+2026-12-02：真源从 server/src/services/massing.mjs 迁到 packages/core。
+算法本身是逐字节等价搬迁（有快照基准为证），所以 bridge 出的图与屏上看到的一致。
 """
 from __future__ import annotations
 
@@ -13,13 +16,12 @@ import sqlite3
 import subprocess
 
 ROOT = pathlib.Path(os.environ.get("ARCHAI_ROOT", pathlib.Path(__file__).resolve().parents[2]))
-DB = pathlib.Path(os.environ.get("ARCHAI_DB", ROOT / "server" / "data" / "archai.sqlite"))
+DB = pathlib.Path(os.environ.get("ARCHAI_DB", ROOT / "data" / "archai.sqlite"))
 
 # Node 只做一件事：把分区/体块过一遍既有的 normalize 与 derive，吐出同一个 JSON。
 # 这段脚本不落盘、不留状态，跑完即退。
 NODE_ONESHOT = """
-import { deriveBlocks, normalizeBlocks, footprintOf, floorsOf, gfaOf, siteOf } from './server/src/services/massing.mjs';
-import { deriveLevels } from './server/src/services/levelstore.mjs';
+import { deriveBlocks, normalizeBlocks, footprintOf, floorsOf, gfaOf, siteOf, deriveLevels } from './packages/core/dist/index.js';
 let buf = '';
 process.stdin.setEncoding('utf8');
 for await (const chunk of process.stdin) buf += chunk;

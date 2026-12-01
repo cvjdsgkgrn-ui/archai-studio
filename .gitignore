@@ -1,5 +1,6 @@
-# 运行时数据（不提交）
-server/data/
+# 运行时数据（不提交）：项目库、附件、备份、settings.json
+# v2 起目录从 server/data 搬到仓库根的 data/
+data/
 node_modules/
 .DS_Store
 *.log
@@ -12,6 +13,22 @@ scripts/history/dump/
 desktop/dist/
 desktop/build/icon.iconset/
 desktop/node_modules/
+
+
+# 新架构（v2）：构建产物与 workspace 输出不进仓库
+packages/*/dist/
+packages/*/*.tsbuildinfo
+*.tsbuildinfo
+
+# 新架构的前端 dev 缓存
+packages/web/node_modules/
+.vite/
+
+# v2 构建产物与 workspace 输出不进仓库
+packages/*/dist/
+packages/*/*.tsbuildinfo
+*.tsbuildinfo
+.vite/
 
 # 本机临时工作区与个人材料，不进仓库
 .tmp-cc/
@@ -31,4 +48,8 @@ desktop/dist-x64-zip/
 desktop/dist-arm64/
 # 视频/演示渲染产物：体积大，随时可重算
 promo/
+promo2/
 smoke-silent/
+
+# Rhino / Grasshopper 参数化定义：本地生成，路径写死机器目录，不进仓库
+gh/

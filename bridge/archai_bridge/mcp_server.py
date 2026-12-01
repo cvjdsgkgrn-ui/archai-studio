@@ -17,13 +17,14 @@ import sqlite3
 from mcp.server.mcpserver import MCPServer
 
 from . import deepen as deepen_mod
+from . import grasshopper as gh_mod
 from . import export as export_mod
 from . import source as source_mod
 from . import verify as verify_mod
 
 server = MCPServer(
     name="archai-bridge",
-    instructions="把 archai 的体块变成建模软件能接手的文件，并把结果读回校验。几何真源永远是 server/src/services/massing.mjs。",
+    instructions="把 archai 的体块变成建模软件能接手的文件，并把结果读回校验。几何真源永远是 @archai/core（packages/core/dist）。",
 )
 
 
@@ -96,6 +97,25 @@ def archai_verify(project_id: int, fmt: str = "ifc", stem: str = "") -> str:
         return json.dumps({"error": f"找不到 {path}，先跑 archai_export"}, ensure_ascii=False)
     result = (verify_mod.verify_ifc if fmt.lower() == "ifc" else verify_mod.verify_dxf)(str(path), doc)
     return verify_mod.render(result) + chr(10) + chr(10) + "```json" + chr(10) + json.dumps(result, ensure_ascii=False, indent=1) + chr(10) + "```"
+
+
+@server.tool(description="把项目投影成 Grasshopper 定义：写一套 Rhino 侧脚本包，并在本机 Rhino 里跑出 .gh2。Rhino 没开时只落包不执行。几何全部来自 deepen 指令。")
+def archai_grasshopper(project_id: int, stem: str = "", run: bool = True) -> str:
+    geo = source_mod.load_project(project_id)
+    doc = deepen_mod.project(geo)
+    name = stem or ("project-" + str(project_id))
+    pkg = gh_mod.write_package(doc, str(_out_dir().parent / "grasshopper"), name)
+    result = {"project": project_id, "summary": doc["summary"], "package": pkg}
+    if run:
+        if not gh_mod.rhino_running():
+            result["ran"] = False
+            result["note"] = "Rhino 没在跑，已落包未执行；打开 Rhino 后再调一次。"
+        else:
+            result["ran"] = True
+            result["result"] = gh_mod.run_in_rhino(pkg)
+    else:
+        result["ran"] = False
+    return json.dumps(result, ensure_ascii=False, indent=1)
 
 
 def main() -> None:

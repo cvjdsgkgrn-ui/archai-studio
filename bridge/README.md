@@ -2,7 +2,7 @@
 
 把 archai 的体块变成建模软件能接手的文件，再把结果读回校验。
 
-**几何真源永远是 `server/src/services/massing.mjs`。** Python 不重算尺寸、层高、层数，
+**几何真源永远是 `@archai/core`（编译产物 `packages/core/dist/`）。** Python 不重算尺寸、层高、层数，
 只调 Node 一次性拿 JSON，再读 SQLite 的项目与分区。所以 bridge 出的图和 archai 屏上看到的
 永远是同一份几何，不会出现两套坐标。
 
@@ -71,3 +71,38 @@ python3.14 -m venv .venv
 - 不驱动 SketchUp / AutoCAD / Rhino（本机没有这些软件，驱动只能在 Windows 工作站）。
 - 不写墙和柱：没有那样的输入就不凭空造几何（ADR-0004）。
 - 不判「设计好不好」：回校判的是尺寸与标高对不对，不是方案质量。
+## 接 Rhino / Grasshopper（第 5 个工具）
+
+`archai_grasshopper` 把同一个 deepen 指令喂给 Rhino，产出 Grasshopper 定义。
+
+```bash
+# MCP 里调：
+#   archai_grasshopper(project_id=3, stem='theater')
+
+# 或直接跑底层：
+python3 -c "import sys; sys.path.insert(0,'bridge')
+from archai_bridge import source, deepen, grasshopper
+doc = deepen.project(source.load_project(3))
+pkg = grasshopper.write_package(doc, 'outbox/grasshopper', 'theater')
+print(grasshopper.run_in_rhino(pkg))"
+```
+
+产出一个包（`outbox/grasshopper/`）：
+
+| 文件 | 作用 |
+|---|---|
+| `runner.py` | Rhino 侧执行脚本 |
+| `build.config.json` | 指向 deepen 与输出 .gh2 的绝对路径 |
+| `theater.deepen.json` | 几何真源快照 |
+| `gh2_kit.py` | GH2 工具模块（随包带） |
+| `theater.gh2` | 跑出来的 Grasshopper 2 定义 |
+
+**几何一个数都不在 Python 里算。** 宽深高、标高、原点全部来自 deepen 指令，
+本模块只做「毫米 -> 米」和「按构件摆矩形」。
+
+### 四个坑
+
+1. **rhinocode 不吃 `--` 后的参数**，配置只能落成脚本同目录的 JSON，由脚本自己读。
+2. **Rhino 进程拿不到调用方的环境变量**，同样靠配置文件传。
+3. **相对路径会失效**——Rhino 的工作目录不是项目根，必须用绝对路径。
+4. **rhinocode 返回 0 只代表投递成功**，脚本在 Rhino 里异步跑；要轮询日志里的 `save:` 行才算完。
