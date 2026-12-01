@@ -1,0 +1,113 @@
+import { useState } from 'react';
+import { Button } from '../../components/Button.js';
+import { Card, CardHead, Empty } from '../../components/Card.js';
+import { ErrorNote } from '../../components/ErrorNote.js';
+import { Input, Label, Select, Textarea } from '../../components/Field.js';
+import { useAppendChain, useChain, useDeleteChain, useMeta } from '../../lib/queries.js';
+
+/** 思维链：追加式记录。哪一步有依据、哪一步是拍脑袋，全在这里。 */
+export function ChainStage({ projectId }: { projectId: number }) {
+  const chain = useChain(projectId);
+  const meta = useMeta();
+  const append = useAppendChain(projectId);
+  const remove = useDeleteChain(projectId);
+
+  const [kind, setKind] = useState('note');
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+
+  const kindLabel = new Map((meta.data?.chainKinds ?? []).map((k) => [k.key, k.label]));
+
+  const submit = () => {
+    const clean = title.trim();
+    if (!clean) return;
+    append.mutate(
+      { kind, title: clean, body },
+      {
+        onSuccess: () => {
+          setTitle('');
+          setBody('');
+        },
+      },
+    );
+  };
+
+  return (
+    <div className="grid max-w-3xl gap-4">
+      <Card>
+        <CardHead title="补一条记录" note="记录判断与依据；工具自动写的记录不在这里" />
+        <div className="grid gap-3 p-4">
+          <div className="flex gap-2">
+            <div className="w-32">
+              <Label>类型</Label>
+              <Select
+                value={kind}
+                onChange={(e) => setKind((e.target as HTMLSelectElement).value)}
+                options={(meta.data?.chainKinds ?? []).map((k) => ({ value: k.key, label: k.label }))}
+              />
+            </div>
+            <div className="flex-1">
+              <Label>标题</Label>
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+            </div>
+          </div>
+          <div>
+            <Label hint="可选">正文</Label>
+            <Textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} />
+          </div>
+          <div>
+            <Button variant="primary" onClick={submit} disabled={!title.trim() || append.isPending}>
+              {append.isPending ? '追加中…' : '追加'}
+            </Button>
+          </div>
+          {append.error ? <ErrorNote error={append.error} /> : null}
+        </div>
+      </Card>
+
+      {chain.isPending ? (
+        <p className="py-8 text-center text-sm text-neutral-400">读取中…</p>
+      ) : chain.error ? (
+        <ErrorNote error={chain.error} />
+      ) : chain.data.length === 0 ? (
+        <Card>
+          <Empty>还没有记录。任何一个阶段生成产物都会自动留下一条。</Empty>
+        </Card>
+      ) : (
+        <Card>
+          <CardHead title="全部记录" note={`${chain.data.length} 条，按时间正序`} />
+          <ol className="divide-y divide-neutral-100">
+            {chain.data.map((e) => (
+              <li key={e.id} className="flex items-start gap-3 px-4 py-2.5">
+                <span className="w-6 shrink-0 text-right text-[10px] tabular-nums text-neutral-400">{e.seq}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="rounded bg-neutral-100 px-1 text-[10px] leading-4 text-neutral-600">
+                      {kindLabel.get(e.kind) ?? e.kind}
+                    </span>
+                    <span className="truncate text-sm font-medium text-neutral-800">{e.title}</span>
+                  </div>
+                  {e.body ? (
+                    <p className="mt-0.5 whitespace-pre-wrap text-xs leading-relaxed text-neutral-500">{e.body}</p>
+                  ) : null}
+                </div>
+                <span className="shrink-0 text-[10px] text-neutral-300">
+                  {new Date(e.created_at).toLocaleString('zh-CN')}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => remove.mutate(e.id)}
+                  disabled={remove.isPending}
+                  title="删除这条记录"
+                >
+                  ×
+                </Button>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
+      {remove.error ? <ErrorNote error={remove.error} /> : null}
+    </div>
+  );
+}

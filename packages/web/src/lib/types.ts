@@ -1,0 +1,233 @@
+// 前端类型：只声明界面用到的字段，不复制后端全套 schema。
+//
+// 为什么不全量复制：后端加了列而前端没用到时，全量类型会让前端跟着变；
+// 这里只写「界面真的读了」的字段，多出来的字段自然被忽略。
+import type { StageDef } from '@archai/core';
+
+export interface Project {
+  id: number;
+  name: string;
+  brief: string | null;
+  site: string | null;
+  site_data: Record<string, unknown>;
+  archived: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  case_count?: number;
+  zoning_count?: number;
+  image_count?: number;
+}
+
+export interface ProjectOverview {
+  project: Project;
+  counts: Record<string, number>;
+  latest: {
+    zoning: Zoning | null;
+    massing: Massing | null;
+    debate: Debate | null;
+    style: StyleRecord | null;
+  };
+  stages: Record<string, boolean>;
+}
+
+interface Zone {
+  id: string;
+  label: string;
+  kind: string;
+  weight: number;
+  floors: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  area: number;
+  color: string;
+  note: string;
+  polygon?: { x: number; y: number }[];
+}
+
+export interface Zoning {
+  id: number;
+  project_id: number;
+  name: string;
+  analysis: string;
+  zones: Zone[];
+  svg: string;
+  strategy: string;
+  site_w: number;
+  site_d: number;
+  site_area: number;
+  revision: number;
+  zone_count: number;
+  legacy_note: string;
+  created_at: string;
+}
+
+interface MassingBlock {
+  id: string;
+  label: string;
+  mW: number;
+  mD: number;
+  ox: number;
+  oy: number;
+  layers: number;
+  floorH: number;
+  heights: number[];
+  mH: number;
+  baseElev: number;
+  color: string;
+  note: string;
+  levelId?: string;
+  levelName?: string;
+}
+
+export interface Massing {
+  id: number;
+  project_id: number;
+  zoning_id: number | null;
+  name: string;
+  blocks: MassingBlock[];
+  levels: { id: string; name: string; elev: number }[];
+  rules: {
+    summary?: { blocks?: number; gfa?: number; maxHeight?: number; far?: number; footprint?: number };
+    site?: { width?: number; depth?: number; area?: number };
+    tip?: string;
+  };
+  total_floor_area: number;
+  created_at: string;
+}
+
+export interface Case {
+  id: number;
+  project_id: number;
+  title: string;
+  url: string;
+  source: string;
+  content: string;
+  note: string;
+  tags: string[];
+  category_shape: string;
+  category_function: string;
+  image_count: number;
+  created_at: string;
+}
+
+interface DebateRound {
+  dimension: string;
+  pro: string;
+  con: string;
+  stance: 'support' | 'oppose' | 'neutral';
+  weight: number;
+  offline?: boolean;
+}
+
+export interface Debate {
+  id: number;
+  project_id: number;
+  direction: string;
+  rounds: DebateRound[];
+  resolution: string;
+  confidence: number;
+  model: string;
+  case_ids: number[];
+  created_at: string;
+}
+
+export interface StyleRecord {
+  id: number;
+  project_id: number;
+  dims: { label: string; score: number; hits?: string[] }[];
+  leading: string[];
+  suggestion: string;
+  mode: string;
+  created_at: string;
+}
+
+export interface ChainEntry {
+  id: number;
+  project_id: number;
+  seq: number;
+  kind: string;
+  title: string;
+  body: string;
+  ref_type: string;
+  ref_id: number | null;
+  created_at: string;
+}
+
+export interface Asset {
+  id: number;
+  project_id: number;
+  name: string;
+  kind: string;
+  path: string;
+  url: string;
+  note: string;
+  tags: string[];
+  created_at: string;
+}
+
+export interface Attachment {
+  id: number;
+  project_id: number;
+  name: string;
+  kind: string;
+  url: string;
+  size: number;
+  note: string;
+  mime: string;
+  created_at: string;
+}
+
+export interface Meta {
+  version: string;
+  stages: StageDef[];
+  styleDims: { key: string; label: string }[];
+  shapeDims: string[];
+  functionDims: string[];
+  zoneKinds: { key: string; label: string }[];
+  componentTypes: { key: string; label: string }[];
+  imageGroups: { key: string; label: string }[];
+  chainKinds: { key: string; label: string }[];
+  assetKinds: { key: string; label: string }[];
+  debateDimensions: { key: string; label: string; hint: string }[];
+}
+
+export interface Health {
+  ok: boolean;
+  version: string;
+  uptime: number;
+  ai: { provider: string; offline: boolean };
+  db: string;
+  dataDir: string;
+}
+
+interface AgentTool {
+  name: string;
+  description: string;
+  tier: 'read' | 'compute' | 'write-data';
+  parameters: { type: string; properties: Record<string, unknown>; required: string[] };
+}
+
+export interface AgentToolsResponse {
+  tools: AgentTool[];
+  forbidden: { what: string; examples: string[]; reason: string }[];
+  ai: { provider: string; model: string; hasKey: boolean; ready: boolean; hint: string };
+}
+
+export interface AgentStep {
+  round: number;
+  tool: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  result: unknown;
+  blocked?: boolean;
+}
+
+export interface AgentResult {
+  reply: string;
+  steps: AgentStep[];
+  rounds: number;
+  offline: boolean;
+  model: string;
+}

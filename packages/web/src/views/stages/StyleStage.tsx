@@ -1,0 +1,80 @@
+import { Button } from '../../components/Button.js';
+import { Card, CardHead, Empty } from '../../components/Card.js';
+import { Callout } from '../../components/Callout.js';
+import { ErrorNote } from '../../components/ErrorNote.js';
+import { useCreateStyle, useDeleteStyle, useStyles } from '../../lib/queries.js';
+
+/** 风格评估：分数只是提示，用来确认主调。 */
+export function StyleStage({ projectId }: { projectId: number }) {
+  const styles = useStyles(projectId);
+  const create = useCreateStyle(projectId);
+  const remove = useDeleteStyle(projectId);
+
+  return (
+    <div className="grid max-w-3xl gap-4">
+      <Card>
+        <CardHead title="评估风格倾向" note="按任务书与案例的关键词打分，不调模型" />
+        <div className="flex items-center gap-2 p-4">
+          <Button variant="primary" onClick={() => create.mutate({})} disabled={create.isPending}>
+            {create.isPending ? '评估中…' : '评估一次'}
+          </Button>
+          <span className="text-xs text-neutral-400">同一份任务书每次结果相同——打分是确定性的。</span>
+        </div>
+        {create.error ? <div className="px-4 pb-4"><ErrorNote error={create.error} /></div> : null}
+      </Card>
+
+      {styles.isPending ? (
+        <p className="py-8 text-center text-sm text-neutral-400">读取中…</p>
+      ) : styles.error ? (
+        <ErrorNote error={styles.error} />
+      ) : styles.data.length === 0 ? (
+        <Card>
+          <Empty>还没有评估。</Empty>
+        </Card>
+      ) : (
+        styles.data.map((s) => (
+          <Card key={s.id}>
+            <CardHead
+              title={`倾向：${s.leading.join('、') || '中性'}`}
+              note={`${s.mode === 'ai' ? 'AI 评分' : '规则评分'} · ${new Date(s.created_at).toLocaleString('zh-CN')}`}
+              actions={
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    if (confirm('删除这条评估？')) remove.mutate(s.id);
+                  }}
+                >
+                  删除
+                </Button>
+              }
+            />
+            <div className="grid gap-3 p-4">
+              <div className="grid gap-1.5">
+                {s.dims.map((d) => {
+                  const max = Math.max(...s.dims.map((x) => x.score), 1);
+                  return (
+                    <div key={d.label} className="flex items-center gap-2 text-xs">
+                      <span className="w-20 shrink-0 text-neutral-600">{d.label}</span>
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-neutral-100">
+                        <div
+                          className="h-full rounded-full bg-neutral-700"
+                          style={{ width: `${Math.round((d.score / max) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="w-8 shrink-0 text-right tabular-nums text-neutral-500">{d.score}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <Callout tone="info" title="深化建议">
+                {s.suggestion || '（没有建议）'}
+              </Callout>
+            </div>
+          </Card>
+        ))
+      )}
+      {remove.error ? <ErrorNote error={remove.error} /> : null}
+    </div>
+  );
+}

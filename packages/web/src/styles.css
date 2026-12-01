@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #f7f4ec;
+  --ink: #23231f;
+}
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}

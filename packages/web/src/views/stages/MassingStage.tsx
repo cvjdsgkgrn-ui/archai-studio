@@ -1,0 +1,240 @@
+import { useState } from 'react';
+import { Button } from '../../components/Button.js';
+import { Card, CardHead, Empty } from '../../components/Card.js';
+import { Callout } from '../../components/Callout.js';
+import { ErrorNote } from '../../components/ErrorNote.js';
+import { Label, Select } from '../../components/Field.js';
+import {
+  useCreateMassing,
+  useDeleteMassing,
+  useMassings,
+  useUpdateMassing,
+  useZonings,
+} from '../../lib/queries.js';
+import { download, fileUrl } from '../../lib/api.js';
+import type { Massing } from '../../lib/types.js';
+
+/** 体块：层数/层高可改，导出五种格式。所有数字来自后端。 */
+function Exports({ massing }: { massing: Massing }) {
+  const [facadeStyle, setFacadeStyle] = useState('fin');
+  return (
+    <div className="grid gap-2">
+      <Label hint="每种格式给谁用，决定导到哪个软件">导出</Label>
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="sm" onClick={() => download(fileUrl.massingObj(massing.id), `massing-${massing.id}.obj`)}>
+          OBJ（逐层）
+        </Button>
+        <Button size="sm" onClick={() => download(fileUrl.massingObj(massing.id, 'envelope'), `massing-${massing.id}-envelope.obj`)}>
+          OBJ（包络）
+        </Button>
+        <Button size="sm" onClick={() => download(fileUrl.massingDxf(massing.id), `massing-${massing.id}.dxf`)}>
+          DXF（毫米）
+        </Button>
+        <Button size="sm" onClick={() => download(fileUrl.massingIfc(massing.id), `massing-${massing.id}.ifc`)}>
+          IFC4
+        </Button>
+        <Button size="sm" onClick={() => download(fileUrl.massingAxo(massing.id), `axo-${massing.id}.svg`)}>
+          轴测 SVG
+        </Button>
+        <Button size="sm" onClick={() => download(fileUrl.massingSection(massing.id, 'ns'), `section-ns-${massing.id}.svg`)}>
+          横剖 SVG
+        </Button>
+        <Button size="sm" onClick={() => download(fileUrl.massingSection(massing.id, 'ew'), `section-ew-${massing.id}.svg`)}>
+          纵剖 SVG
+        </Button>
+      </div>
+      <div className="flex items-end gap-1.5">
+        <div className="w-32">
+          <Label>表皮样式</Label>
+          <Select
+            value={facadeStyle}
+            onChange={(e) => setFacadeStyle((e.target as HTMLSelectElement).value)}
+            options={[
+              { value: 'fin', label: '竖向翼片' },
+              { value: 'eave', label: '水平挑檐' },
+              { value: 'louver', label: '百叶' },
+            ]}
+          />
+        </div>
+        <Button
+          size="sm"
+          onClick={() => download(fileUrl.massingFacadeObj(massing.id, facadeStyle), `facade-${massing.id}.obj`)}
+        >
+          导出表皮 OBJ
+        </Button>
+      </div>
+      <p className="text-[11px] text-neutral-400">
+        OBJ 用米（SketchUp / Rhino / Blender），DXF 用毫米（AutoCAD / 中望 / 浩辰），IFC4 用米（Revit / ArchiCAD）。单位不一致是刻意的。
+      </p>
+    </div>
+  );
+}
+
+function BlockEditor({ massing, projectId }: { massing: Massing; projectId: number }) {
+  const update = useUpdateMassing(projectId);
+  const [layers, setLayers] = useState<Record<string, number>>(() =>
+    Object.fromEntries(massing.blocks.map((b) => [b.id, b.layers])),
+  );
+
+  const changed = massing.blocks.filter((b) => layers[b.id] !== b.layers);
+
+  const save = () => {
+    const blocks = massing.blocks.map((b) =>
+      layers[b.id] !== b.layers ? { ...b, layers: layers[b.id] } : b,
+    );
+    update.mutate({ id: massing.id, patch: { blocks } });
+  };
+
+  return (
+    <div className="grid gap-3">
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead className="text-left text-neutral-500">
+            <tr className="border-b border-neutral-200">
+              <th className="py-1.5 pr-2 font-medium">体块</th>
+              <th className="py-1.5 pr-2 font-medium">宽×深</th>
+              <th className="py-1.5 pr-2 font-medium">层数</th>
+              <th className="py-1.5 pr-2 font-medium">层高</th>
+              <th className="py-1.5 pr-2 font-medium">总高</th>
+              <th className="py-1.5 pr-2 font-medium">底标高</th>
+              <th className="py-1.5 pr-2 font-medium">Level</th>
+            </tr>
+          </thead>
+          <tbody>
+            {massing.blocks.map((b) => (
+              <tr key={b.id} className="border-b border-neutral-100">
+                <td className="py-1 pr-2 font-medium text-neutral-800">{b.label}</td>
+                <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                  {b.mW}×{b.mD}
+                </td>
+                <td className="py-1 pr-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={40}
+                    value={layers[b.id] ?? b.layers}
+                    onChange={(e) => setLayers((prev) => ({ ...prev, [b.id]: Number(e.target.value) }))}
+                    className="w-14 rounded border border-neutral-200 px-1 py-0.5 tabular-nums"
+                  />
+                </td>
+                <td className="py-1 pr-2 tabular-nums text-neutral-600">{b.floorH}</td>
+                <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                  {(layers[b.id] ?? b.layers) * b.floorH > 0
+                    ? Math.round((layers[b.id] ?? b.layers) * b.floorH * 100) / 100
+                    : b.mH}
+                </td>
+                <td className="py-1 pr-2 tabular-nums text-neutral-600">{b.baseElev}</td>
+                <td className="py-1 pr-2 text-neutral-500">{b.levelName ?? b.levelId ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button variant="primary" size="sm" onClick={save} disabled={!changed.length || update.isPending}>
+          {update.isPending ? '保存中…' : `保存（${changed.length} 处改动）`}
+        </Button>
+        <span className="text-xs text-neutral-400">改层数会重算总高与 GFA；改 Level 标高会整层联动。</span>
+      </div>
+      {update.error ? <ErrorNote error={update.error} /> : null}
+    </div>
+  );
+}
+
+export function MassingStage({ projectId }: { projectId: number }) {
+  const massings = useMassings(projectId);
+  const zonings = useZonings(projectId);
+  const create = useCreateMassing(projectId);
+  const remove = useDeleteMassing(projectId);
+  const [zoningId, setZoningId] = useState<string>('');
+  const [openId, setOpenId] = useState<number | null>(null);
+
+  const generate = () => {
+    create.mutate({ zoning_id: zoningId ? Number(zoningId) : null });
+  };
+
+  return (
+    <div className="grid max-w-5xl gap-4">
+      <Card>
+        <CardHead title="生成体块" note="把分区抬成米制体块；不选分区就用最新一版" />
+        <div className="flex items-end gap-2 p-4">
+          <div className="w-64">
+            <Label>来源分区</Label>
+            <Select
+              value={zoningId}
+              onChange={(e) => setZoningId((e.target as HTMLSelectElement).value)}
+              options={[
+                { value: '', label: '（最新一版）' },
+                ...(zonings.data ?? []).map((z) => ({ value: String(z.id), label: z.name })),
+              ]}
+            />
+          </div>
+          <Button variant="primary" onClick={generate} disabled={create.isPending}>
+            {create.isPending ? '生成中…' : '生成体块'}
+          </Button>
+        </div>
+        {create.error ? <div className="px-4 pb-4"><ErrorNote error={create.error} /></div> : null}
+      </Card>
+
+      <Callout tone="info" title="关于这些数字">
+        层数、层高、GFA、容积率全部由后端确定性推导，前端只显示。体块若挂着分区，基地尺寸取分区；
+        分区删了也不会错——生成时把基地快照写进了 rules。
+      </Callout>
+
+      {massings.isPending ? (
+        <p className="py-8 text-center text-sm text-neutral-400">读取中…</p>
+      ) : massings.error ? (
+        <ErrorNote error={massings.error} />
+      ) : massings.data.length === 0 ? (
+        <Card>
+          <Empty>还没有体块。先有一版分区，再点上面的「生成体块」。</Empty>
+        </Card>
+      ) : (
+        massings.data.map((m) => (
+          <Card key={m.id}>
+            <CardHead
+              title={m.name}
+              note={`${m.blocks.length} 块 · ${m.levels.length} 个 Level · GFA ${m.total_floor_area} ㎡ · 最高 ${
+                m.rules.summary?.maxHeight ?? '?'
+              } m · FAR ${m.rules.summary?.far ?? '?'}`}
+              actions={
+                <>
+                  <Button size="sm" onClick={() => setOpenId(openId === m.id ? null : m.id)}>
+                    {openId === m.id ? '收起' : '编辑层数'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      if (confirm(`删除体块「${m.name}」？`)) remove.mutate(m.id);
+                    }}
+                  >
+                    删除
+                  </Button>
+                </>
+              }
+            />
+            <div className="grid gap-4 p-4">
+              <img
+                src={fileUrl.massingAxo(m.id)}
+                alt="轴测"
+                className="w-full rounded-md border border-neutral-200 bg-white"
+                loading="lazy"
+              />
+              <div className="grid gap-1 text-xs text-neutral-600 sm:grid-cols-2">
+                <div>基地：{m.rules.site?.width ?? '?'}×{m.rules.site?.depth ?? '?'} m（{m.rules.site?.area ?? '?'} ㎡）</div>
+                <div>最高：{m.rules.summary?.maxHeight ?? '?'} m</div>
+                <div>容积率：{m.rules.summary?.far ?? '?'}</div>
+                <div>占地面积：{m.rules.summary?.footprint ?? '?'} ㎡</div>
+              </div>
+              {m.rules.tip ? <Callout tone="warn">{m.rules.tip}</Callout> : null}
+              {openId === m.id ? <BlockEditor massing={m} projectId={projectId} /> : null}
+              <Exports massing={m} />
+            </div>
+          </Card>
+        ))
+      )}
+      {remove.error ? <ErrorNote error={remove.error} /> : null}
+    </div>
+  );
+}
