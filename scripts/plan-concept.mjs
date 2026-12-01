@@ -6,7 +6,7 @@
 // 现在只有一份实现。
 
 import { writeFileSync } from 'node:fs';
-import { buildConceptPlan } from '../server/src/services/plan-concept.mjs';
+import { buildConceptPlan } from '../packages/core/dist/index.js';
 
 const args = process.argv.slice(2);
 const val = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
