@@ -1,0 +1,2 @@
+export const IMAGE_SVC = 'IMAGE_SVC';
+export const IMAGE_FETCHER_PORT = 'IMAGE_FETCHER_PORT';

@@ -1,0 +1,1 @@
+export const ATTACHMENT_SVC = 'ATTACHMENT_SVC';

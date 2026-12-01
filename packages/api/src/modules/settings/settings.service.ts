@@ -1,0 +1,282 @@
+// 设置与密钥分离存储：
+// - settings.json 只放非敏感配置，随时可给前端看；
+// - secrets.json 只放 API Key，权限 0600，任何接口都不回显。
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { AppPaths } from '../../config.js';
+
+export const SETTINGS_DEFAULTS = {
+  ai: {
+    provider: 'mock' as 'mock' | 'openai' | 'account',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    temperature: 0.7,
+    timeoutMs: 30000,
+    maxTokens: 1200,
+  },
+  gateway: {
+    baseUrl: 'http://127.0.0.1:8326/v1',
+    useGatewayKey: false,
+    model: '',
+  },
+  // 账号模式：用激活码换来的额度调在线服务。baseUrl 固定，不给用户改 ——
+  // 用户改了就绕过了计费，那是我们自己的损失。
+  account: {
+    baseUrl: 'https://api.archaistudio.cn/v1',
+    token: '',
+    plan: '',
+    activatedAt: '',
+  },
+  ui: {
+    theme: 'auto',
+    density: 'comfortable',
+    showGrid: true,
+  },
+  style: {
+    enabledDims: [] as string[],
+  },
+};
+
+type Json = Record<string, unknown>;
+
+function isPlainObject(value: unknown): value is Json {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readJson(file: string, fallback: Json): Json {
+  if (!existsSync(file)) return fallback;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as Json;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(file: string, data: unknown, mode: number): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode });
+  try {
+    chmodSync(file, mode);
+  } catch {
+    /* chmod 失败不影响功能，权限按 umask 走 */
+  }
+}
+
+function merge(base: Json, patch: Json): Json {
+  const out: Json = { ...base };
+  for (const [key, value] of Object.entries(patch || {})) {
+    if (isPlainObject(value) && isPlainObject(base[key])) out[key] = merge(base[key] as Json, value);
+    else if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * 旧版把网关开关放在 ai.freeGateway 里，新版提到顶层 gateway。
+ * 不认这个旧结构的话，升级后本机免费网关会被静默关掉，
+ * AI 直接掉回离线示例，用户还以为是自己没配好。
+ */
+function migrateLegacy(stored: Json): Json {
+  if (!isPlainObject(stored)) return {};
+  const next: Json = { ...stored };
+  const ai = stored.ai as Json | undefined;
+  const legacy = ai?.freeGateway as Json | undefined;
+  if (isPlainObject(legacy) && !isPlainObject(stored.gateway)) {
+    next.gateway = {
+      baseUrl: legacy.baseUrl || SETTINGS_DEFAULTS.gateway.baseUrl,
+      useGatewayKey: Boolean(legacy.useGatewayKey),
+      model: legacy.model || '',
+    };
+  }
+  if (isPlainObject(ai)) {
+    // apiKey 和 freeGateway 都不该留在设置文件里：前者是密钥，后者已被 gateway 取代。
+    const { freeGateway: _fg, apiKey: _ak, ...rest } = ai;
+    next.ai = rest;
+  }
+  return next;
+}
+
+export class SettingsService {
+  private cache: Json | null = null;
+
+  constructor(private readonly paths: AppPaths) {}
+
+  private load(): Json {
+    if (this.cache) return this.cache;
+    const stored = readJson(this.paths.settings, {});
+    const migrated = migrateLegacy(stored);
+
+    // 旧版允许把明文 Key 写在 settings.json 里。搬到 secrets.json，
+    // 同时把设置文件里的那份删掉，否则 /api/v1/settings 会把它原样吐出去。
+    const storedAi = stored.ai as Json | undefined;
+    const legacyKey = typeof storedAi?.apiKey === 'string' ? (storedAi.apiKey as string).trim() : '';
+    if (legacyKey) {
+      const secrets = readJson(this.paths.secrets, {});
+      if (!secrets.apiKey) writeJson(this.paths.secrets, { ...secrets, apiKey: legacyKey }, 0o600);
+      writeJson(this.paths.settings, migrated, 0o600);
+    }
+
+    this.cache = merge(structuredClone(SETTINGS_DEFAULTS) as unknown as Json, migrated);
+    return this.cache;
+  }
+
+  all(): Json {
+    return structuredClone(this.load());
+  }
+
+  /** 内部使用：真实密钥，绝不返回给前端。 */
+  apiKey(): string {
+    if (process.env.ARCHAI_AI_KEY) return process.env.ARCHAI_AI_KEY.trim();
+    const secrets = readJson(this.paths.secrets, {});
+    return typeof secrets.apiKey === 'string' ? secrets.apiKey.trim() : '';
+  }
+
+  /** 账号模式的令牌：环境变量优先（便于测试），其次 secrets.json。 */
+  accountToken(): string {
+    if (process.env.ARCHAI_ACCOUNT_TOKEN) return process.env.ARCHAI_ACCOUNT_TOKEN.trim();
+    const secrets = readJson(this.paths.secrets, {});
+    return typeof secrets.accountToken === 'string' ? secrets.accountToken.trim() : '';
+  }
+
+  gatewayKey(): string {
+    const env = String(process.env.DSH_OPENAI_GATEWAY_API_KEY || '').trim();
+    if (env) return env;
+    const file = path.join(process.env.HOME || '', '.dsh', 'openai-gateway', 'api-key');
+    try {
+      return readFileSync(file, 'utf8').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  /** 设置更新只接受白名单字段；apiKey 单独处理。 */
+  update(patch: Json): Json {
+    const current = this.load();
+    const allowed: Json = {};
+    // 字符串字段不能原样落盘：传个 [] 或 {} 会写进 settings.json，
+    // 之后 AI 请求体里的 model 变成数组，接口一直 400，而设置页看起来一切正常。
+    const asString = (value: unknown, fallback: unknown, max = 400): string =>
+      typeof value === 'string' ? value.trim().slice(0, max) : String(fallback ?? '');
+
+    const curAi = current.ai as Json;
+    const curGw = current.gateway as Json;
+    const curAcc = current.account as Json;
+    const curUi = current.ui as Json;
+
+    if (isPlainObject(patch.ai)) {
+      const ai = patch.ai;
+      const next: Json = {};
+      for (const key of ['provider', 'baseUrl', 'model', 'temperature', 'timeoutMs', 'maxTokens']) {
+        if (ai[key] !== undefined) next[key] = ai[key];
+      }
+      if (next.provider && !['mock', 'openai', 'account'].includes(String(next.provider))) {
+        next.provider = curAi.provider;
+      }
+      if (next.baseUrl !== undefined) next.baseUrl = asString(next.baseUrl, curAi.baseUrl) || curAi.baseUrl;
+      if (next.model !== undefined) next.model = asString(next.model, curAi.model, 120);
+      if (next.temperature !== undefined) {
+        next.temperature = Math.min(2, Math.max(0, Number(next.temperature) || 0));
+      }
+      if (next.timeoutMs !== undefined) {
+        next.timeoutMs = Math.min(120000, Math.max(3000, Number(next.timeoutMs) || 30000));
+      }
+      if (next.maxTokens !== undefined) {
+        next.maxTokens = Math.min(8000, Math.max(128, Number(next.maxTokens) || 1200));
+      }
+      allowed.ai = next;
+    }
+    if (isPlainObject(patch.gateway)) {
+      const gw = patch.gateway;
+      const next: Json = {};
+      for (const key of ['baseUrl', 'useGatewayKey', 'model']) {
+        if (gw[key] !== undefined) next[key] = gw[key];
+      }
+      if (next.useGatewayKey !== undefined) next.useGatewayKey = Boolean(next.useGatewayKey);
+      if (next.baseUrl !== undefined) next.baseUrl = asString(next.baseUrl, curGw.baseUrl) || curGw.baseUrl;
+      if (next.model !== undefined) next.model = asString(next.model, curGw.model, 120);
+      allowed.gateway = next;
+    }
+    if (isPlainObject(patch.account)) {
+      const acc = patch.account;
+      const next: Json = {};
+      // 允许改 baseUrl 是为了自测与私有部署；正式包里前端不给这个输入框。
+      if (acc.baseUrl !== undefined) {
+        next.baseUrl = asString(acc.baseUrl, curAcc.baseUrl) || curAcc.baseUrl;
+      }
+      if (acc.plan !== undefined) next.plan = asString(acc.plan, '', 40);
+      if (acc.activatedAt !== undefined) next.activatedAt = asString(acc.activatedAt, '', 40);
+      allowed.account = next;
+    }
+    if (isPlainObject(patch.ui)) {
+      const ui = patch.ui;
+      const next: Json = {};
+      for (const key of ['theme', 'density', 'showGrid']) {
+        if (ui[key] !== undefined) next[key] = ui[key];
+      }
+      for (const key of ['theme', 'density']) {
+        if (next[key] !== undefined) next[key] = asString(next[key], curUi[key], 20) || curUi[key];
+      }
+      if (next.showGrid !== undefined) next.showGrid = Boolean(next.showGrid);
+      allowed.ui = next;
+    }
+    if (isPlainObject(patch.style)) {
+      const style = patch.style;
+      const next: Json = {};
+      if (Array.isArray(style.enabledDims)) {
+        next.enabledDims = style.enabledDims.filter((d): d is string => typeof d === 'string').slice(0, 20);
+      }
+      allowed.style = next;
+    }
+
+    const next = merge(current, allowed);
+    writeJson(this.paths.settings, next, 0o600);
+    this.cache = next;
+
+    // 账号 token 也进 secrets.json：它不是配置，是凭据。
+    if (isPlainObject(patch.account) && Object.hasOwn(patch.account, 'token')) {
+      const value = patch.account.token;
+      const secrets = readJson(this.paths.secrets, {});
+      if (value === null || value === '') {
+        delete secrets.accountToken;
+        writeJson(this.paths.secrets, secrets, 0o600);
+      } else if (typeof value === 'string' && value.trim()) {
+        secrets.accountToken = value.trim();
+        writeJson(this.paths.secrets, secrets, 0o600);
+      }
+    }
+
+    // 只有明确传入新的非占位字符串才改写密钥；传 null 表示清除。
+    if (isPlainObject(patch.ai) && Object.hasOwn(patch.ai, 'apiKey')) {
+      const value = patch.ai.apiKey;
+      if (value === null || value === '') {
+        const secrets = readJson(this.paths.secrets, {});
+        delete secrets.apiKey;
+        writeJson(this.paths.secrets, secrets, 0o600);
+      } else if (typeof value === 'string' && value !== '***' && !value.startsWith('***')) {
+        writeJson(this.paths.secrets, { apiKey: value.trim() }, 0o600);
+      }
+      // 值等于 *** 时视为「保持原密钥」，什么都不做。
+    }
+    return this.publicView();
+  }
+
+  publicView(): Json {
+    const s = this.all();
+    const ai = (s.ai ?? {}) as Json;
+    const gateway = (s.gateway ?? {}) as Json;
+    const account = (s.account ?? {}) as Json;
+    // 无论 AI 配置从哪来，密钥永远不出现在响应里，只回一个 hasKey 布尔值。
+    const { apiKey: _omit, ...aiPublic } = ai;
+    return {
+      ai: { ...aiPublic, hasKey: Boolean(this.apiKey()) },
+      gateway: { ...gateway, hasKey: Boolean(this.gatewayKey()) },
+      account: { ...account, hasToken: Boolean(this.accountToken()), baseUrl: account.baseUrl || '' },
+      ui: s.ui,
+      style: s.style,
+    };
+  }
+
+  settingsFile(): string {
+    return this.paths.settings;
+  }
+}

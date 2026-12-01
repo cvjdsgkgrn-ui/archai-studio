@@ -1,0 +1,2 @@
+export const AGENT_EXECUTOR = 'AGENT_EXECUTOR';
+export const AGENT_RUNNER = 'AGENT_RUNNER';

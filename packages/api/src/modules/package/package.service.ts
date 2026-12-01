@@ -1,0 +1,320 @@
+// 成果包与整库备份。
+//
+// 两条边界：
+//   1. **备份绝不带密钥**：secrets.json 里有 API Key，而备份常被丢进网盘。
+//   2. **安全拉链（VACUUM INTO）而不是复制文件**：WAL 下最新改动还在 -wal 里。
+import { Inject, Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { eq } from 'drizzle-orm';
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import {
+  buildProperties,
+  buildZip,
+  chainToMarkdown,
+  csvEscape,
+  dxfSummary,
+  ifcSummary,
+  type ZipFile,
+} from '@archai/core';
+import * as schema from '../../db/schema.js';
+import { DB_HANDLE } from '../project/project.tokens.js';
+import { CONFIG, PATHS } from '../db/db.tokens.js';
+import type { AppConfig, AppPaths } from '../../config.js';
+import { HttpError, notFound } from '../../common/http-error.js';
+import { ZONING_SVC } from '../zoning/zoning.tokens.js';
+import { MASSING_SVC } from '../massing/massing.tokens.js';
+import { STYLE_SVC } from '../style/style.tokens.js';
+import { CHAIN_SVC } from '../chain/chain.tokens.js';
+import type { ZoningService } from '../zoning/zoning.service.js';
+import type { MassingService } from '../massing/massing.service.js';
+import type { StyleService } from '../style/style.service.js';
+import type { ChainService } from '../project/chain.service.js';
+
+export interface BackupResult {
+  zip: Uint8Array;
+  name: string;
+  notes: string[];
+  uploadCount: number;
+  dbBytes: number;
+}
+
+export interface PackageResult {
+  zip: Uint8Array;
+  name: string;
+  /** 缺了哪些件。在清单里点名，不静默跳过。 */
+  missing: string[];
+  files: string[];
+}
+
+/**
+ * 文件名安全化：去掉路径分隔与保留字符，避免解压时越界。
+ *
+ * 控制字符按码点过滤而不是写进正则字面量 —— 正则里的 \u0000-\u001f
+ * 读起来像乱码，而且会让 lint 的 no-control-regex 报警。
+ */
+const UNSAFE_FILENAME = new Set(['/', '\\', ':', '*', '?', '"', '<', '>', '|']);
+
+function safeBase(name: string): string {
+  const cleaned = Array.from(String(name ?? ''))
+    .filter((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      if (code < 0x20 || code === 0x7f) return false;
+      return !UNSAFE_FILENAME.has(ch);
+    })
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  return cleaned || 'project';
+}
+
+@Injectable()
+export class PackageService {
+  constructor(
+    @Inject(DB_HANDLE) private readonly db: BetterSQLite3Database<typeof schema>,
+    @Inject(CONFIG) private readonly config: AppConfig,
+    @Inject(PATHS) private readonly paths: AppPaths,
+    @Inject(ZONING_SVC) private readonly zoning: ZoningService,
+    @Inject(MASSING_SVC) private readonly massing: MassingService,
+    @Inject(STYLE_SVC) private readonly style: StyleService,
+    @Inject(CHAIN_SVC) private readonly chain: ChainService,
+    @Inject('RAW_DB') private readonly raw: { exec: (sql: string) => unknown },
+    @Inject('APP_VERSION') private readonly version: string,
+  ) {}
+
+  backup(): BackupResult {
+    const notes: string[] = [];
+    const files: ZipFile[] = [];
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'archai-backup-'));
+    try {
+      const snapFile = path.join(tmp, 'archai.sqlite');
+      let dbBytes: Uint8Array;
+      try {
+        // 路径里的单引号要转义，否则会把 SQL 拼坏
+        this.raw.exec(`VACUUM INTO '${snapFile.replace(/'/g, "''")}'`);
+        dbBytes = readFileSync(snapFile);
+        files.push({ name: 'archai.sqlite', data: dbBytes });
+      } catch (err) {
+        // 快照失败时不要在备份里塞一个看起来正常的残包
+        throw new HttpError(
+          500,
+          `数据库快照失败：${(err as Error).message}。清理磁盘后重试，或手动复制数据目录 ${this.config.dataDir}`,
+        );
+      }
+
+      let uploadCount = 0;
+      try {
+        for (const entry of readdirSync(this.paths.uploads, { withFileTypes: true })) {
+          if (!entry.isFile()) continue;
+          files.push({
+            name: `uploads/${entry.name}`,
+            data: readFileSync(path.join(this.paths.uploads, entry.name)),
+          });
+          uploadCount += 1;
+        }
+      } catch {
+        // uploads 不存在不是错误：新装的应用还没传过文件
+      }
+
+      const sha = createHash('sha256').update(Buffer.from(dbBytes)).digest('hex');
+      const generatedAt = new Date().toISOString();
+      files.unshift({
+        name: 'README.md',
+        data: [
+          '# ArchAI Studio 数据备份',
+          '',
+          `- 生成时间：${generatedAt.slice(0, 16).replace('T', ' ')}`,
+          `- 版本：${this.version}`,
+          `- 数据库：archai.sqlite（${(dbBytes.length / 1024).toFixed(0)} KB）`,
+          `- 数据库 SHA256：${sha}`,
+          `- 附件：${uploadCount} 个`,
+          '',
+          '## 恢复',
+          '',
+          '1. 退出应用。',
+          '2. 把 archai.sqlite 覆盖到数据目录。',
+          '3. 把 uploads/ 整个覆盖到数据目录下的 uploads/。',
+          `4. 当前数据目录：${this.config.dataDir}`,
+          '',
+          '## 包里没有的东西',
+          '',
+          '- API Key 与账号令牌（secrets.json）：备份常被放到网盘或发给别人，',
+          '  带出密钥比重新填一次设置麻烦得多。重装后到「设置 → AI」重新填即可。',
+          '',
+        ].join('\n'),
+      });
+
+      notes.push('不含 API Key 与账号令牌');
+      notes.push(`含 ${uploadCount} 个附件`);
+
+      return {
+        zip: buildZip(files),
+        name: `archai-backup-${generatedAt.replace(/[:.]/g, '-').slice(0, 19)}.zip`,
+        notes,
+        uploadCount,
+        dbBytes: dbBytes.length,
+      };
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  /** 项目成果包：图纸、模型、指标、思维链与清单。缺件在清单里点名。 */
+  packageProject(projectId: number): PackageResult {
+    const project = this.db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get();
+    if (!project) throw notFound('项目不存在');
+
+    const files: ZipFile[] = [];
+    const missing: string[] = [];
+    const rows: string[][] = [['文件', '内容', '口径']];
+
+    const zoning = this.zoning.list(projectId)[0];
+    if (zoning) {
+      files.push({ name: 'drawings/zoning.svg', data: String(zoning.svg ?? '') });
+      files.push({
+        name: 'drawings/zoning.json',
+        data: JSON.stringify(
+          {
+            site: { w: zoning.site_w, d: zoning.site_d, area: zoning.site_area },
+            zones: zoning.zones,
+            strategy: zoning.strategy,
+            revision: zoning.revision,
+          },
+          null,
+          2,
+        ),
+      });
+      rows.push(['drawings/zoning.svg', '功能分区图', '红线、网格、指北针、比例尺；坐标归一化 0–100']);
+      rows.push(['drawings/zoning.json', '分区数据', '分区坐标、面积（m²）、层数']);
+    } else {
+      missing.push('功能分区（先在第 4 步生成一版）');
+    }
+
+    const massing = this.massing.list(projectId)[0];
+    if (massing) {
+      const out = this.massing.exports(massing.id);
+      files.push({ name: 'model/massing.obj', data: out.obj });
+      files.push({ name: 'model/massing-axo.svg', data: out.axo });
+      files.push({ name: 'model/rules.json', data: JSON.stringify(massing.rules, null, 2) });
+      files.push({ name: 'model/blocks.json', data: JSON.stringify(massing.blocks, null, 2) });
+      files.push({ name: 'model/massing-envelope.obj', data: out.objEnvelope });
+      // 属性集不在 MassingExports 里：它由 core 的 buildProperties 从体块与层推导，
+      // 在导出时现算，避免存两份（存两份就会有一天不一致）。
+      const props = buildProperties({
+        blocks: massing.blocks,
+        levels: massing.levels,
+        site: (massing.rules.site ?? {}) as { width?: number; depth?: number; area?: number },
+        projectName: String(project.name ?? ''),
+      });
+      files.push({ name: 'model/properties.json', data: JSON.stringify(props, null, 2) });
+      rows.push(['model/massing.obj', '体块 OBJ（逐层）', '米制，原点西南角，含 site_boundary']);
+      rows.push(['model/massing-axo.svg', '体块轴测', '等距投影，单位米']);
+      rows.push(['model/rules.json', '参数化规则', '体块尺寸、层数、层高、退让建议']);
+      rows.push(['model/blocks.json', '体块原始数据', '未归一化，便于二次处理']);
+      rows.push(['model/properties.json', '构件属性集', 'Pset_Common/Geometry/FireSafety/Material']);
+      // 尺寸核对用：不止给人看，也让「包里的数和界面上的数一样」可验
+      const savedSite = (massing.rules.site ?? {}) as { width?: number; depth?: number };
+      const dxf = dxfSummary({ blocks: massing.blocks }, {
+        w: Number(savedSite.width ?? 0) || 0,
+        d: Number(savedSite.depth ?? 0) || 0,
+      } as never);
+      const ifc = ifcSummary({ blocks: massing.blocks });
+      rows.push(['（未打包）', 'DXF / IFC 面数核对', `DXF ${dxf.faces} 面 · IFC ${ifc.slabs} 板`]);
+    } else {
+      missing.push('体块（先在第 5 步生成一版）');
+    }
+
+    const style = this.style.list(projectId)[0];
+    if (style) {
+      files.push({ name: 'analysis/style.json', data: JSON.stringify(style, null, 2) });
+      rows.push(['analysis/style.json', '风格评分', '六维 0–10，含依据片段或语义标注']);
+    } else {
+      missing.push('风格评估（先在第 6 步评估一次）');
+    }
+
+    const entries = this.chain.list(projectId);
+    const chainMd = chainToMarkdown(
+      String(project.name ?? ''),
+      entries
+        .filter((e) => typeof e.seq === 'number')
+        .map((e) => ({
+          seq: e.seq as number,
+          kind: String(e.kind ?? ''),
+          title: String(e.title ?? ''),
+          body: String(e.body ?? ''),
+          created_at: String(e.created_at ?? ''),
+        })),
+    );
+    files.push({ name: 'analysis/chain.md', data: chainMd });
+    rows.push(['analysis/chain.md', '思维链', '带时间戳的推导条目']);
+    if (!entries.length) missing.push('思维链记录（导出时还没有任何记录，文件为空）');
+
+    // 指标表：一行一个口径，方便直接贴进汇报
+    const metrics: string[][] = [['指标', '数值', '口径']];
+    const siteArea = Number(zoning?.site_area) || Number((project.site_data as { area?: number } | null)?.area) || 0;
+    if (zoning) {
+      const built = zoning.zones.filter((z) => z.kind === 'volume' || z.kind === 'support');
+      const footprint = built.reduce((sum, z) => sum + (z.area ?? 0), 0);
+      metrics.push(['基地面积', String(Math.round(siteArea * 10) / 10), '红线内，m²']);
+      metrics.push(['建筑基底', String(Math.round(footprint * 10) / 10), '可建分区占地，m²']);
+    }
+    if (project.brief) metrics.push(['任务书字数', String(project.brief.length), '含全部正文，供核对']);
+    if (massing) {
+      const summary = (massing.rules.summary ?? {}) as {
+        footprint?: number;
+        gfa?: number;
+        far?: number;
+        maxHeight?: number;
+      };
+      metrics.push(['体块基底', String(summary.footprint ?? ''), '体块占地，m²']);
+      metrics.push(['估算建筑面积', String(summary.gfa ?? ''), '体块基底 × 层数，m²']);
+      metrics.push(['容积率', String(summary.far ?? ''), 'GFA ÷ 基地面积']);
+      metrics.push(['最高点', String(summary.maxHeight ?? ''), 'm']);
+    }
+    if (style) {
+      metrics.push(['风格倾向', style.leading.join('、') || '中性', '文本证据评分，非定论']);
+    }
+    // BOM 让 Excel 直接认出 UTF-8，不然中文全变乱码
+    files.push({
+      name: 'indicators.csv',
+      data: `\uFEFF${metrics.map((row) => row.map(csvEscape).join(',')).join('\n')}\n`,
+    });
+
+    const generatedAt = new Date().toISOString();
+    const manifest = [
+      `# ${project.name} · 成果包`,
+      '',
+      `- 生成时间：${generatedAt.slice(0, 16).replace('T', ' ')}`,
+      `- 项目：${project.name}（#${project.id}）`,
+      '- 生成工具：ArchAI Studio（本地，单用户）',
+      '',
+      '## 包含的文件',
+      '',
+      '| 文件 | 内容 | 口径 |',
+      '|---|---|---|',
+      ...rows.slice(1).map((r) => `| ${r[0]} | ${r[1]} | ${r[2]} |`),
+      '',
+      '## 缺失的件',
+      '',
+      missing.length ? missing.map((item) => `- ${item}`).join('\n') : '无：本轮八阶段产出齐全。',
+      '',
+      '## 使用说明',
+      '',
+      '- OBJ 可直接导入 SketchUp / Rhino / Blender，量出来就是真实尺寸。',
+      '- 若后续改了分区或体块，重新导出即可，本包不参与版本管理。',
+      '',
+    ].join('\n');
+
+    files.unshift({ name: 'README.md', data: manifest });
+
+    return {
+      zip: buildZip(files),
+      name: `${safeBase(String(project.name ?? ''))}-成果包-${generatedAt.slice(0, 10)}.zip`,
+      missing,
+      files: files.map((f) => f.name),
+    };
+  }
+}
