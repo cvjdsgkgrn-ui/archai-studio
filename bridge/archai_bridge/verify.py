@@ -72,7 +72,11 @@ def verify_ifc(path: str, deepen: dict, size_tol_mm: int = SIZE_TOL_MM,
             redraw += 1
             rows.append({"id": cid, "judge": "fail", "delta": deltas, "note": "尺寸/标高超差"})
         else:
-            rows.append({"id": cid, "judge": "pass", "delta": deltas})
+            # pass 行也带 want：只有「期望 60600 / 偏差 0」放在一起看，
+            # 才证明这是量对了而非两个 0 相比。
+            rows.append({"id": cid, "judge": "pass", "want": {
+                "w": want["width"], "d": want["depth"], "h": want_h, "elev": want["elevation"],
+            }, "delta": deltas})
     for cid in measured.keys() - expected.keys():
         rows.append({"id": cid, "judge": "warn", "note": "多出（模型里有，指令里没有）"})
         redraw += 1
@@ -151,6 +155,24 @@ def verify_dxf(path: str, deepen: dict) -> dict:
     return _report(rows, {"verdict": verdict, "note": "DXF 为 2D 平面，无 id：只做聚合校验"}, "dxf")
 
 
+def _fmt_want(want) -> str:
+    """期望值的单行写法。dict 走紧凑格式，避免撑破表格。"""
+    if want in (None, "—"):
+        return "—"
+    if isinstance(want, dict):
+        return " ".join(f"{k}={v}" for k, v in want.items())
+    return str(want)
+
+
+def _fmt_delta(delta) -> str:
+    """偏差值的单行写法。全 0 是最好读的结论，所以直接写成「全部 0」。"""
+    if isinstance(delta, dict):
+        if all(abs(float(v)) < 1e-9 for v in delta.values()):
+            return "全部 0"
+        return " ".join(f"{k}{v:+g}" for k, v in delta.items() if abs(float(v)) > 1e-9)
+    return str(delta)
+
+
 def render(result: dict) -> str:
     """一屏人读结论。"""
     s = result["summary"]
@@ -158,11 +180,22 @@ def render(result: dict) -> str:
     if result["kind"] == "ifc":
         head += "　（期望 {expected} / 读回 {measured} / 需重画 {redraw}，比例 {redrawRatio}）".format(**s)
     lines = [head, ""]
-    lines.append("| 项 | 期望 | 实测 | 判定 | 说明 |")
+    # IFC 行里填的是 delta（实测减期望），不是实测值 —— 全 0 表示完全吻合。
+    # DXF 行填的确实是实测值。表头照实写，否则看的人会以为「实测 0 米宽」，
+    # 把真通过当成假通过（我自己第一次就是这么误读的）。
+    if result["kind"] == "ifc":
+        lines.append("| 项 | 期望 | 偏差（实测−期望） | 判定 | 说明 |")
+    else:
+        lines.append("| 项 | 期望 | 实测 | 判定 | 说明 |")
     lines.append("|---|---|---|---|---|")
     for row in result["rows"]:
+        # 偏差优先放「偏差」列，其次才是 got；说明列只放 note。
+        if row.get("delta") is not None:
+            mid = _fmt_delta(row["delta"])
+        else:
+            mid = row.get("got", "—")
         lines.append("| {0} | {1} | {2} | {3} | {4} |".format(
-            row.get("id", ""), row.get("want", "—"), row.get("got", "—"),
-            row.get("judge", ""), row.get("note") or row.get("delta") or ""))
+            row.get("id", ""), _fmt_want(row.get("want")), mid,
+            row.get("judge", ""), row.get("note", "")))
     lines += ["", "容差：尺寸与标高 {size_mm} mm 绝对，需重画上限 {redrawRatio}".format(**result["tol"])]
     return "\n".join(lines)
