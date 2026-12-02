@@ -1,6 +1,8 @@
-"""三种导出：DXF（3DFACE/R2000）、IFC4 子集、.3dm。
+"""三种导出：DXF（2D 平面 / R2000）、IFC4 子集、.3dm（三维体量）。
 
 DXF 与 IFC 全部手写，不借第三方；.3dm 必须借 rhino3dm（二进制 openNURBS 归档）。
+分工（2026-12-02）：DXF 只出 CAD 画平面 —— 全部 LWPOLYLINE，z 恒 0，按「类型-楼层」分图层；
+三维体量只走 .3dm（Brep）与 IFC（ExtrudedAreaSolid），不再用 3DFACE 在 DXF 里重复表达。
 依据：docs/research/2026-11-17-export-formats.md 的实测结论。
 """
 from __future__ import annotations
@@ -9,8 +11,9 @@ import uuid
 
 MM = 1000.0
 
-# DXF 手写的最小 R2000 骨架：$INSUNITS 只在 R2000 起能写，3DFACE 每角带 WCS 三坐标。
-DXF_HEAD = """0
+# DXF 手写的最小 R2000 骨架：$INSUNITS 只在 R2000 起能写。
+# 图层表按构件动态生成（A-MASS-<层> / A-SLAB-<层>），所以头尾拆成三段。
+DXF_HEAD_PRE = """0
 SECTION
 2
 HEADER
@@ -36,39 +39,17 @@ TABLES
 TABLE
 2
 LAYER
-70
-4
-0
-LAYER
+5
 2
+330
 0
+100
+AcDbSymbolTable
 70
-0
-62
-7
-6
-CONTINUOUS
-0
-LAYER
-2
-A-MASS
-70
-0
-62
-150
-6
-CONTINUOUS
-0
-LAYER
-2
-A-SLAB
-70
-0
-62
-30
-6
-CONTINUOUS
-0
+{count}
+"""
+
+DXF_MID = """0
 ENDTAB
 0
 ENDSEC
@@ -89,44 +70,86 @@ def _tag(code, value):
     return f"{code}\n{value}\n"
 
 
-def _face(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, layer):
-    """一个 3DFACE：四角全带 xyz（group 10..33），这是能回答「量出来等不等于真实尺寸」的唯一写法。"""
+def _layer(name, color, handle):
+    """一条 LAYER 记录。
+
+    R2000 里每条记录都要 5（handle）、330（owner）与两个子类标记。
+    缺了 AutoCAD 自己会补，ezdxf 会记一条 Fixed invalid table head handle ——
+    那就是「文件不干净」的实证，严格解析器可能直接拒。
+    """
     return (
-        _tag(0, "3DFACE") + _tag(8, layer)
-        + _tag(10, f"{x0:.4f}") + _tag(20, f"{y0:.4f}") + _tag(30, f"{z0:.4f}")
-        + _tag(11, f"{x1:.4f}") + _tag(21, f"{y1:.4f}") + _tag(31, f"{z1:.4f}")
-        + _tag(12, f"{x2:.4f}") + _tag(22, f"{y2:.4f}") + _tag(32, f"{z2:.4f}")
-        + _tag(13, f"{x3:.4f}") + _tag(23, f"{y3:.4f}") + _tag(33, f"{z3:.4f}")
+        _tag(0, "LAYER")
+        + _tag(5, format(handle, "X"))
+        + _tag(330, "2")
+        + _tag(100, "AcDbSymbolTableRecord")
+        + _tag(100, "AcDbLayerTableRecord")
+        + _tag(2, name)
         + _tag(70, 0)
+        + _tag(62, color)
+        + _tag(6, "CONTINUOUS")
     )
 
 
-def _box(x0, y0, z0, x1, y1, z1, layer):
-    """六面体：底面、顶面、四个侧面。坐标全部以米写，配 $INSUNITS=6（米）。"""
-    out = []
-    b = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)]
-    t = [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
-    out.append(_face(*b[0], *b[1], *b[2], *b[3], layer))
-    out.append(_face(*t[3], *t[2], *t[1], *t[0], layer))
-    for i in range(4):
-        j = (i + 1) % 4
-        out.append(_face(*b[i], *b[j], *t[j], *t[i], layer))
-    return "".join(out)
+def _poly(x0, y0, x1, y1, layer):
+    """一个闭合 LWPOLYLINE：只有 x/y，elevation 与 thickness 都写 0 —— 这是 2D 平面。"""
+    return (
+        _tag(0, "LWPOLYLINE")
+        + _tag(100, "AcDbEntity") + _tag(8, layer)
+        + _tag(100, "AcDbPolyline") + _tag(90, 4) + _tag(70, 1)
+        + _tag(38, "0") + _tag(39, "0")
+        + _tag(10, f"{x0:.4f}") + _tag(20, f"{y0:.4f}")
+        + _tag(10, f"{x1:.4f}") + _tag(20, f"{y0:.4f}")
+        + _tag(10, f"{x1:.4f}") + _tag(20, f"{y1:.4f}")
+        + _tag(10, f"{x0:.4f}") + _tag(20, f"{y1:.4f}")
+    )
+
+
+def plan_layer(component: dict, levels) -> str:
+    """构件在平面图里的图层：A-MASS-F<n> / A-SLAB-F<n>。
+
+    图层是 DXF 里唯一的语义，所以按楼层分开 —— 所有楼板的矩形在 z=0 是重叠的，
+    不分层的话平面图没法看。
+
+    **编号规则与 core（packages/core/src/export/dxf.ts）严格一致**：
+    按标高排序后的序号，F1 是最低层。两个入口导出同一个项目时图层名必须对得上，
+    否则同一个人在网页导一份、在 bridge 导一份，CAD 里就是两套层。
+
+    为什么不用 levelId：它是数据里可选的，同一栋楼有的构件有、有的没有，
+    直接用会出现 A-MASS-L1 与 A-MASS-F1 并存 —— 同一层被拆成两个图层。
+    levels 表已经按标高排好序（deepen.project 里 sort 过），取它的下标即可。
+    """
+    kind = "A-MASS" if component["type"] == "mass" else "A-SLAB"
+    elevation = component["elevation"]
+    # levels 里的 elevation 是毫米整数，直接定位；找不到就退回第一层（不编造层号）
+    index = next((i for i, lv in enumerate(levels) if lv["elevation"] == elevation), 0)
+    return kind + "-F" + str(index + 1)
 
 
 def to_dxf(deepen: dict) -> str:
-    """体量画实高，楼板画 200 mm 厚的板。毫米输入，米输出（$INSUNITS=6）。"""
+    """2D 平面：每个构件一个闭合矩形，z 恒 0，按「类型-楼层」分图层。
+
+    高度不写进 DXF：三维体量在 .3dm（Brep）与 IFC（ExtrudedAreaSolid）里表达。
+    毫米输入，米输出（$INSUNITS=6）。
+    """
+    levels = deepen.get("levels") or []
     body = []
+    names = set()
     for c in deepen["components"]:
         x0 = c["origin"][0] / MM
         y0 = c["origin"][1] / MM
-        z0 = c["origin"][2] / MM
         x1 = x0 + c["width"] / MM
         y1 = y0 + c["depth"] / MM
-        high = c.get("heightZ") or c.get("thickness") or 0
-        layer = "A-MASS" if c["type"] == "mass" else "A-SLAB"
-        body.append(_box(x0, y0, z0, x1, y1, z0 + high / MM, layer))
-    return DXF_HEAD + "".join(body) + DXF_TAIL
+        layer = plan_layer(c, levels)
+        names.add(layer)
+        body.append(_poly(x0, y0, x1, y1, layer))
+    ordered = sorted(names)
+    colors = {n: 150 if n.startswith("A-MASS") else 30 for n in ordered}
+    # handle 从 0x10 起顺排，避开表头用的 0x2。0 层是 DXF 保留层，必须存在。
+    records = [_layer("0", 7, 0x10)]
+    for i, name in enumerate(ordered):
+        records.append(_layer(name, colors[name], 0x11 + i))
+    head = DXF_HEAD_PRE.format(count=len(ordered) + 1) + "".join(records)
+    return head + DXF_MID + "".join(body) + DXF_TAIL
 
 
 # ── IFC4 ──────────────────────────────────────────────────────────────────────

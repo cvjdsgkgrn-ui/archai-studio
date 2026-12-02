@@ -18,11 +18,11 @@ python3.14 -m venv .venv
 ## 用
 
 ```bash
-# 命令行自检（起真服务、出三件文件、回校）
-.venv/bin/python -m bridge.selfcheck 3
+# 命令行自检（出三件文件、回校）。bridge 不是安装包，必须把 bridge/ 放进 PYTHONPATH。
+PYTHONPATH=bridge .venv/bin/python -m bridge.selfcheck 3
 
-# 当 MCP 服务跑（stdio）
-.venv/bin/python -m archai_bridge.mcp_server
+# 当 MCP 服务跑（stdio），同样要 PYTHONPATH=bridge
+PYTHONPATH=bridge .venv/bin/python -m archai_bridge.mcp_server
 ```
 
 四个 MCP 工具：
@@ -31,8 +31,8 @@ python3.14 -m venv .venv
 |---|---|
 | `archai_projects` | 列出本机库里的项目与几何来源 |
 | `archai_deepen` | 项目 → `archai-deepen/1` 指令 + 人读作业单（不落盘） |
-| `archai_export` | 指令 → DXF / IFC / `.3dm`，写进 `outbox/export/` |
-| `archai_verify` | 读回刚导出的文件，逐构件比对，给判定表 |
+| `archai_export` | 指令 → DXF（2D 平面）/ IFC / `.3dm`（体量），写进 `outbox/export/` |
+| `archai_verify` | 读回刚导出的文件给判定表（IFC 逐构件 / DXF 验 2D 平面） |
 
 ## 接进 DSH
 
@@ -48,6 +48,7 @@ python3.14 -m venv .venv
         args: [ '-m', 'archai_bridge.mcp_server' ]
         env:
           ARCHAI_ROOT: <仓库路径>
+          PYTHONPATH: <仓库路径>/bridge
         failOnStartupError: false
 ```
 
@@ -55,9 +56,12 @@ python3.14 -m venv .venv
 
 | 格式 | 谁写的 | 能带语义吗 | 验收 |
 |---|---|---|---|
-| DXF R2000 | 本仓手写，零依赖 | 不能，只有图层名 | `ezdxf` 读回 + audit + 量包络 |
+| DXF R2000（2D 平面） | 本仓手写，零依赖 | 不能，只有图层名（`A-MASS-<层>` / `A-SLAB-<层>`） | `ezdxf` 读回 + audit + 验闭合/平面/轮廓 |
 | IFC4 子集 | 本仓手写，零依赖 | 能，`Pset_Archai` 带 componentId | `ifcopenshell` 读几何 + 逐构件比对 |
-| `.3dm` | `rhino3dm`（MIT，不需 Rhino 许可） | 能，`UserString` 带 componentId | 同源自校 + 人开 Rhino 复验 |
+| `.3dm`（体量） | `rhino3dm`（MIT，不需 Rhino 许可） | 能，`UserString` 带 componentId | 同源自校 + 人开 Rhino 复验 |
+
+分工：DXF 只给 CAD 画平面（z 恒 0，按楼层分图层），三维体量只走 `.3dm`（Brep）与 IFC（ExtrudedAreaSolid）。
+2026-12-02 起 DXF 不再写 3DFACE。
 
 三个已经踩过的坑，改代码前先读：
 
@@ -68,7 +72,7 @@ python3.14 -m venv .venv
 
 ## 不做的事
 
-- 不驱动 SketchUp / AutoCAD / Rhino（本机没有这些软件，驱动只能在 Windows 工作站）。
+- 不驱动 SketchUp / AutoCAD / Rhino（本机没有这些软件，驱动只能在电脑本地运行）。
 - 不写墙和柱：没有那样的输入就不凭空造几何（ADR-0004）。
 - 不判「设计好不好」：回校判的是尺寸与标高对不对，不是方案质量。
 ## 接 Rhino / Grasshopper（第 5 个工具）

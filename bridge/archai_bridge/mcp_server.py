@@ -3,7 +3,7 @@
 四个工具，只做这一条链路，不铺开成通用 CAD 平台：
   archai_projects  —— 列出本机库里的项目和它们的几何来源
   archai_deepen    —— 项目 -> archai-deepen/1 指令 + 人读作业单
-  archai_export    —— 指令 -> DXF / IFC / .3dm，写进 outbox/export/
+  archai_export    —— 指令 -> DXF（2D 平面）/ IFC / .3dm（体量），写进 outbox/export/
   archai_verify    —— 读回刚导出的文件，逐构件比对，给判定
 
 启动：python -m archai_bridge.mcp_server   （stdio）
@@ -59,7 +59,7 @@ def archai_deepen(project_id: int, with_markdown: bool = False) -> str:
     return json.dumps(doc, ensure_ascii=False, indent=1)
 
 
-@server.tool(description="导出 DXF / IFC / 3dm 到 outbox/export/。formats 选 dxf、ifc、3dm 或 all，返回文件路径与字节数。")
+@server.tool(description="导出 DXF / IFC / 3dm 到 outbox/export/。DXF 是 2D 平面（按楼层分图层），体量在 3dm 与 IFC。formats 选 dxf、ifc、3dm 或 all，返回文件路径与字节数。")
 def archai_export(project_id: int, formats: str = "all", stem: str = "") -> str:
     geo = source_mod.load_project(project_id)
     doc = deepen_mod.project(geo)
@@ -87,7 +87,7 @@ def archai_export(project_id: int, formats: str = "all", stem: str = "") -> str:
     return json.dumps({"project": project_id, "summary": doc["summary"], "files": made}, ensure_ascii=False, indent=1)
 
 
-@server.tool(description="回校：读回刚导出的 IFC 或 DXF，跟当前指令逐项比对，返回判定表。fmt 选 ifc 或 dxf。")
+@server.tool(description="回校：读回 IFC 逐构件比对，或读回 DXF 验 2D 平面（数量/闭合/图层/轮廓）。fmt 选 ifc 或 dxf。")
 def archai_verify(project_id: int, fmt: str = "ifc", stem: str = "") -> str:
     geo = source_mod.load_project(project_id)
     doc = deepen_mod.project(geo)

@@ -7,7 +7,7 @@
   4 几何与标高不一致算失败；命名、属性缺失只警告。
 
 不做的事：不算分区面积（DXF/IFC 里没有分区边界），不判「模型好不好看」。
-DXF 没有 id，只能做聚合校验，这一点写在断言里，不假装逐构件对得上。
+DXF 是 2D 平面、没有 id：验构件数、闭合、z 恒 0、图层归属、平面轮廓，不做逐构件匹配。
 """
 from __future__ import annotations
 
@@ -87,43 +87,68 @@ def verify_ifc(path: str, deepen: dict, size_tol_mm: int = SIZE_TOL_MM,
 
 
 def verify_dxf(path: str, deepen: dict) -> dict:
-    """DXF 没有 id：只能验面数、层数、总包络。逐构件比对做不到，如实说。"""
+    """DXF 是 2D 平面：验构件数、闭合、z 恒 0、图层、平面轮廓。没有 id，如实说。"""
     import ezdxf
 
-    doc = ezdxf.readfile(path)
-    faces = list(doc.modelspace().query("3DFACE"))
-    xs, ys, zs = [], [], []
-    layers = {}
-    for face in faces:
-        layers[face.dxf.layer] = layers.get(face.dxf.layer, 0) + 1
-        for v in (face.dxf.vtx0, face.dxf.vtx1, face.dxf.vtx2, face.dxf.vtx3):
-            xs.append(v.x)
-            ys.append(v.y)
-            zs.append(v.z)
+    from .export import plan_layer
 
-    expected_faces = 6 * len(deepen["components"])
-    want_top = max((c["elevation"] + (c.get("heightZ") or c.get("thickness") or 0)) for c in deepen["components"]) / MM
-    got_top = max(zs) if zs else 0
-    got_x1 = (max(xs) if xs else 0) * MM
-    got_y1 = (max(ys) if ys else 0) * MM
+    doc = ezdxf.readfile(path)
+    polys = list(doc.modelspace().query("LWPOLYLINE"))
+
+    rects, layers, verts = [], {}, set()
+    for e in polys:
+        pts = [(p[0], p[1]) for p in e.get_points("xy")]
+        verts.add(len(pts))
+        xs = [p[0] for p in pts] or [0.0]
+        ys = [p[1] for p in pts] or [0.0]
+        rects.append((min(xs), min(ys), max(xs), max(ys)))
+        layers[e.dxf.layer] = layers.get(e.dxf.layer, 0) + 1
+
+    levels = deepen.get("levels") or []
+    expected_layers, expected_rects = {}, []
+    for c in deepen["components"]:
+        layer = plan_layer(c, levels)
+        expected_layers[layer] = expected_layers.get(layer, 0) + 1
+        x0 = c["origin"][0] / MM
+        y0 = c["origin"][1] / MM
+        expected_rects.append((x0, y0, x0 + c["width"] / MM, y0 + c["depth"] / MM))
+
+    def _round(rs):
+        return sorted(tuple(round(v, 3) for v in r) for r in rs)
+
+    flat = max((abs(float(e.dxf.elevation)) for e in polys), default=0.0)
+    thick = max((abs(float(e.dxf.thickness)) for e in polys), default=0.0)
+    closed = sum(1 for e in polys if e.closed)
+    want = len(deepen["components"])
+    got_x1 = max((r[2] for r in rects), default=0.0) * MM
+    got_y1 = max((r[3] for r in rects), default=0.0) * MM
+
     rows = [
-        {"id": "faceCount", "want": expected_faces, "got": len(faces),
-         "judge": "pass" if len(faces) == expected_faces else "fail"},
-        {"id": "topElevation", "want": round(want_top, 3), "got": round(got_top, 3),
-         "judge": "pass" if abs(got_top - want_top) < 0.05 else "fail"},
-        {"id": "extentX", "want": deepen["site"]["width"] / MM, "got": round(got_x1 / MM, 3),
+        {"id": "planCount", "want": want, "got": len(polys),
+         "judge": "pass" if len(polys) == want else "fail"},
+        {"id": "footprints", "want": "与指令逐块一致", "got": "{0} 块".format(len(rects)),
+         "judge": "pass" if _round(rects) == _round(expected_rects) else "fail"},
+        {"id": "closed", "want": "全部闭合", "got": "{0}/{1}".format(closed, len(polys)),
+         "judge": "pass" if closed == len(polys) else "fail"},
+        {"id": "flatness", "want": "z=0 / thickness=0", "got": "z={0:g} / t={1:g}".format(flat, thick),
+         "judge": "pass" if flat == 0 and thick == 0 else "fail"},
+        {"id": "vertexCount", "want": 4, "got": sorted(verts),
+         "judge": "pass" if verts <= {4} else "fail"},
+        {"id": "layers", "want": ",".join(sorted(expected_layers)), "got": ",".join(sorted(layers)),
+         "judge": "pass" if layers == expected_layers else "fail"},
+        {"id": "extentX", "want": round(deepen["site"]["width"] / MM, 3), "got": round(got_x1 / MM, 3),
          "judge": "warn" if got_x1 > deepen["site"]["width"] + 1 else "pass"},
-        {"id": "extentY", "want": deepen["site"]["depth"] / MM, "got": round(got_y1 / MM, 3),
+        {"id": "extentY", "want": round(deepen["site"]["depth"] / MM, 3), "got": round(got_y1 / MM, 3),
          "judge": "warn" if got_y1 > deepen["site"]["depth"] + 1 else "pass"},
-        {"id": "layers", "want": "A-MASS/A-SLAB", "got": ",".join(sorted(layers)),
-         "judge": "pass" if set(layers) <= {"A-MASS", "A-SLAB"} else "warn"},
     ]
+
     audit = doc.audit()
     rows.append({"id": "audit", "want": 0, "got": len(audit.errors),
                  "judge": "pass" if not audit.errors else "fail"})
+
     verdict = "fail" if any(r["judge"] == "fail" for r in rows) else (
         "warn" if any(r["judge"] == "warn" for r in rows) else "pass")
-    return _report(rows, {"verdict": verdict, "note": "DXF 无 id，只做聚合校验"}, "dxf")
+    return _report(rows, {"verdict": verdict, "note": "DXF 为 2D 平面，无 id：只做聚合校验"}, "dxf")
 
 
 def render(result: dict) -> str:
