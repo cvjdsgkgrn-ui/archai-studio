@@ -3,8 +3,8 @@
 import { app, BrowserWindow, Menu, shell, dialog } from 'electron';
 import net from 'node:net';
 import path from 'node:path';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { fork } from 'node:child_process';
 
 // 服务端与前端随包发在 Resources/ 下；开发时就在仓库根。
 const root = app.isPackaged ? process.resourcesPath : path.resolve(import.meta.dirname, '..');
@@ -60,22 +60,78 @@ async function freePort() {
   });
 }
 
+// 后端起在子进程里，不是主进程里 import。
+// 原因有三：
+//   1. Nest 的 DI 在 Electron 主进程里初始化一旦失败，整个 app 直接崩，
+//      用户看到的是"闪一下就没了"，连日志都来不及落盘。
+//   2. 主进程 import 会让 API 与窗口共享事件循环：一个循环里的长任务会让界面卡。
+//   3. 退出时要能干净地杀掉服务、释放端口。fork 出来的子进程有明确的 pid。
 async function boot() {
   const port = await freePort();
-  const entry = pathToFileURL(path.join(root, 'server', 'src', 'app.mjs')).href;
-  const { startServer } = await import(entry);
-  const server = startServer({ port, host: '127.0.0.1' });
-  await new Promise((resolve, reject) => {
-    server.once('listening', resolve);
-    server.once('error', reject);
+  const entry = path.join(root, 'packages', 'api', 'dist', 'main.js');
+  if (!existsSync(entry)) {
+    throw new Error(
+      `找不到后端构建产物：${entry}\n打包前需要先跑 npm run build。`,
+    );
+  }
+
+  const child = fork(entry, [], {
+    cwd: root,
+    env: {
+      ...process.env,
+      ARCHAI_PORT: String(port),
+      ARCHAI_HOST: '127.0.0.1',
+      ARCHAI_DATA_DIR: dataDir,
+      // 前端产物由 API 自己托管（mountStatic 读 packages/web/dist），
+      // 所以这里不另起静态服务器，只有一个端口，也就只有一个 origin。
+      ARCHAI_CLIENT_DIR: path.join(root, 'packages', 'web', 'dist'),
+      // 子进程里不要自动开 dev 工具
+      NODE_ENV: 'production',
+    },
+    // Electron 里的 fork 强制要求带 ipc 通道（ERR_CHILD_PROCESS_IPC_REQUIRED）。
+    // 我们不用它通信，但必须开：这是 Electron 对 fork 的硬约束，不是可选优化。
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
+
+  // 子进程的输出是唯一的现场：转进日志文件，用户报「启动失败」时能查。
+  child.stdout?.on('data', (buf) => log(`[api] ${String(buf).trimEnd()}`));
+  child.stderr?.on('data', (buf) => log(`[api:err] ${String(buf).trimEnd()}`));
+  child.on('exit', (code, signal) => log(`[api] exit code=${code} signal=${signal}`));
+
   const url = `http://127.0.0.1:${port}`;
-  // 记下这次用的端口：用户报「启动失败」时要能看出是不是端口问题，
-  // 也方便在浏览器里打开同一个实例（数据是同一份）。
+  await waitHealthy(url, child);
   try {
-    writeFileSync(path.join(dataDir, 'server-info.json'), JSON.stringify({ url, pid: process.pid, at: new Date().toISOString() }, null, 2));
+    writeFileSync(
+      path.join(dataDir, 'server-info.json'),
+      JSON.stringify({ url, pid: child.pid, at: new Date().toISOString() }, null, 2),
+    );
   } catch { /* 记不下来不影响启动 */ }
-  return { server, url };
+  return { child, url };
+}
+
+/**
+ * 等后端真的能响应，而不是等固定秒数。
+ *
+ * 固定 sleep 在慢机器上会误判（服务还没起来就判失败），
+ * 在快机器上白等。轮询健康检查既准又快。
+ */
+async function waitHealthy(url, child) {
+  const deadline = Date.now() + 30_000;
+  let lastError = '';
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`后端进程已退出（code=${child.exitCode}）\n日志：${logFile}`);
+    }
+    try {
+      const res = await fetch(`${url}/api/v1/health`);
+      if (res.ok) return;
+      lastError = `health ${res.status}`;
+    } catch (err) {
+      lastError = err?.message || String(err);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`后端 30 秒内没有就绪（${lastError}）\n日志：${logFile}`);
 }
 
 // ARCHAI_SMOKE=1：不建窗口，只把服务拉起来、验证首页与接口能通，然后退出。
@@ -95,15 +151,23 @@ async function smokeCheck(url) {
 
 // 冒烟检查失败时，把原因写清楚再退出：打包机上看不到窗口，只能看输出。
 async function smoke(url) {
+  // Electron 的 app.quit() 会吞掉 stdout，打包机上看不到 console.log。
+  // 所以结果同时写进数据目录里的一行文件，脚本读那个文件判定。
+  const report = path.join(dataDir, 'smoke.txt');
+  let line;
   try {
-    await smokeCheck(url);
+    const bytes = await smokeCheck(url);
+    line = `ok ${bytes}B ${url}`;
     log('[smoke] ok');
-    return 0;
   } catch (err) {
+    line = `fail ${err?.message || err}`;
     log(`[smoke] failed: ${err?.stack || err}`);
     console.error('smoke failed:', err?.message || err);
-    return 1;
   }
+  try {
+    writeFileSync(report, line + '\n', 'utf8');
+  } catch { /* 写不进去就看日志 */ }
+  return line.startsWith('ok ') ? 0 : 1;
 }
 
 async function createWindow(url) {
@@ -133,6 +197,22 @@ async function createWindow(url) {
   return win;
 }
 
+// 子进程必须跟着主进程一起死：否则下次启动会撞端口，
+// 而用户看到的是"换个端口就正常了"，很难联想到上次没退干净。
+let apiChild = null;
+
+function stopApi() {
+  if (!apiChild || apiChild.killed) return;
+  log('[api] 主进程退出，关闭后端');
+  try {
+    apiChild.kill('SIGTERM');
+  } catch { /* 已经没了 */ }
+  apiChild = null;
+}
+
+app.on('before-quit', stopApi);
+process.on('exit', stopApi);
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -146,7 +226,8 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     try {
-      const { url } = await boot();
+      const { child, url } = await boot();
+      apiChild = child;
       if (SMOKE) {
         process.exitCode = await smoke(url);
         app.quit();
