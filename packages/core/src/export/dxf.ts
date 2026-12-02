@@ -100,7 +100,7 @@ export interface DxfSite {
 }
 
 /**
- * 楼层标识：一律用层号 F1 / F2 / F3…
+ * 楼层标识：按标高排序后的序号，F1 / F2 / F3…
  *
  * 为什么不用 block.levelId：它是**块级**的单值，表示这块从哪一层起，
  * 不是逐层的标识。一块两层楼的块只有一个 levelId，用它给两层命名会把
@@ -108,10 +108,28 @@ export interface DxfSite {
  * 就会出现 A-MASS-L1 与 A-MASS-F1 并存 —— 同一层被拆成两个图层，
  * 用户在 CAD 里关掉一个还剩一半。
  *
- * 层号是全局一致的：所有块的第 0 层都进 F1。这也与界面上的「1F / 2F」对得上。
+ * 也不能简单用「块内的第几层」：两块楼一个从 0 起、一个从 12 起，
+ * 各自的第 0 层是真实的不同楼层。所以先收集所有块的全部楼层标高，
+ * 排序去重后得到全局楼层表，再用标高查序号。
+ *
+ * 这套规则与 bridge（archai_bridge/export.py 的 plan_layer）一致：
+ * 两个入口导出同一个项目时，图层名必须对得上。
  */
-function levelKey(floorIndex: number): string {
-  return `F${floorIndex + 1}`;
+function levelIndex(elevationsMm: readonly number[], elevationMm: number): number {
+  const idx = elevationsMm.indexOf(elevationMm);
+  return idx >= 0 ? idx : 0;
+}
+
+/** 收集全局楼层表：所有块所有层的底标高，毫米、排序、去重。 */
+function collectFloorElevations(blocks: readonly MassingBlock[]): number[] {
+  const set = new Set<number>();
+  for (const block of blocks) {
+    const base = Math.round((Number(block.baseElev) || 0) * 1000);
+    for (const floor of floorsOf(block)) {
+      set.add(base + Math.round(floor.bottom * 1000));
+    }
+  }
+  return [...set].sort((a, b) => a - b);
 }
 
 /**
@@ -128,15 +146,17 @@ export function toDxf(
 ): string {
   const blocks = Array.isArray(massing?.blocks) ? massing.blocks : [];
 
-  // 先扫一遍确定要建哪些图层：图层表必须在 ENTITIES 之前写全。
+  // 先建立全局楼层表（所有块的标高排序去重），再按它分图层。
+  const floorElevations = collectFloorElevations(blocks);
   const layers = new Set<string>();
   if (Number(site.w) > 0 && Number(site.d) > 0) layers.add(LAYER_SITE);
   for (const block of blocks) {
-    floorsOf(block).forEach((floor) => {
-      const key = levelKey(floor.index);
+    const base = Math.round((Number(block.baseElev) || 0) * 1000);
+    for (const floor of floorsOf(block)) {
+      const key = `F${levelIndex(floorElevations, base + Math.round(floor.bottom * 1000)) + 1}`;
       layers.add(`${LAYER_MASS}-${key}`);
       layers.add(`${LAYER_SLAB}-${key}`);
-    });
+    }
   }
 
   const out = [header([...layers].sort())];
@@ -147,14 +167,15 @@ export function toDxf(
   if (sw > 0 && sd > 0) out.push(poly(0, 0, sw, sd, LAYER_SITE));
 
   for (const block of blocks) {
-    floorsOf(block).forEach((floor) => {
+    const base = Math.round((Number(block.baseElev) || 0) * 1000);
+    for (const floor of floorsOf(block)) {
       const fp = footprintOf(block, floor.index);
-      const key = levelKey(floor.index);
+      const key = `F${levelIndex(floorElevations, base + Math.round(floor.bottom * 1000)) + 1}`;
       const x1 = fp.ox + fp.w;
       const y1 = fp.oy + fp.d;
       out.push(poly(fp.ox, fp.oy, x1, y1, `${LAYER_MASS}-${key}`));
       out.push(poly(fp.ox, fp.oy, x1, y1, `${LAYER_SLAB}-${key}`));
-    });
+    }
   }
 
   out.push(TAIL);
@@ -177,6 +198,7 @@ export function dxfSummary(
   let polys = 0;
   let maxZ = 0;
   let minZ = 0;
+  const floorElevations = collectFloorElevations(blocks);
   const layers = new Set<string>();
   if (Number(site.w) > 0 && Number(site.d) > 0) {
     polys += 1;
@@ -184,14 +206,15 @@ export function dxfSummary(
   }
   for (const block of blocks) {
     const baseElev = Number(block.baseElev) || 0;
-    floorsOf(block).forEach((floor) => {
+    const base = Math.round(baseElev * 1000);
+    for (const floor of floorsOf(block)) {
       polys += 2; // 体块轮廓 + 楼板轮廓
-      const key = levelKey(floor.index);
+      const key = `F${levelIndex(floorElevations, base + Math.round(floor.bottom * 1000)) + 1}`;
       layers.add(`${LAYER_MASS}-${key}`);
       layers.add(`${LAYER_SLAB}-${key}`);
       maxZ = Math.max(maxZ, baseElev + floor.top);
       minZ = Math.min(minZ, baseElev + floor.bottom);
-    });
+    }
   }
   return {
     blocks: blocks.length,
