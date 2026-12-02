@@ -104,7 +104,7 @@ export class MassingController {
   }
 
   @Get('massings/:id/dxf')
-  @ApiOperation({ summary: 'DXF（毫米、Z 轴向上）' })
+  @ApiOperation({ summary: 'DXF 平面图（毫米、z 恒 0、按楼层分图层）' })
   async dxf(@Param('id', ParseIntPipe) id: number, @Res() reply: FastifyReply): Promise<void> {
     const massing = this.svc.get(id);
     const site = { w: Number((massing.rules as { site?: { width?: number } }).site?.width) || 0, d: Number((massing.rules as { site?: { depth?: number } }).site?.depth) || 0 };

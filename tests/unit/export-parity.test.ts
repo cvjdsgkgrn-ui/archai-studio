@@ -8,8 +8,16 @@ import fixture from '../fixtures/parity/export.json' with { type: 'json' };
  * 这是整个搬迁里最关键的一条：OBJ/DXF/IFC 是要导入 CAD / BIM 的，
  * 差一个小数位或换一个换行符都可能导致对方读不进去。
  *
- * 基准是 legacy 的真实输出，所以「逐字节相等」这句话有实际含义，
- * 而不是「两次都跑同一个新实现，当然相等」。
+ * **两类基准要分清**（2026-12-02 改）：
+ *   IFC 与 zip：基准仍是 legacy 的真实输出。这两种格式的语义没动，
+ *               逐字节相等意味着搬迁没走样。
+ *   DXF：基准已换成 1.3.0 的 2D 平面输出。这是**有意的格式变更**，不是回归 ——
+ *        legacy 用 3DFACE 画体块，但 DXF 里唯一的真实体是 3DSOLID（带 ACIS 私有数据，
+ *        零依赖写不出来），3DFACE 只是「一堆面片」。三维现在只由 IFC 与 .3dm 表达。
+ *        依据见 docs/research/2026-11-17-export-formats.md。
+ *
+ * DXF 的这份基准由 ezdxf 1.4.5 审计过：0 errors / 0 fixes，
+ * 基地包围盒 60000×40000 mm 与输入一致。
  */
 const SITE = { width: 60, depth: 40, area: 2400 };
 const BLOCKS = [

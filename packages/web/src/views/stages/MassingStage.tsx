@@ -28,7 +28,7 @@ function Exports({ massing }: { massing: Massing }) {
           OBJ（包络）
         </Button>
         <Button size="sm" onClick={() => download(fileUrl.massingDxf(massing.id), `massing-${massing.id}.dxf`)}>
-          DXF（毫米）
+          DXF 平面（毫米）
         </Button>
         <Button size="sm" onClick={() => download(fileUrl.massingIfc(massing.id), `massing-${massing.id}.ifc`)}>
           IFC4
@@ -65,6 +65,10 @@ function Exports({ massing }: { massing: Massing }) {
       </div>
       <p className="text-[11px] text-neutral-400">
         OBJ 用米（SketchUp / Rhino / Blender），DXF 用毫米（AutoCAD / 中望 / 浩辰），IFC4 用米（Revit / ArchiCAD）。单位不一致是刻意的。
+      </p>
+      <p className="text-[11px] text-neutral-400">
+        DXF 只出平面图：每层一个闭合矩形，按「体块-层 / 楼板-层」分图层，z 恒 0。
+        要看三维体量请用 IFC4 或 OBJ —— DXF 里没有真正的实体，塞进去的只是一堆面片。
       </p>
     </div>
   );

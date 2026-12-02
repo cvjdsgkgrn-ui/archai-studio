@@ -105,7 +105,40 @@ extruded volume if thickness used (m3): 240.0
 
 **两边都不是「实体」。** DXF 里唯一的真实体是 3DSOLID，而它带 ACIS 私有数据（[Autodesk DXF 参考 · 3DSOLID](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-DXF/files/GUID-19AB1C40-0BE0-4F32-BCAB-04B37044A0D3.htm)：group code 1/3 是 "Proprietary data"，即 SAT/SAB 块）。**零依赖写不出 ACIS**——这是 DXF 路线的硬边界。
 
-**建议：3DFACE 表达体块，LWPOLYLINE 只画平面轮廓/标注。** 体块要能被量出真实三维尺寸，只有 3DFACE 的顶点带 z；LWPOLYLINE 的 thickness 是「视觉挤出」，量出来是属性值不是几何值，且退回 R12 时直接不可用。
+**原建议：3DFACE 表达体块，LWPOLYLINE 只画平面轮廓/标注。**
+
+体块要能被量出真实三维尺寸，只有 3DFACE 的顶点带 z；LWPOLYLINE 的 thickness 是「视觉挤出」，
+量出来是属性值不是几何值，且退回 R12 时直接不可用。
+
+### 1.2b 2026-12-02 决定：DXF 改为 2D 平面
+
+**结论：DXF 只出 2D 平面（闭合 LWPOLYLINE，z 恒 0，按「类型-楼层」分图层）；
+三维体量只走 .3dm（Brep）与 IFC（ExtrudedAreaSolid），DXF 不再写 3DFACE。**
+
+改口的理由不是上面那张表错了，而是那张表恰好证明了 3DFACE 的局限：
+「是否实体：6 张零厚度的面」「下游做布尔/求交：不能」。既然 DXF 装着三维也做不了
+三维该做的事，那就该老老实实只做平面图——那才是 CAD 里真正要 DXF 的场景（深化、标注、出图）。
+让 IFC 和 .3dm 各自负责擅长的那部分，比在两个格式里都做半套好。
+
+**实测记录（ezdxf 1.4.5 审计）：**
+
+| 项 | 结果 |
+|---|---|
+| 审计 errors / fixes | 0 / 0 |
+| 真实项目导出（80x60 m 基地） | 15 个 LWPOLYLINE、9 个图层、0 个 3DFACE |
+| 基地包围盒 | 80000 x 60000 mm（与输入一致） |
+| 单位 | $INSUNITS = 6（毫米） |
+
+**手写 LWPOLYLINE 的两个必须项：**
+
+1. 100 AcDbEntity 与 100 AcDbPolyline 两个子类标记缺一不可——
+   缺了 AutoCAD 能容忍，ezdxf 直接报 missing AcDbPolyline subclass。
+2. LAYER 表的表头与每条记录都要 5（handle）与 330（owner）。
+   缺了 AutoCAD 自己会补，ezdxf 记一条 Fixed invalid table head handle——
+   这就是「文件不干净」的实证，严格解析器可能直接拒。
+
+两条都是实测撞出来的：第一版只写了 LWPOLYLINE，审计报 1 个 fix；
+补上表 handle 后才是 0 / 0。
 
 ### 1.3 编码与 $DWGCODEPAGE
 

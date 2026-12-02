@@ -104,15 +104,30 @@ describe('P4 体块模块 · 端到端', () => {
     expect(envelope.payload.length).toBeLessThan(perFloor.payload.length + 200);
   });
 
-  it('GET /dxf 返回 application/dxf，含 3DFACE 与毫米单位', async () => {
+  it('GET /dxf 是 2D 平面图：闭合 LWPOLYLINE、按楼层分图层、毫米单位', async () => {
     const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
     const id = list.body[0].id;
     const res = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${id}/dxf`);
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('application/dxf');
-    expect(res.payload).toContain('3DFACE');
+
+    // DXF 只做平面：三维在 IFC 与 .3dm 里表达（见 docs/research/2026-11-17-export-formats.md）。
+    // 这条断言存在的意义是防止有人"顺手"把 3DFACE 加回来 —— 那会让两个格式都做半套。
+    expect(res.payload).toContain('LWPOLYLINE');
+    expect(res.payload).not.toContain('3DFACE');
+
+    // 两个子类标记缺一不可：AutoCAD 能容忍，ezdxf 直接报 missing 'AcDbPolyline' subclass
+    expect(res.payload).toContain('AcDbPolyline');
+    expect(res.payload).toContain('AcDbEntity');
+
+    // 图层按「类型-楼层」分组，四个楼板的矩形在 z=0 重叠，不分层平面图没法看
+    expect(res.payload).toMatch(/A-MASS-F\d/);
+    expect(res.payload).toMatch(/A-SLAB-F\d/);
+
     expect(res.payload).toContain('$INSUNITS');
     expect(res.payload).toContain('AC1015');
+    // z 恒 0：elevation 与 thickness 都写 0，不做视觉挤出
+    expect(res.payload).toContain('\n38\n0\n39\n0\n');
   });
 
   it('GET /ifc 返回 STEP，含 IFC4 与楼层', async () => {

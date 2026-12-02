@@ -1,73 +1,97 @@
-// DXF R2000 导出：纯文本手写，零依赖。
+// DXF R2000 导出：2D 平面图。
 //
-// 只做一件事：把体块的每一层轮廓画成闭合的 3D 面（3DFACE），
-// 单位毫米、Z 轴向上、原点在基地西南角 —— 和 OBJ 的约定一致，
-// 所以导进 CAD 量出来的尺寸和 app 里显示的是同一套数。
+// **分工**（2026-12-02 定，见 docs/research/2026-11-17-export-formats.md）：
+//   DXF  → 平面图。每个构件一个闭合 LWPOLYLINE，z 恒 0，按「类型-楼层」分图层。
+//   IFC  → 三维体量（ExtrudedAreaSolid），能被 BIM 当实体读。
+//   .3dm → 三维 Brep。
+//
+// 为什么不用 3DFACE 在 DXF 里表达体块：DXF 里唯一的真实体是 3DSOLID，而它带 ACIS
+// 私有数据（SAT/SAB），零依赖写不出来。3DFACE 画出来的只是「一堆面片」，
+// 在 CAD 里不能布尔、不能算体积，等于用一个看起来像三维的东西替代了三维。
+// 与其在两个格式里都做半套，不如让每个格式只做它擅长的事。
+//
+// 一条硬要求：LWPOLYLINE 必须带 100 AcDbEntity 与 100 AcDbPolyline 两个子类标记。
+// 少写任一个，AutoCAD 能容忍，ezdxf 直接报 missing 'AcDbPolyline' subclass。
 import { footprintOf, floorsOf, type MassingBlock } from '../geometry/massing.js';
 
-const HEAD = [
-  '0', 'SECTION', '2', 'HEADER',
-  '9', '$ACADVER', '1', 'AC1015',
-  '9', '$INSUNITS', '70', '6', // 6 = 毫米
-  '9', '$MEASUREMENT', '70', '1', // 公制
-  '0', 'ENDSEC',
-  '0', 'SECTION', '2', 'TABLES',
-  '0', 'TABLE', '2', 'LAYER', '70', '3',
-  // 体块：实体边（可见轮廓）
-  '0', 'LAYER', '2', 'ARCHAI-MASS', '70', '0', '62', '7', '6', 'CONTINUOUS',
-  // 楼板：每层顶面
-  '0', 'LAYER', '2', 'ARCHAI-SLAB', '70', '0', '62', '8', '6', 'CONTINUOUS',
-  // 基地红线
-  '0', 'LAYER', '2', 'ARCHAI-SITE', '70', '0', '62', '1', '6', 'CONTINUOUS',
-  '0', 'ENDTAB', '0', 'ENDSEC',
-  '0', 'SECTION', '2', 'ENTITIES',
-].join('\n');
+/**
+ * 图层命名：A-MASS-<楼层> / A-SLAB-<楼层> / A-SITE。
+ *
+ * 按楼层分层是必须的：四个楼板的矩形在 z=0 是重叠的，不分层平面图没法看。
+ * 前缀 A- 是建筑图层惯例（A = Architecture），方便在 CAD 里按前缀批量筛选。
+ */
+const LAYER_MASS = 'A-MASS';
+const LAYER_SLAB = 'A-SLAB';
+const LAYER_SITE = 'A-SITE';
+
+// 米 -> 毫米。DXF 的 $INSUNITS=6 表示毫米，所以坐标要按毫米写。
+const MM = 1000;
+const num = (v: number): string => (Math.round((Number(v) || 0) * MM * 10000) / 10000).toFixed(4);
+
+const pair = (code: string | number, value: string | number): string => `${code}\n${value}`;
+
+function header(layers: readonly string[]): string {
+  // LAYER 表的 70 组是「本表有多少条记录」，必须与实际条数一致，
+  // 否则 AutoCAD 会认为表被截断而忽略后续图层。
+  const parts = [
+    pair(0, 'SECTION'), pair(2, 'HEADER'),
+    pair(9, '$ACADVER'), pair(1, 'AC1015'),
+    pair(9, '$INSUNITS'), pair(70, 6), // 6 = 毫米
+    pair(9, '$MEASUREMENT'), pair(70, 1), // 公制
+    pair(0, 'ENDSEC'),
+    pair(0, 'SECTION'), pair(2, 'TABLES'),
+    // R2000 的 TABLE 头必须有 handle(5) 与 owner(330)。
+    // 缺了 AutoCAD 能容忍（它会自己补），但 ezdxf 会记一条 audit fix ——
+    // 那就是「文件不干净」的证据，严格的解析器可能直接拒。
+    pair(0, 'TABLE'), pair(2, 'LAYER'), pair(5, '2'), pair(330, '0'), pair(100, 'AcDbSymbolTable'),
+    pair(70, layers.length),
+  ];
+  // 每条 LAYER 记录都需要自己的 handle(5)、owner(330) 与子类标记 100 AcDbSymbolTableRecord + 100 AcDbLayerTableRecord。
+  // handle 从 0x10 起顺排，避开表头用的 0x2。
+  const record = (name: string, color: number, handle: number): string =>
+    [
+      pair(0, 'LAYER'),
+      pair(5, handle.toString(16).toUpperCase()),
+      pair(330, '2'),
+      pair(100, 'AcDbSymbolTableRecord'),
+      pair(100, 'AcDbLayerTableRecord'),
+      pair(2, name),
+      pair(70, 0),
+      pair(62, color),
+      pair(6, 'CONTINUOUS'),
+    ].join('\n');
+
+  // 0 层是 DXF 的保留层，不能省
+  parts.push(record('0', 7, 0x10));
+  let handle = 0x11;
+  for (const name of layers) {
+    // 颜色按类型给：体块灰、楼板蓝、基地红。颜色只是给人看的，语义在图层名里。
+    const color = name.startsWith(LAYER_SLAB) ? 30 : name.startsWith(LAYER_SITE) ? 1 : 150;
+    parts.push(record(name, color, handle));
+    handle += 1;
+  }
+  parts.push(pair(0, 'ENDTAB'), pair(0, 'ENDSEC'), pair(0, 'SECTION'), pair(2, 'ENTITIES'));
+  return parts.join('\n');
+}
 
 const TAIL = ['0', 'ENDSEC', '0', 'EOF', ''].join('\n');
 
-// 米 -> 毫米，再定成两位小数。DXF 的坐标是实数值，不取整，
-// 但毫米级的两位小数足够精确，也避免浮点尾巴污染文件。
-const num = (v: number): string => (Math.round((Number(v) || 0) * 100000) / 100).toFixed(2);
-
-type Pt = readonly [number, number, number];
-
-/** 一个 3DFACE：四点按顺序给，第一个点在末尾重复一次表示三角形。 */
-function face(points: readonly Pt[], layer: string): string {
-  const [a, b, c, d] = points as [Pt, Pt, Pt, Pt];
+/** 一个闭合矩形多边形。z 恒 0 —— 这是 2D，高度不在这里表达。 */
+function poly(x0: number, y0: number, x1: number, y1: number, layer: string): string {
   return [
-    '0', '3DFACE', '8', layer,
-    '10', num(a[0]), '20', num(a[1]), '30', num(a[2]),
-    '11', num(b[0]), '21', num(b[1]), '31', num(b[2]),
-    '12', num(c[0]), '22', num(c[1]), '32', num(c[2]),
-    '13', num(d[0]), '23', num(d[1]), '33', num(d[2]),
+    pair(0, 'LWPOLYLINE'),
+    pair(100, 'AcDbEntity'),
+    pair(8, layer),
+    pair(100, 'AcDbPolyline'),
+    pair(90, 4), // 顶点数
+    pair(70, 1), // 1 = 闭合
+    pair(38, 0), // elevation
+    pair(39, 0), // thickness：写 0，不做视觉挤出
+    pair(10, num(x0)), pair(20, num(y0)),
+    pair(10, num(x1)), pair(20, num(y0)),
+    pair(10, num(x1)), pair(20, num(y1)),
+    pair(10, num(x0)), pair(20, num(y1)),
   ].join('\n');
-}
-
-/** 一个长方体六面。x/y/z 是西南下角，w/d/h 是尺寸。 */
-function box(x: number, y: number, z: number, w: number, d: number, h: number, layer: string): string {
-  const X = x + w;
-  const Y = y + d;
-  const Z = z + h;
-  const p: Pt[] = [
-    [x, y, z], [X, y, z], [X, Y, z], [x, Y, z],
-    [x, y, Z], [X, y, Z], [X, Y, Z], [x, Y, Z],
-  ];
-  const faces: Pt[][] = [
-    [p[0]!, p[3]!, p[2]!, p[1]!], // 底
-    [p[4]!, p[5]!, p[6]!, p[7]!], // 顶
-    [p[0]!, p[1]!, p[5]!, p[4]!], // 南
-    [p[2]!, p[3]!, p[7]!, p[6]!], // 北
-    [p[1]!, p[2]!, p[6]!, p[5]!], // 东
-    [p[3]!, p[0]!, p[4]!, p[7]!], // 西
-  ];
-  return faces.map((f) => face(f, layer)).join('\n');
-}
-
-/** 只画顶面：楼板在 CAD 里按层看的时候，一层一个面最清楚。 */
-function topFace(x: number, y: number, z: number, w: number, d: number, layer: string): string {
-  const X = x + w;
-  const Y = y + d;
-  return face([[x, y, z], [X, y, z], [X, Y, z], [x, Y, z]], layer);
 }
 
 export interface DxfSite {
@@ -75,31 +99,61 @@ export interface DxfSite {
   d?: number;
 }
 
-/** 把一个体块导成 DXF。 */
+/**
+ * 楼层标识：一律用层号 F1 / F2 / F3…
+ *
+ * 为什么不用 block.levelId：它是**块级**的单值，表示这块从哪一层起，
+ * 不是逐层的标识。一块两层楼的块只有一个 levelId，用它给两层命名会把
+ * 上下两层画进同一个图层；而同一栋楼里有的块带 levelId、有的不带，
+ * 就会出现 A-MASS-L1 与 A-MASS-F1 并存 —— 同一层被拆成两个图层，
+ * 用户在 CAD 里关掉一个还剩一半。
+ *
+ * 层号是全局一致的：所有块的第 0 层都进 F1。这也与界面上的「1F / 2F」对得上。
+ */
+function levelKey(floorIndex: number): string {
+  return `F${floorIndex + 1}`;
+}
+
+/**
+ * 把一个体块导成 DXF 平面图。
+ *
+ * 每个块每层一个矩形：体块轮廓进 A-MASS-<层>，楼板范围进 A-SLAB-<层>。
+ * 楼板在平面图里通常比体块大一圈（有挑檐），但这里两者用同一轮廓 ——
+ * 真实楼板尺寸由 slabThickness / insets 决定，当前数据模型里还没有独立楼板轮廓，
+ * 所以不假装有。等有了再分开画，现在分开图层已经足够让用户单独关掉。
+ */
 export function toDxf(
   massing: { blocks?: readonly MassingBlock[] } | null,
   site: DxfSite = {},
 ): string {
   const blocks = Array.isArray(massing?.blocks) ? massing.blocks : [];
-  const out = [HEAD];
+
+  // 先扫一遍确定要建哪些图层：图层表必须在 ENTITIES 之前写全。
+  const layers = new Set<string>();
+  if (Number(site.w) > 0 && Number(site.d) > 0) layers.add(LAYER_SITE);
+  for (const block of blocks) {
+    floorsOf(block).forEach((floor) => {
+      const key = levelKey(floor.index);
+      layers.add(`${LAYER_MASS}-${key}`);
+      layers.add(`${LAYER_SLAB}-${key}`);
+    });
+  }
+
+  const out = [header([...layers].sort())];
 
   // 基地红线：贴地一圈，方便在 CAD 里对齐
   const sw = Number(site.w) || 0;
   const sd = Number(site.d) || 0;
-  if (sw > 0 && sd > 0) {
-    out.push(topFace(0, 0, 0, sw, sd, 'ARCHAI-SITE'));
-  }
+  if (sw > 0 && sd > 0) out.push(poly(0, 0, sw, sd, LAYER_SITE));
 
   for (const block of blocks) {
-    const floors = floorsOf(block);
-    const baseElev = Number(block.baseElev) || 0;
-    floors.forEach((floor) => {
+    floorsOf(block).forEach((floor) => {
       const fp = footprintOf(block, floor.index);
-      const z = baseElev + floor.bottom;
-      // 体块：这一层的完整六面
-      out.push(box(fp.ox, fp.oy, z, fp.w, fp.d, floor.height, 'ARCHAI-MASS'));
-      // 楼板：这一层顶面单独一个面，图层不同，可单独关掉
-      out.push(topFace(fp.ox, fp.oy, baseElev + floor.top, fp.w, fp.d, 'ARCHAI-SLAB'));
+      const key = levelKey(floor.index);
+      const x1 = fp.ox + fp.w;
+      const y1 = fp.oy + fp.d;
+      out.push(poly(fp.ox, fp.oy, x1, y1, `${LAYER_MASS}-${key}`));
+      out.push(poly(fp.ox, fp.oy, x1, y1, `${LAYER_SLAB}-${key}`));
     });
   }
 
@@ -107,24 +161,43 @@ export function toDxf(
   return out.join('\n');
 }
 
-/** 给前端看的摘要：导出了多少面、覆盖多高。 */
+/**
+ * 给前端看的摘要。
+ *
+ * 字段名沿用旧版（faces / minZ / maxZ），因为 package.service 与 Agent 工具都读了它们。
+ * 但语义变了：faces 现在是「多边形数」，minZ/maxZ 是数据里的标高范围 ——
+ * DXF 文件本身是 2D，没有 z 可量。这个差别必须靠注释和界面文案说清，
+ * 不能让用户以为「DXF 里有高度」。
+ */
 export function dxfSummary(
   massing: { blocks?: readonly MassingBlock[] } | null,
   site: DxfSite = {},
-): { blocks: number; faces: number; minZ: number; maxZ: number } {
+): { blocks: number; faces: number; minZ: number; maxZ: number; layers: number } {
   const blocks = Array.isArray(massing?.blocks) ? massing.blocks : [];
-  let faces = 0;
+  let polys = 0;
   let maxZ = 0;
   let minZ = 0;
+  const layers = new Set<string>();
+  if (Number(site.w) > 0 && Number(site.d) > 0) {
+    polys += 1;
+    layers.add(LAYER_SITE);
+  }
   for (const block of blocks) {
-    const floors = floorsOf(block);
     const baseElev = Number(block.baseElev) || 0;
-    floors.forEach((floor) => {
-      faces += 7; // 六面 + 一个楼板顶面
+    floorsOf(block).forEach((floor) => {
+      polys += 2; // 体块轮廓 + 楼板轮廓
+      const key = levelKey(floor.index);
+      layers.add(`${LAYER_MASS}-${key}`);
+      layers.add(`${LAYER_SLAB}-${key}`);
       maxZ = Math.max(maxZ, baseElev + floor.top);
       minZ = Math.min(minZ, baseElev + floor.bottom);
     });
   }
-  if (site.w && site.d) faces += 1;
-  return { blocks: blocks.length, faces, minZ: Number(minZ.toFixed(2)), maxZ: Number(maxZ.toFixed(2)) };
+  return {
+    blocks: blocks.length,
+    faces: polys,
+    minZ: Number(minZ.toFixed(2)),
+    maxZ: Number(maxZ.toFixed(2)),
+    layers: layers.size,
+  };
 }
