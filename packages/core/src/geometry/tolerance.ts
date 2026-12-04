@@ -61,19 +61,25 @@ export function withinAbs(actual: number, expected: number, absTolMm: number): b
  *
  *   formatDelta(130, 10, 'mm')   → '+120 mm'
  *   formatDelta(9.65, 10, 'm²')  → '-0.35 m²'
- *   formatDelta(10, 10, 'mm')    → '0 mm'
+ *   formatDelta(10, 10, 'mm')    → '±0 mm'
+ *   formatDelta(9.999, 10, 'mm') → '0 mm'
  *
- * 先按单位取整再判符号：差值小到取整后为 0 时按 0 处理，不出「-0.00」。
+ * 恰好相等写「±0」：标称无偏差，方向不存在，但单位照样带上。
+ * 其余情况先按单位取整再判符号：差值小到取整后为 0 时按 0 处理，不出「-0.00」。
  */
 export function formatDelta(actual: number, expected: number, unit: string): string {
   if (!Number.isFinite(actual) || !Number.isFinite(expected)) return DELTA_UNKNOWN;
 
   const raw = String(unit ?? '').trim();
   const digits = DIGITS_BY_UNIT[raw.toLowerCase()] ?? DEFAULT_DIGITS;
+  // 百分号按中文排版紧贴数字；其余单位空一格，和「+120 mm」保持一致。
+  const sep = raw === '' || raw === '%' ? '' : ' ';
+
+  // 恰好相等：给带单位的「±0」，与「取整后凑成 0」区分开。
+  if (actual === expected) return `±0${sep}${raw}`;
+
   const body = Math.abs(actual - expected).toFixed(digits);
   // 取整后为 0 就不写符号，避免「-0.00 m²」这种读起来像负偏差的写法。
   const sign = Number(body) === 0 ? '' : actual - expected < 0 ? '-' : '+';
-  // 百分号按中文排版紧贴数字；其余单位空一格，和「+120 mm」保持一致。
-  const sep = raw === '' || raw === '%' ? '' : ' ';
   return `${sign}${body}${sep}${raw}`;
 }
