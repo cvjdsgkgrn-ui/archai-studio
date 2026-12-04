@@ -8,10 +8,15 @@
 import { z } from 'zod';
 
 /** 正负零：level 固定写这个符号，elevation 是该层标高数值。 */
-const DeepenDatumSchema = z.object({
-  level: z.literal('±0.000'),
-  elevation: z.number().finite(),
-});
+const DeepenDatumSchema = z
+  .object({
+    level: z.literal('±0.000'),
+    elevation: z.number().finite(),
+  })
+  .refine((d) => d.elevation >= -100000 && d.elevation <= 100000, {
+    message: '标高 elevation 超出允许范围：必须在 -100000 到 100000 之间',
+    path: ['elevation'],
+  });
 
 /** 校核容差：四个字面量锁死，模型无权放宽自己的容差。 */
 const DeepenToleranceSchema = z.object({
