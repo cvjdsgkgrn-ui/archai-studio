@@ -12,6 +12,7 @@
 // 这两段顺序写反任何一处，表现都是「接口 404 但没有报错」。
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ApiExceptionFilter } from './common/api-exception.filter.js';
 import { LegacyShapeExceptionFilter } from './common/legacy-exception.filter.js';
 import { mountStatic, resolveClientDir } from './modules/static/mount-static.js';
 import { mountLocalhostGuard } from './common/localhost-guard.js';
@@ -26,7 +27,14 @@ export function configureAppBeforeInit(app: NestFastifyApplication): void {
   app.setGlobalPrefix(API_PREFIX);
   // 错误响应必须是 legacy 形状 { error, code, details? }：
   // 前端所有提示读的都是 body.error，换成 Nest 默认的 message 会让每个 toast 变 undefined。
-  app.useGlobalFilters(new LegacyShapeExceptionFilter());
+  //
+  // 两个过滤器都是 @Catch()（全捕获），Nest 内部会把全局过滤器**倒序**匹配
+  // （后注册的先执行），所以顺序就是优先级：
+  //   - LegacyShapeExceptionFilter 最后注册、优先级最高，保住现有前端契约；
+  //   - ApiExceptionFilter 先注册，给后续把业务异常迁到 ApiError 留好入口，
+  //     在迁移完成前不会抢走 HttpError / 未知异常的处理。改动前先跑 e2e：
+  //     大量用例断言 body.error 是字符串。
+  app.useGlobalFilters(new ApiExceptionFilter(), new LegacyShapeExceptionFilter());
 }
 
 export interface AfterInitOptions {
