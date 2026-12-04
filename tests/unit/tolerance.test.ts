@@ -57,11 +57,11 @@ describe('formatDelta · 差值文案', () => {
     expect(formatDelta(105.1, 100, 'x')).toBe('+5.10 x');
   });
 
-  it('取整后为 0 不写符号，绝不出现 -0', () => {
-    expect(formatDelta(10, 10, 'mm')).toBe('0 mm');
+  it('恰好相等写 ±0，取整后为 0 不写符号，绝不出现 -0', () => {
+    expect(formatDelta(10, 10, 'mm')).toBe('±0 mm');
     expect(formatDelta(9.999, 10, 'mm')).toBe('0 mm');
-    // 输入本身是 -0，也不该写成 -0 mm
-    expect(formatDelta(-0, 0, 'mm')).toBe('0 mm');
+    // 输入本身是 -0，也不该写成 -0 mm（恰好相等一律按 ±0）
+    expect(formatDelta(-0, 0, 'mm')).toBe('±0 mm');
     // 保留两位时同理：0.00 前面不带负号
     expect(formatDelta(1.004, 1, 'm²')).toBe('0.00 m²');
   });
