@@ -51,4 +51,5 @@ export * from './schemas/case.js';
 export * from './schemas/style.js';
 export * from './schemas/records.js';
 export * from './schemas/agent.js';
+export * from './schemas/deepen.js';
 export * from './agent/tools.js';
