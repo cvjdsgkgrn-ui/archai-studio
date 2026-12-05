@@ -78,8 +78,11 @@ export function formatDelta(actual: number, expected: number, unit: string): str
   // 恰好相等：给带单位的「±0」，与「取整后凑成 0」区分开。
   if (actual === expected) return `±0${sep}${raw}`;
 
-  const body = Math.abs(actual - expected).toFixed(digits);
-  // 取整后为 0 就不写符号，避免「-0.00 m²」这种读起来像负偏差的写法。
-  const sign = Number(body) === 0 ? '' : actual - expected < 0 ? '-' : '+';
+  const rounded = Number((actual - expected).toFixed(digits));
+  // 四舍五入可能落成 -0（如 -0.004 取两位得到「-0.00」）：它与 0 数值相等，
+  // 但负号会让人读成负偏差，所以先归成 0——零值一律按 0 输出，不带负号。
+  const zeroed = Object.is(rounded, -0) ? 0 : rounded;
+  const body = Math.abs(zeroed).toFixed(digits);
+  const sign = zeroed === 0 ? '' : zeroed < 0 ? '-' : '+';
   return `${sign}${body}${sep}${raw}`;
 }
