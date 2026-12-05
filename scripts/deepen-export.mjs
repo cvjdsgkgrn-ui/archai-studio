@@ -8,11 +8,21 @@
 // 用法：
 //   node scripts/deepen-export.mjs <file.json>            # 校验，规范化 JSON 打到 stdout
 //   node scripts/deepen-export.mjs <file.json> --check    # 只校验，stdout 留空
+//   node scripts/deepen-export.mjs --help                 # 打印用法/参数/示例，退出 0
 //
-// 退出码：0 通过；1 内容不合法（JSON 语法或 schema）；2 用法或读文件错误。
+// 退出码：0 通过（含 --help）；1 内容不合法（JSON 语法或 schema）；2 用法或读文件错误。
 //
 // 注意：输出是 schema 解析后的形状 —— 未声明的字段会被 zod 丢弃，所以 stdout 才是权威副本。
 import { readFileSync } from 'node:fs';
+
+const argv = process.argv.slice(2);
+
+// --help 放在加载 schema 之前：帮助是纯文本，不该因为 Node 版本不够或 .ts 加载失败
+// 而变成「看不到用法」——那正是最需要看用法的时候。
+if (argv.includes('--help')) {
+  printHelp();
+  process.exit(0);
+}
 
 let DeepenInstructionSchema;
 try {
@@ -27,13 +37,13 @@ try {
   process.exit(2);
 }
 
-const argv = process.argv.slice(2);
 const check = argv.includes('--check');
 const positional = argv.filter((a) => !a.startsWith('--'));
 const unknownFlags = argv.filter((a) => a.startsWith('--') && a !== '--check');
 
 if (unknownFlags.length > 0 || positional.length !== 1) {
   console.error('用法: node scripts/deepen-export.mjs <file.json> [--check]');
+  console.error('      node scripts/deepen-export.mjs --help   # 看完整用法、参数与示例');
   process.exit(2);
 }
 
@@ -89,4 +99,30 @@ function sortKeys(value) {
     return out;
   }
   return value;
+}
+
+function printHelp() {
+  const lines = [
+    'deepen-export —— 校验 archai-deepen/1 深化指令，输出键序稳定的规范化 JSON',
+    '',
+    '用法：',
+    '  node scripts/deepen-export.mjs <file.json>            校验并输出规范化 JSON 到 stdout',
+    '  node scripts/deepen-export.mjs <file.json> --check    只校验，stdout 留空，结果写 stderr',
+    '  node scripts/deepen-export.mjs --help                 打印本帮助并退出 0',
+    '',
+    '参数：',
+    '  <file.json>   必填。要校验的深化指令 JSON 文件（schema 版本 archai-deepen/1）。',
+    '  --check       可选。静默闸门：stdout 不输出，通过与否只走 stderr，便于 `... --check > /dev/null`。',
+    '  --help        可选。打印用法、参数、退出码与示例后退出 0，不需要任何输入文件。',
+    '',
+    '退出码：',
+    '  0  校验通过（或 --help）',
+    '  1  内容不合法：JSON 语法错误，或不符合 archai-deepen/1',
+    '  2  用法错误、读不到文件、schema 加载失败（需 Node ≥ 22.18）',
+    '',
+    '示例：',
+    '  node scripts/deepen-export.mjs path/to/instruction.json > normalized.json',
+    '  # 校验通过后 stdout 即权威副本：未声明字段会被 zod 丢弃，按 UTF-16 码元排序稳定输出。',
+  ];
+  console.log(lines.join('\n'));
 }
