@@ -102,25 +102,103 @@ interface BackcheckRow {
 
 读取响应时不要按「三种取值都可能出现」写分支；`warn` 目前不可达，等 core 增加该档后本契约再更新。
 
-## 返回 400 的情况
+## 400 的四种情况（实测只有第一种成立）
 
-控制器只有一处校验，以下三种输入都会抛出 `HttpError(400)`，`message` 统一为 `criteria 不能为空`：
+控制器全程只有一处校验：
 
-| 情况 | 触发条件 |
-| --- | --- |
-| 请求体缺失 | `body` 为 `undefined` / `null`（`!body` 为真） |
-| `criteria` 缺失或不是数组 | `!Array.isArray(body.criteria)`，包括 `{}`、`{ criteria: "x" }` |
-| `criteria` 为空数组 | `body.criteria.length === 0` |
+```ts
+if (!body || !Array.isArray(body.criteria) || body.criteria.length === 0) {
+  throw badRequest('criteria 不能为空');
+}
+```
 
-另外，请求体不是合法 JSON 时由框架解析层返回 400，错误报文与上面的 `criteria 不能为空` 不同；这不属于控制器逻辑。
+所以下面四种输入里，只有第 1 种会返回 400；第 2–4 种控制器不拦，一律 201，并按 core 的默认行为静默降级。以下状态码与响应体均为真实 Nest 实例（`BackcheckModule` + 全局前缀与错误过滤器）的实测结果。
 
-### 不会返回 400 的边界
+| # | 情况 | 实际状态码 | 实际行为 |
+| --- | --- | --- | --- |
+| 1 | `criteria` 为空 | **400** | 抛 `HttpError(400)`，报文 `criteria 不能为空` |
+| 2 | 缺 `label` | 201 | 不校验；`rows[].label` 为 `undefined`，JSON 序列化时整个键消失 |
+| 3 | `expected` 非数字 | 201 | 不校验；`Number.isFinite` 为假 → 该行 `fail`、`delta` 为 `—`，`expected` 原样回显 |
+| 4 | `kind` 非法 | 201 | 不校验；`kind === 'pct'` 为假，一律走 `abs` 尺子（50 mm） |
 
-控制器不做字段级校验，以下输入不会被拦成 400：
+### 1. criteria 为空 → 400
 
-- `criteria` 里含 `null`：`backcheckRows` 读取 `criterion.kind` 时抛 `TypeError`，不是 `HttpError`，按 Nest 默认是 500。
-- `kind` 传了 `'pct'` 以外的任意值（如 `"foo"`）：三元判断只认 `'pct'`，其余一律走 `abs` 尺子，不会报错。
-- `label` / `unit` 类型不对、`expected` / `actual` 不是数字：不校验，按传入值直接进入判定与文案生成。
+请求体片段：
+
+```json
+{ "criteria": [] }
+```
+
+预期响应（400）：
+
+```json
+{ "error": "criteria 不能为空", "code": "error" }
+```
+
+同一条 `if` 还覆盖另外两种输入：请求体缺失（`!body`）、`criteria` 缺失或不是数组（`{}`、`{ "criteria": "x" }`），三者报文与上面完全相同。
+
+### 2. 缺 label → 201（不是 400）
+
+请求体片段：
+
+```json
+{ "criteria": [{ "expected": 200, "actual": 204, "kind": "pct", "unit": "mm" }] }
+```
+
+预期响应（201）：
+
+```json
+{
+  "rows": [{ "expected": 200, "actual": 204, "delta": "+4 mm", "verdict": "ok" }],
+  "summary": { "pass": true, "failCount": 0, "warnCount": 0 }
+}
+```
+
+`label: undefined` 被 `JSON.stringify` 丢弃，行里没有 `label` 键。按 `BackcheckRow` 类型读会得到 `undefined`，前端拼展示文案前必须兜底，否则会渲染出 `undefined`。
+
+### 3. expected 非数字 → 201，判 fail
+
+请求体片段：
+
+```json
+{ "criteria": [{ "label": "墙厚", "expected": "abc", "actual": 204, "kind": "pct", "unit": "mm" }] }
+```
+
+预期响应（201）：
+
+```json
+{
+  "rows": [{ "label": "墙厚", "expected": "abc", "actual": 204, "delta": "—", "verdict": "fail" }],
+  "summary": { "pass": false, "failCount": 1, "warnCount": 0 }
+}
+```
+
+`withinPct` / `withinAbs` 的第一道判断是 `Number.isFinite`，非数字直接判 `false`；`formatDelta` 同判据返回 `—`。数字字符串（如 `"200"`）同样判 `fail`，不会被隐式转成数字。`actual` 非数字时行为对称。
+
+### 4. kind 非法 → 201，按 abs 判
+
+请求体片段：
+
+```json
+{ "criteria": [{ "label": "墙厚", "expected": 200, "actual": 260, "kind": "foo", "unit": "mm" }] }
+```
+
+预期响应（201）：
+
+```json
+{
+  "rows": [{ "label": "墙厚", "expected": 200, "actual": 260, "delta": "+60 mm", "verdict": "fail" }],
+  "summary": { "pass": false, "failCount": 1, "warnCount": 0 }
+}
+```
+
+core 只判断 `criterion.kind === 'pct'`，其余取值（`"foo"`、`""`、缺省）全部落到 `withinAbs(actual, expected, 50)`。若这组数恰好落在 50 mm 内，会得到 `verdict: "ok"`——非法 `kind` 不报错，只会悄悄换尺子，这是本组里最危险的一种。
+
+### 其余已确认的边界
+
+- `criteria` 里有 `null` 项：`backcheckRows` 读 `criterion.kind` 抛 `TypeError`，不是 `HttpError`，实测 500，响应 `{ "error": "服务器内部错误", "code": "internal" }`。
+- `unit` 类型不对（如数字 `3`）：不校验，`formatDelta` 内部 `String(unit)` 后直接拼进文案，实测 `"+4.00 3"`，仍是 201。
+- 请求体不是合法 JSON：由框架解析层返回 400，报文与 `criteria 不能为空` 不同，不属于控制器逻辑。
 
 ## 示例
 
