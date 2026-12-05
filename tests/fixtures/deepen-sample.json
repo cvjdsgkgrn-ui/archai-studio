@@ -1,0 +1,61 @@
+{
+  "version": "archai-deepen/1",
+  "projectId": "P-DEEPEN-01",
+  "units": "mm",
+  "datum": {
+    "level": "±0.000",
+    "elevation": 0
+  },
+  "tolerance": {
+    "areaPct": 5,
+    "heightPct": 5,
+    "coveragePct": 5,
+    "elevationMm": 50
+  },
+  "blocks": [
+    {
+      "id": "B01",
+      "name": "主楼",
+      "floors": [
+        {
+          "level": "±0.000",
+          "heightMm": 4200,
+          "components": [
+            { "id": "B01-F1-WALL", "type": "wall", "qty": 4 },
+            { "id": "B01-F1-COLUMN", "type": "column", "qty": 12 }
+          ]
+        },
+        {
+          "level": "+4.200",
+          "heightMm": 3600,
+          "components": [
+            { "id": "B01-F2-WALL", "type": "wall", "qty": 4 },
+            { "id": "B01-F2-SLAB", "type": "slab", "qty": 1 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B02",
+      "name": "裙房",
+      "floors": [
+        {
+          "level": "±0.000",
+          "heightMm": 3900,
+          "components": [
+            { "id": "B02-F1-WALL", "type": "wall", "qty": 6 },
+            { "id": "B02-F1-COLUMN", "type": "column", "qty": 10 }
+          ]
+        },
+        {
+          "level": "+3.900",
+          "heightMm": 3300,
+          "components": [
+            { "id": "B02-F2-WALL", "type": "wall", "qty": 6 },
+            { "id": "B02-F2-BEAM", "type": "beam", "qty": 8 }
+          ]
+        }
+      ]
+    }
+  ]
+}
