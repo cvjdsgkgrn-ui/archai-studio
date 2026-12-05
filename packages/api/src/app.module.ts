@@ -17,6 +17,7 @@ import { AiModule } from './modules/ai/ai.module.js';
 import { AgentModule } from './modules/agent/agent.module.js';
 import { PackageModule } from './modules/package/package.module.js';
 import { UpdateModule } from './modules/update/update.module.js';
+import { BackcheckModule } from './modules/backcheck/backcheck.module.js';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { UpdateModule } from './modules/update/update.module.js';
     AgentModule,
     PackageModule,
     UpdateModule,
+    BackcheckModule,
   ],
 })
 export class AppModule {}
