@@ -17,6 +17,7 @@ export * from './geometry/levelstore.js';
 export * from './geometry/components.js';
 export * from './geometry/properties.js';
 export * from './geometry/tolerance.js';
+export * from './geometry/backcheck.js';
 export * from './geometry/massing.js';
 export * from './metrics/constraints.js';
 export * from './metrics/style.js';
