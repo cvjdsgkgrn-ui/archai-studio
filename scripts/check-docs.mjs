@@ -14,6 +14,7 @@
 //    路径按仓库根解析，不是相对当前 .md 文件。
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DOCS = path.join(ROOT, 'docs');
@@ -46,7 +47,7 @@ function hasInlineReason(line, end) {
   return Boolean(m && m[1].trim());
 }
 
-function checkFile(abs) {
+export function checkFile(abs) {
   const rel = path.relative(ROOT, abs).split(path.sep).join('/');
   const lines = readFileSync(abs, 'utf8')
     .replace(/^\uFEFF/, '')
@@ -104,33 +105,41 @@ function checkFile(abs) {
   return { rel, issues };
 }
 
-if (!existsSync(DOCS)) {
-  console.error(`找不到 docs 目录：${DOCS}`);
-  process.exit(2);
-}
-
-const files = walk(DOCS);
-const results = files.map(checkFile);
-const total = results.reduce((n, r) => n + r.issues.length, 0);
-
-console.log(`docs 检查（${files.length} 个文件）`);
-if (total === 0) {
-  console.log('✓ 全部合规：标题、占位符、路径引用均通过。');
-  process.exit(0);
-}
-
-const ruleCount = { 标题: 0, 占位符: 0, 路径: 0 };
-for (const { rel, issues } of results) {
-  if (issues.length === 0) continue;
-  for (const issue of issues) {
-    ruleCount[issue.rule] += 1;
-    console.log(`✗ ${rel}:${issue.line} [${issue.rule}] ${issue.detail}`);
+function main() {
+  if (!existsSync(DOCS)) {
+    console.error(`找不到 docs 目录：${DOCS}`);
+    process.exit(2);
   }
+
+  const files = walk(DOCS);
+  const results = files.map((abs) => checkFile(abs));
+  const total = results.reduce((n, r) => n + r.issues.length, 0);
+
+  console.log(`docs 检查（${files.length} 个文件）`);
+  if (total === 0) {
+    console.log('✓ 全部合规：标题、占位符、路径引用均通过。');
+    process.exit(0);
+  }
+
+  const ruleCount = { 标题: 0, 占位符: 0, 路径: 0 };
+  for (const { rel, issues } of results) {
+    if (issues.length === 0) continue;
+    for (const issue of issues) {
+      ruleCount[issue.rule] += 1;
+      console.log(`✗ ${rel}:${issue.line} [${issue.rule}] ${issue.detail}`);
+    }
+  }
+
+  console.log(
+    `\n合计 ${total} 处不合规（标题 ${ruleCount.标题} / 占位符 ${ruleCount.占位符} / 路径 ${ruleCount.路径}），涉及 ${
+      results.filter((r) => r.issues.length).length
+    } 个文件。`,
+  );
+  process.exit(1);
 }
 
-console.log(
-  `\n合计 ${total} 处不合规（标题 ${ruleCount.标题} / 占位符 ${ruleCount.占位符} / 路径 ${ruleCount.路径}），涉及 ${
-    results.filter((r) => r.issues.length).length
-  } 个文件。`,
-);
-process.exit(1);
+// 仅当本文件被 `node scripts/check-docs.mjs` 直接执行时才跑 CLI；
+// 测试 import checkFile 时不能触发扫描，更不能 process.exit。
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  main();
+}
