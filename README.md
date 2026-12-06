@@ -272,6 +272,14 @@ node tools/ui-walk.mjs
 
 ---
 
+## 文档
+
+- [docs/AGENT-OPS-REPORT.md](docs/AGENT-OPS-REPORT.md)：31 小时 56 分、93 条任务的自动化运行总结，每个数字都对齐 `INDEX.md` 口径。
+- [docs/gaps.md](docs/gaps.md)：当前最该补的五件事，按依赖链排序并对应到 open issue。
+- [docs/agent-runner.md](docs/agent-runner.md)：`~/数据/_agent_ops` 串行任务机的复现说明：队列、执行、测试、判定、提交、报告。
+
+---
+
 ## 已知边界
 
 - **单用户、无鉴权**：没有账号体系，不要暴露到公网。
