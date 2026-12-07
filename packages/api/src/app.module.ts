@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MetaModule } from './modules/meta/meta.module.js';
 import { ProjectModule } from './modules/project/project.module.js';
+import { SiteModule } from './modules/site/site.module.js';
 import { DbModule } from './modules/db/db.module.js';
 import { ZoningModule } from './modules/zoning/zoning.module.js';
 import { ChainModule } from './modules/chain/chain.module.js';
@@ -23,6 +24,7 @@ import { UpdateModule } from './modules/update/update.module.js';
     DbModule,
     MetaModule,
     ProjectModule,
+    SiteModule,
     ZoningModule,
     ChainModule,
     MassingModule,

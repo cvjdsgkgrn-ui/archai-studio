@@ -15,14 +15,39 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { LegacyShapeExceptionFilter } from './common/legacy-exception.filter.js';
 import { mountStatic, resolveClientDir } from './modules/static/mount-static.js';
 import { mountLocalhostGuard } from './common/localhost-guard.js';
+import { createConfig } from './config.js';
 
 export const API_PREFIX = 'api/v1';
 
+export interface BeforeInitOptions {
+  jsonLimit?: number;
+  uploadLimit?: number;
+}
+
 /** 必须在 app.init() 之前调用。 */
-export function configureAppBeforeInit(app: NestFastifyApplication): void {
+export function configureAppBeforeInit(
+  app: NestFastifyApplication,
+  options: BeforeInitOptions = {},
+): void {
+  const defaults = createConfig();
+  const jsonLimit = options.jsonLimit ?? defaults.jsonLimit;
+  const uploadLimit = options.uploadLimit ?? defaults.uploadLimit;
+  const fastify = app.getHttpAdapter().getInstance();
+
+  // Fastify 的默认 1 MB 限制会让“上传上限 30 MB”变成一句谎话：
+  // 前端走 base64 JSON，真正的 HTTP body 还要再膨胀约 4/3。
+  // 这里只放大附件上传；site PATCH 在资产化迁移后只传元数据，走普通 jsonLimit。
+  fastify.addHook('onRoute', (route) => {
+    const methods = Array.isArray(route.method) ? route.method : [route.method];
+    const isUpload = methods.includes('POST') && /\/projects\/:id\/attachments\/?$/.test(route.url);
+    route.bodyLimit = isUpload
+      ? Math.max(jsonLimit, Math.ceil((uploadLimit * 4) / 3) + 1024 * 1024)
+      : jsonLimit;
+  });
+
   // Host / Origin 守卫要在任何业务路由之前挂：它是第一道也是唯一一道
   // 「这个请求该不该被本机服务受理」的判断。
-  mountLocalhostGuard(app.getHttpAdapter().getInstance());
+  mountLocalhostGuard(fastify);
   app.setGlobalPrefix(API_PREFIX);
   // 错误响应必须是 legacy 形状 { error, code, details? }：
   // 前端所有提示读的都是 body.error，换成 Nest 默认的 message 会让每个 toast 变 undefined。

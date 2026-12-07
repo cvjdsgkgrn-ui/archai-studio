@@ -1,0 +1,626 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import {
+  boundsOfPoints,
+  closestPointOnSegment,
+  defaultExtent,
+  dxfAciToHex,
+  imageToWorld,
+  isRasterLayer,
+  layerWorldBounds,
+  polygonArea,
+  polygonPerimeter,
+  visibleVectorWorldBounds,
+  worldToImage,
+  type SiteLayer,
+  type XY,
+} from '@archai/core';
+import { fitView, screenToWorld, zoomAt as zoomViewAt } from '../lib/site-view.js';
+
+interface View {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+interface Size {
+  width: number;
+  height: number;
+}
+
+type Drag =
+  | { mode: 'pan'; clientX: number; clientY: number; viewX: number; viewY: number }
+  | { mode: 'vertex'; index: number }
+  | null;
+
+export interface SiteCanvasProps {
+  boundary: XY[];
+  holes?: XY[][];
+  extent?: XY[] | null;
+  layers?: SiteLayer[];
+  activeLayerId?: string | null;
+  /** 配准模式：点击底图上两个源像素点，由外层记录并计算。 */
+  calibration?: { layerId: string; points: XY[] } | null;
+  northAngle: number;
+  selectedIndex?: number | null;
+  readOnly?: boolean;
+  fitRequest?: number;
+  className?: string;
+  onSelect?: (index: number | null) => void;
+  onBeforeEdit?: () => void;
+  onChange?: (boundary: XY[]) => void;
+  onCursor?: (point: XY | null) => void;
+  onCalibrationPoint?: (point: XY) => void;
+}
+
+const FIT_MARGIN = 48;
+
+function pointsAttr(points: readonly XY[]): string {
+  return points.map((p) => `${p.x},${p.y}`).join(' ');
+}
+
+interface VectorPathGroup {
+  name: string;
+  color: string;
+  linePath: string;
+  pointPath: string;
+}
+
+/**
+ * 把同一 CAD 图层的折线合并成一条 SVG path。
+ * 一个 5 万实体的总图如果每条 polyline 一个 React 节点，浏览器会先卡在 diff；
+ * 合并后 DOM 数量只和图层数相关，几何段仍完整保留。
+ */
+function buildVectorGroups(layer: SiteLayer): VectorPathGroup[] {
+  const colorByLayer = new Map(layer.vectorLayers.map((item) => [item.name, item.color]));
+  const visibleLayers = new Set(
+    layer.vectorLayers.filter((item) => item.visible).map((item) => item.name),
+  );
+  const groups = new Map<string, VectorPathGroup>();
+  for (const entity of layer.vectors) {
+    if (layer.vectorLayers.length && !visibleLayers.has(entity.layer)) continue;
+    const name = entity.layer || '0';
+    let group = groups.get(name);
+    if (!group) {
+      group = { name, color: dxfAciToHex(colorByLayer.get(name) ?? 7), linePath: '', pointPath: '' };
+      groups.set(name, group);
+    }
+    if (entity.type === 'point') {
+      group.pointPath += `M${entity.points[0]!.x} ${entity.points[0]!.y}l0.01 0`;
+      continue;
+    }
+    const points =
+      entity.closed && entity.points.length > 1
+        ? [...entity.points, entity.points[0]!]
+        : entity.points;
+    group.linePath += `M${points.map((point) => `${point.x} ${point.y}`).join('L')}`;
+  }
+  return [...groups.values()];
+}
+
+/** 自适应网格步长，保证屏幕上的格子不会密到糊成一片。 */
+function gridStep(scale: number): number {
+  const target = 26 / scale;
+  const candidates = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+  return candidates.find((step) => step >= target) ?? 1000;
+}
+
+export function SiteCanvas({
+  boundary,
+  holes = [],
+  extent,
+  layers = [],
+  activeLayerId = null,
+  calibration = null,
+  northAngle,
+  selectedIndex = null,
+  readOnly = false,
+  fitRequest = 0,
+  className = '',
+  onSelect,
+  onBeforeEdit,
+  onChange,
+  onCursor,
+  onCalibrationPoint,
+}: SiteCanvasProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [size, setSize] = useState<Size>({ width: 0, height: 0 });
+  const [view, setView] = useState<View>({ x: 24, y: 24, scale: 8 });
+  const viewRef = useRef(view);
+  const dragRef = useRef<Drag>(null);
+  const fittedRef = useRef(false);
+  const fitRef = useRef<() => void>(() => {});
+
+  viewRef.current = view;
+
+  const displayExtent = extent && extent.length >= 3 ? extent : defaultExtent(boundary);
+  const extentBounds = boundsOfPoints(displayExtent);
+  const boundaryBounds = boundsOfPoints(boundary);
+  const visibleLayers = useMemo(
+    () =>
+      layers
+        .filter((layer) => layer.visible && (layer.url || layer.assetId))
+        .sort((a, b) => a.zIndex - b.zIndex),
+    [layers],
+  );
+  const vectorGroupsByLayer = useMemo(() => {
+    const groups = new Map<string, VectorPathGroup[]>();
+    for (const layer of visibleLayers) {
+      if (layer.kind === 'dxf') groups.set(layer.id, buildVectorGroups(layer));
+    }
+    return groups;
+  }, [visibleLayers]);
+  const fitBounds = useMemo(() => {
+    const points = [
+      ...displayExtent,
+      ...visibleLayers.flatMap((layer) => {
+        const bounds =
+          layer.kind === 'dxf' ? visibleVectorWorldBounds(layer) : layerWorldBounds(layer);
+        if (!bounds) return [];
+        return [
+          { x: bounds.minX, y: bounds.minY },
+          { x: bounds.maxX, y: bounds.maxY },
+        ];
+      }),
+    ];
+    return (
+      boundsOfPoints(points) ??
+      extentBounds ??
+      boundaryBounds ?? {
+        minX: 0,
+        minY: 0,
+        maxX: 80,
+        maxY: 60,
+        width: 80,
+        height: 60,
+      }
+    );
+  }, [boundaryBounds, displayExtent, extentBounds, visibleLayers]);
+
+  useEffect(() => {
+    const node = svgRef.current;
+    if (!node) return;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect) return;
+      setSize({ width: Math.max(1, rect.width), height: Math.max(1, rect.height) });
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const fit = useCallback(() => {
+    const next = fitView(fitBounds, size, FIT_MARGIN);
+    if (next) setView(next);
+  }, [fitBounds, size]);
+  fitRef.current = fit;
+
+  useEffect(() => {
+    if (fittedRef.current || !size.width || !size.height) return;
+    fittedRef.current = true;
+    fitRef.current();
+  }, [size.height, size.width]);
+
+  useEffect(() => {
+    if (fitRequest > 0) fitRef.current();
+  }, [fitRequest]);
+
+  const toWorld = useCallback((clientX: number, clientY: number): XY => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return screenToWorld(clientX - rect.left, clientY - rect.top, viewRef.current);
+  }, []);
+
+  const zoomAt = useCallback((clientX: number, clientY: number, deltaY: number) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const factor = Math.exp(-deltaY * 0.0015);
+    setView(zoomViewAt(viewRef.current, clientX - rect.left, clientY - rect.top, factor));
+  }, []);
+
+  useEffect(() => {
+    const node = svgRef.current;
+    if (!node) return;
+    // React 的 onWheel 在根节点上是 passive，preventDefault 会被忽略；这里显式非 passive。
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      zoomAt(event.clientX, event.clientY, event.deltaY);
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [zoomAt]);
+
+  const handleBackgroundDown = (event: ReactPointerEvent<SVGElement>) => {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      mode: 'pan',
+      clientX: event.clientX,
+      clientY: event.clientY,
+      viewX: viewRef.current.x,
+      viewY: viewRef.current.y,
+    };
+    onSelect?.(null);
+  };
+
+  const handleVertexDown = (index: number) => (event: ReactPointerEvent<SVGCircleElement>) => {
+    if (readOnly || event.button !== 0) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = { mode: 'vertex', index };
+    onBeforeEdit?.();
+    onSelect?.(index);
+  };
+
+  const handleLayerDown =
+    (layer: SiteLayer) => (event: ReactPointerEvent<SVGImageElement>) => {
+      if (readOnly || calibration?.layerId !== layer.id || !onCalibrationPoint) return;
+      event.stopPropagation();
+      const world = toWorld(event.clientX, event.clientY);
+      const image = worldToImage(world, layer);
+      // 只接受图像内部的点；点击边线外时交给背景层做平移。
+      if (image.x < 0 || image.y < 0 || image.x > layer.width || image.y > layer.height) return;
+      onCalibrationPoint(image);
+    };
+
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const point = toWorld(event.clientX, event.clientY);
+    onCursor?.(point);
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (drag.mode === 'pan') {
+      setView({
+        x: drag.viewX + event.clientX - drag.clientX,
+        y: drag.viewY + event.clientY - drag.clientY,
+        scale: viewRef.current.scale,
+      });
+      return;
+    }
+    if (drag.mode === 'vertex' && onChange) {
+      const next = boundary.map((p, i) => (i === drag.index ? { x: point.x, y: point.y } : p));
+      onChange(next);
+    }
+  };
+
+  const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    dragRef.current = null;
+  };
+
+  const handleDoubleClick = (event: ReactMouseEvent<SVGPolygonElement>) => {
+    if (readOnly || !onChange) return;
+    const point = toWorld(event.clientX, event.clientY);
+    let nearest: { index: number; distance: number; point: XY } | null = null;
+    for (let i = 0; i < boundary.length; i += 1) {
+      const a = boundary[i]!;
+      const b = boundary[(i + 1) % boundary.length]!;
+      const candidate = closestPointOnSegment(point, a, b);
+      const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
+      if (!nearest || distance < nearest.distance)
+        nearest = { index: i, distance, point: candidate };
+    }
+    if (!nearest) return;
+    const threshold = 14 / viewRef.current.scale;
+    if (nearest.distance > threshold) return;
+    onBeforeEdit?.();
+    onChange([
+      ...boundary.slice(0, nearest.index + 1),
+      nearest.point,
+      ...boundary.slice(nearest.index + 1),
+    ]);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (readOnly || selectedIndex === null || !onChange) return;
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+      const target = event.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (boundary.length <= 3) return;
+      event.preventDefault();
+      onBeforeEdit?.();
+      const next = boundary.filter((_, index) => index !== selectedIndex);
+      onChange(next);
+      onSelect?.(Math.min(selectedIndex, next.length - 1));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [boundary, onChange, onSelect, readOnly, selectedIndex]);
+
+  const gridLines = useMemo<{ step: number; vertical: number[]; horizontal: number[] }>(() => {
+    if (!size.width || !size.height) return { step: 0, vertical: [], horizontal: [] };
+    const current = view;
+    const step = gridStep(current.scale);
+    const minX = -current.x / current.scale;
+    const maxX = (size.width - current.x) / current.scale;
+    // Y 轴向上：屏幕顶部是世界最大 Y，底部是最小 Y。
+    const minY = (current.y - size.height) / current.scale;
+    const maxY = current.y / current.scale;
+    const startX = Math.floor(minX / step) * step;
+    const startY = Math.floor(minY / step) * step;
+    const vertical: number[] = [];
+    const horizontal: number[] = [];
+    for (let x = startX; x <= maxX + step && vertical.length < 400; x += step) vertical.push(x);
+    for (let y = startY; y <= maxY + step && horizontal.length < 400; y += step) horizontal.push(y);
+    return { step, vertical, horizontal };
+  }, [size.height, size.width, view]);
+
+  const scaleBar = useMemo(() => {
+    const candidates = [1, 2, 5, 10, 20, 50, 100, 200];
+    const maxPixels = Math.min(180, size.width * 0.35);
+    const fitting = candidates.filter(
+      (value) => value * view.scale >= 48 && value * view.scale <= maxPixels,
+    );
+    const meters = fitting.length
+      ? fitting[fitting.length - 1]!
+      : (candidates.find((value) => value * view.scale <= maxPixels) ?? 1);
+    return { meters, pixels: meters * view.scale };
+  }, [size.width, view.scale]);
+
+  return (
+    <svg
+      ref={svgRef}
+      className={`block h-full w-full touch-none select-none bg-surface ${className}`}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onPointerLeave={() => onCursor?.(null)}
+      role="img"
+      aria-label="项目场地无限画布"
+    >
+      <rect
+        x={0}
+        y={0}
+        width={size.width || 1}
+        height={size.height || 1}
+        fill="transparent"
+        onPointerDown={handleBackgroundDown}
+        onDoubleClick={() => onSelect?.(null)}
+      />
+
+      <g transform={`translate(${view.x} ${view.y}) scale(${view.scale} ${-view.scale})`}>
+        {gridLines.vertical.map((x) => (
+          <line
+            key={`gx-${x}`}
+            x1={x}
+            y1={view.y / view.scale}
+            x2={x}
+            y2={(view.y - size.height) / view.scale}
+            stroke="#e8edf4"
+            strokeWidth={1 / view.scale}
+          />
+        ))}
+        {gridLines.horizontal.map((y) => (
+          <line
+            key={`gy-${y}`}
+            x1={(0 - view.x) / view.scale}
+            y1={y}
+            x2={(size.width - view.x) / view.scale}
+            y2={y}
+            stroke="#e8edf4"
+            strokeWidth={1 / view.scale}
+          />
+        ))}
+
+        {visibleLayers.map((layer) => {
+          const calibrating = calibration?.layerId === layer.id;
+          const active = activeLayerId === layer.id;
+          const { scale, rotation, tx, ty } = layer.transform;
+          const vectorGroups = vectorGroupsByLayer.get(layer.id) ?? [];
+          return (
+            <g key={layer.id}>
+              {isRasterLayer(layer) ? (
+                <g transform={`translate(${tx} ${ty}) rotate(${-rotation}) scale(${scale} ${-scale})`}>
+                  <image
+                    href={layer.url}
+                    x={0}
+                    y={0}
+                    width={layer.width}
+                    height={layer.height}
+                    opacity={layer.opacity}
+                    preserveAspectRatio="none"
+                    pointerEvents={calibrating ? 'all' : 'none'}
+                    onPointerDown={handleLayerDown(layer)}
+                  />
+                  {active ? (
+                    <rect
+                      x={0}
+                      y={0}
+                      width={layer.width}
+                      height={layer.height}
+                      fill="none"
+                      stroke="#d97706"
+                      strokeWidth={1.5}
+                      vectorEffect="non-scaling-stroke"
+                      strokeDasharray="5 4"
+                      pointerEvents="none"
+                    />
+                  ) : null}
+                </g>
+              ) : null}
+
+              {layer.kind === 'dxf' && vectorGroups.length ? (
+                <g transform={`translate(${tx} ${ty}) rotate(${-rotation}) scale(${scale})`}>
+                  {vectorGroups.map((group) => (
+                    <g key={`${layer.id}-${group.name}`}>
+                      {group.linePath ? (
+                        <path
+                          d={group.linePath}
+                          fill="none"
+                          stroke={group.color}
+                          strokeWidth={1.2}
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                          vectorEffect="non-scaling-stroke"
+                          opacity={layer.opacity}
+                          pointerEvents="none"
+                        />
+                      ) : null}
+                      {group.pointPath ? (
+                        <path
+                          d={group.pointPath}
+                          fill="none"
+                          stroke={group.color}
+                          strokeWidth={2.2}
+                          strokeLinecap="round"
+                          vectorEffect="non-scaling-stroke"
+                          opacity={layer.opacity}
+                          pointerEvents="none"
+                        />
+                      ) : null}
+                    </g>
+                  ))}
+                </g>
+              ) : null}
+
+              {active && !isRasterLayer(layer) ? (
+                (() => {
+                  const bounds = layerWorldBounds(layer);
+                  return (
+                    <rect
+                      x={bounds.minX}
+                      y={bounds.minY}
+                      width={Math.max(bounds.width, 0.01)}
+                      height={Math.max(bounds.height, 0.01)}
+                      fill="none"
+                      stroke="#d97706"
+                      strokeWidth={1.5 / view.scale}
+                      strokeDasharray={`${5 / view.scale} ${4 / view.scale}`}
+                      pointerEvents="none"
+                    />
+                  );
+                })()
+              ) : null}
+            </g>
+          );
+        })}
+
+        {calibration
+          ? (() => {
+              const layer = layers.find((candidate) => candidate.id === calibration.layerId);
+              if (!layer) return null;
+              const points = calibration.points.map((point) => imageToWorld(point, layer));
+              return (
+                <>
+                  {points.length === 2 ? (
+                    <line
+                      x1={points[0]!.x}
+                      y1={points[0]!.y}
+                      x2={points[1]!.x}
+                      y2={points[1]!.y}
+                      stroke="#d97706"
+                      strokeDasharray={`${5 / view.scale} ${4 / view.scale}`}
+                      strokeWidth={1.2 / view.scale}
+                      pointerEvents="none"
+                    />
+                  ) : null}
+                  {points.map((world, index) => (
+                    <circle
+                      key={`calibration-${index}`}
+                      cx={world.x}
+                      cy={world.y}
+                      r={6 / view.scale}
+                      fill="#d97706"
+                      stroke="#ffffff"
+                      strokeWidth={1.2 / view.scale}
+                      pointerEvents="none"
+                    />
+                  ))}
+                </>
+              );
+            })()
+          : null}
+
+        {displayExtent.length >= 3 ? (
+          <polygon
+            points={pointsAttr(displayExtent)}
+            fill="none"
+            stroke="#98a2b3"
+            strokeDasharray={`${6 / view.scale} ${4 / view.scale}`}
+            strokeWidth={1 / view.scale}
+            pointerEvents="none"
+          />
+        ) : null}
+
+        {holes.map((hole, index) => (
+          <polygon
+            key={`hole-${index}`}
+            points={pointsAttr(hole)}
+            fill="#ffffff"
+            stroke="#98a2b3"
+            strokeDasharray={`${5 / view.scale} ${4 / view.scale}`}
+            strokeWidth={1.2 / view.scale}
+            pointerEvents="none"
+          />
+        ))}
+
+        <polygon
+          points={pointsAttr(boundary)}
+          fill="rgba(37, 99, 235, 0.06)"
+          stroke="#2563eb"
+          strokeWidth={1.5 / view.scale}
+          vectorEffect="non-scaling-stroke"
+          className={readOnly ? 'cursor-grab' : 'cursor-crosshair'}
+          pointerEvents={calibration ? 'none' : 'auto'}
+          onPointerDown={handleBackgroundDown}
+          onDoubleClick={handleDoubleClick}
+        />
+
+        {!readOnly && !calibration
+          ? boundary.map((point, index) => {
+              const selected = index === selectedIndex;
+              return (
+                <circle
+                  key={`${index}-${point.x}-${point.y}`}
+                  cx={point.x}
+                  cy={point.y}
+                  r={(selected ? 6 : 4.5) / view.scale}
+                  fill={selected ? '#2563eb' : '#ffffff'}
+                  stroke="#2563eb"
+                  strokeWidth={1.2 / view.scale}
+                  className="cursor-move"
+                  onPointerDown={handleVertexDown(index)}
+                />
+              );
+            })
+          : null}
+      </g>
+
+      <g transform={`translate(${Math.max(32, size.width - 44)} 38)`} pointerEvents="none">
+        <g transform={`rotate(${northAngle})`}>
+          <line x1={0} y1={20} x2={0} y2={-18} stroke="#111827" strokeWidth={1.4} />
+          <path d="M0 -22 L-4.5 -12 L0 -15 L4.5 -12 Z" fill="#111827" />
+        </g>
+        <text x={0} y={34} textAnchor="middle" fontSize={10} fill="#667085">
+          N
+        </text>
+      </g>
+
+      <g transform={`translate(18 ${Math.max(32, size.height - 28)})`} pointerEvents="none">
+        <line x1={0} y1={0} x2={scaleBar.pixels} y2={0} stroke="#667085" strokeWidth={1.2} />
+        <line x1={0} y1={-3} x2={0} y2={3} stroke="#667085" strokeWidth={1.2} />
+        <line
+          x1={scaleBar.pixels}
+          y1={-3}
+          x2={scaleBar.pixels}
+          y2={3}
+          stroke="#667085"
+          strokeWidth={1.2}
+        />
+        <text x={0} y={-8} fontSize={10} fill="#667085">
+          {scaleBar.meters} m
+        </text>
+      </g>
+
+      <g transform={`translate(18 24)`} pointerEvents="none">
+        <text fontSize={10} fill="#667085">
+          面积 {Math.round(polygonArea(boundary) * 10) / 10} ㎡ · 周长{' '}
+          {Math.round(polygonPerimeter(boundary) * 10) / 10} m
+          {gridLines.step ? ` · 网格 ${gridLines.step} m · Y↑` : ''}
+        </text>
+      </g>
+    </svg>
+  );
+}

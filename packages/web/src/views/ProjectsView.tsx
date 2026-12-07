@@ -3,6 +3,7 @@ import { Button } from '../components/Button.js';
 import { Card, Empty } from '../components/Card.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { Input } from '../components/Field.js';
+import { PageHead } from '../components/PageHead.js';
 import { useCreateProject, useDeleteProject, useProjects } from '../lib/queries.js';
 import { navigate } from '../lib/router.js';
 
@@ -42,26 +43,25 @@ export function ProjectsView() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-6 py-8">
-      <div className="mb-6 flex items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">项目</h1>
-          <p className="mt-1 text-sm text-neutral-500">
-            每个项目从这里走完八个阶段：任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材。
-          </p>
-        </div>
-        <label className="flex items-center gap-1.5 text-xs text-neutral-500">
-          <input
-            type="checkbox"
-            checked={includeArchived}
-            onChange={(e) => setIncludeArchived(e.target.checked)}
-            className="h-3.5 w-3.5"
-          />
-          含已归档
-        </label>
-      </div>
+    <main className="mx-auto w-full max-w-[920px] px-4 py-6 sm:px-6 sm:py-8">
+      <PageHead
+        eyebrow="PROJECT INDEX"
+        title="项目"
+        description="每个项目是一条完整的推导链：任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材。数据都存在本机。"
+        actions={
+          <label className="flex h-9 items-center gap-2 rounded-[9px] border border-line bg-surface px-3 text-[11px] text-muted">
+            <input
+              type="checkbox"
+              checked={includeArchived}
+              onChange={(e) => setIncludeArchived(e.target.checked)}
+              className="h-3.5 w-3.5 accent-accent"
+            />
+            含已归档
+          </label>
+        }
+      />
 
-      <div className="mb-5 flex gap-2">
+      <div className="mt-5 flex flex-col gap-2 rounded-xl border border-line bg-surface p-3 shadow-card sm:flex-row">
         <Input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -70,51 +70,67 @@ export function ProjectsView() {
           }}
           placeholder="新项目名称（不超过 80 字）"
           maxLength={80}
+          aria-label="新项目名称"
         />
-        <Button variant="primary" onClick={submit} disabled={!name.trim() || create.isPending}>
-          {create.isPending ? '创建中…' : '新建'}
+        <Button variant="primary" onClick={submit} disabled={!name.trim() || create.isPending} className="shrink-0">
+          {create.isPending ? '创建中…' : '新建项目'}
         </Button>
       </div>
-      {create.error ? <div className="mb-4"><ErrorNote error={create.error} /></div> : null}
+      {create.error ? (
+        <div className="mt-3">
+          <ErrorNote error={create.error} />
+        </div>
+      ) : null}
 
       {projects.isPending ? (
-        <p className="py-10 text-center text-sm text-neutral-400">读取中…</p>
+        <p className="py-10 text-center text-[12px] text-faint">读取中…</p>
       ) : projects.error ? (
-        <ErrorNote error={projects.error} />
+        <div className="mt-4">
+          <ErrorNote error={projects.error} />
+        </div>
       ) : projects.data.length === 0 ? (
-        <Card>
+        <Card className="mt-4">
           <Empty>还没有项目。在上面输入名称开始。</Empty>
         </Card>
       ) : (
-        <div className="grid gap-2">
+        <div className="mt-4 grid gap-2">
           {projects.data.map((p) => (
-            <Card key={p.id} className="group">
-              <div className="flex items-center gap-4 px-4 py-3">
+            <div
+              key={p.id}
+              className="group rounded-xl border border-line bg-surface shadow-card transition-colors hover:border-line-strong"
+            >
+              <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
                 <button
                   type="button"
                   onClick={() => navigate({ name: 'project', projectId: p.id, stage: 'brief' })}
                   className="min-w-0 flex-1 text-left"
                 >
                   <div className="flex items-baseline gap-2">
-                    <span className="truncate text-sm font-medium">{p.name}</span>
+                    <span className="truncate text-[13px] font-semibold tracking-tight">{p.name}</span>
                     {p.brief && p.brief.trim() ? null : (
-                      <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">
+                      <span className="shrink-0 rounded-[5px] bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-[#92400e]">
                         缺任务书
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 truncate text-xs text-neutral-500">
-                    {p.brief?.trim() ? p.brief.trim().slice(0, 80) : '（还没有写任务书）'}
+                  <div className="mt-1 line-clamp-1 text-[11.5px] leading-relaxed text-muted">
+                    {p.brief?.trim() ? p.brief.trim() : '（还没有写任务书）'}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-faint">
+                    <span className="num">案例 {p.case_count ?? 0}</span>
+                    <span className="num">分区 {p.zoning_count ?? 0}</span>
+                    <span className="num">图 {p.image_count ?? 0}</span>
+                    <span className="text-line-strong">·</span>
+                    <span>P–{String(p.id).padStart(2, '0')}</span>
                   </div>
                 </button>
-                <div className="flex shrink-0 items-center gap-3 text-xs text-neutral-400">
-                  <span>案例 {p.case_count ?? 0}</span>
-                  <span>分区 {p.zoning_count ?? 0}</span>
-                  <span>图 {p.image_count ?? 0}</span>
-                  <span className="w-16 text-right">{timeAgo(p.updated_at ?? p.created_at)}</span>
+
+                <div className="flex shrink-0 items-center gap-3 sm:flex-col sm:items-end sm:gap-1.5">
+                  <span className="num text-[10.5px] text-faint">{timeAgo(p.updated_at ?? p.created_at)}</span>
                   <Button
                     size="sm"
                     variant="danger"
+                    aria-label={`删除项目 ${p.name}`}
                     onClick={() => {
                       if (confirm(`删除项目「${p.name}」？它的所有产物会一起删掉。`)) remove.mutate(p.id);
                     }}
@@ -124,11 +140,30 @@ export function ProjectsView() {
                   </Button>
                 </div>
               </div>
-            </Card>
+            </div>
           ))}
         </div>
       )}
-      {remove.error ? <div className="mt-4"><ErrorNote error={remove.error} /></div> : null}
+
+      {remove.error ? (
+        <div className="mt-4">
+          <ErrorNote error={remove.error} />
+        </div>
+      ) : null}
+
+      {projects.data?.length ? (
+        <p className="mt-4 text-[10.5px] text-faint">
+          共 {projects.data.length} 个项目 · 最近更新{' '}
+          {projects.data
+            .map((p) => p.updated_at ?? p.created_at ?? '')
+            .sort()
+            .reverse()[0]
+            ? new Date(
+                projects.data.map((p) => p.updated_at ?? p.created_at ?? '').sort().reverse()[0] as string,
+              ).toLocaleString('zh-CN')
+            : '—'}
+        </p>
+      ) : null}
     </main>
   );
 }

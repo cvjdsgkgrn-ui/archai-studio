@@ -3,8 +3,9 @@
 // 约定：
 //   - 每个写操作都在成功后 invalidate 相关 query，界面自动刷新
 //   - key 用数组形式（['zonings', projectId]），失效时按前缀批量刷
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from './api.js';
+import { useMemo } from 'react';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, fetchSiteLayerAsset } from './api.js';
 import type {
   AgentResult,
   AgentToolsResponse,
@@ -18,9 +19,14 @@ import type {
   Meta,
   Project,
   ProjectOverview,
+  Site,
+  SiteAsset,
+  SiteDxfImport,
+  SitePdfImport,
   StyleRecord,
   Zoning,
 } from './types.js';
+import type { SiteLayer } from '@archai/core';
 
 const qk = {
   meta: ['meta'] as const,
@@ -28,6 +34,9 @@ const qk = {
   projects: (includeArchived: boolean) => ['projects', includeArchived] as const,
   project: (id: number) => ['project', id] as const,
   overview: (id: number) => ['overview', id] as const,
+  site: (id: number) => ['site', id] as const,
+  siteAsset: (projectId: number, layerId: string, checksum: string | null) =>
+    ['siteAsset', projectId, layerId, checksum ?? ''] as const,
   cases: (id: number) => ['cases', id] as const,
   debates: (id: number) => ['debates', id] as const,
   zonings: (id: number) => ['zonings', id] as const,
@@ -40,11 +49,19 @@ const qk = {
 };
 
 export function useMeta() {
-  return useQuery({ queryKey: qk.meta, queryFn: () => api.get<Meta>('/meta'), staleTime: Infinity });
+  return useQuery({
+    queryKey: qk.meta,
+    queryFn: () => api.get<Meta>('/meta'),
+    staleTime: Infinity,
+  });
 }
 
 export function useHealth() {
-  return useQuery({ queryKey: qk.health, queryFn: () => api.get<Health>('/health'), refetchInterval: 30_000 });
+  return useQuery({
+    queryKey: qk.health,
+    queryFn: () => api.get<Health>('/health'),
+    refetchInterval: 30_000,
+  });
 }
 
 export function useProjects(includeArchived = false) {
@@ -67,6 +84,126 @@ export function useOverview(id: number | null) {
     queryKey: qk.overview(id ?? 0),
     queryFn: () => api.get<ProjectOverview>(`/projects/${id}/overview`),
     enabled: Boolean(id),
+  });
+}
+
+export function useSite(projectId: number | null) {
+  return useQuery({
+    queryKey: qk.site(projectId ?? 0),
+    queryFn: () => api.get<Site>(`/projects/${projectId}/site`),
+    enabled: Boolean(projectId),
+  });
+}
+
+/**
+ * 只拉当前可见的 DXF 几何资产；隐藏图层不请求，图层一显示才会挂上 query。
+ * 资产 key 带 checksum，服务端换版本时前端会自动重新取，而不是继续画旧几何。
+ */
+export function useSiteLayerAssets(projectId: number | null, layers: SiteLayer[]) {
+  const targets = layers.filter(
+    (layer) => layer.visible && layer.kind === 'dxf' && Boolean(layer.assetId),
+  );
+  const results = useQueries({
+    queries: targets.map((layer) => ({
+      queryKey: qk.siteAsset(projectId ?? 0, layer.id, layer.assetChecksum),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        fetchSiteLayerAsset<SiteAsset>(projectId ?? 0, layer.id, signal),
+      enabled: Boolean(projectId),
+      staleTime: Infinity,
+      gcTime: 5 * 60_000,
+      retry: 1,
+    })),
+  });
+
+  return useMemo(() => {
+    const byLayer = new Map<string, SiteAsset>();
+    const errors = new Map<string, Error>();
+    const loading = new Set<string>();
+    results.forEach((result, index) => {
+      const layer = targets[index];
+      if (!layer) return;
+      if (result.data) byLayer.set(layer.id, result.data);
+      if (result.error) errors.set(layer.id, result.error as Error);
+      if (result.isLoading) loading.add(layer.id);
+    });
+    return { byLayer, errors, loading };
+  }, [results, targets]);
+}
+
+export function useImportSiteDxf(projectId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { attachmentId: number; name?: string; fit?: boolean }) =>
+      api.post<SiteDxfImport>(`/projects/${projectId}/site/layers/import`, {
+        ...input,
+        kind: 'dxf',
+        fit: input.fit ?? true,
+      }),
+    onSuccess: () => {
+      if (!projectId) return;
+      void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.project(projectId) });
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+export function useImportSitePdf(projectId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      attachmentId: number;
+      renderAttachmentId: number;
+      page: number;
+      pageCount: number;
+      width: number;
+      height: number;
+      pageRotation: 0 | 90 | 180 | 270;
+      name?: string;
+      fit?: boolean;
+    }) =>
+      api.post<SitePdfImport>(`/projects/${projectId}/site/layers/pdf`, {
+        ...input,
+        fit: input.fit ?? true,
+      }),
+    onSuccess: () => {
+      if (!projectId) return;
+      void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.project(projectId) });
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+export function useUpdateSitePdfPage(projectId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      layerId: string;
+      renderAttachmentId: number;
+      page: number;
+      width: number;
+      height: number;
+      pageRotation: 0 | 90 | 180 | 270;
+    }) =>
+      api.post<SitePdfImport>(
+        `/projects/${projectId}/site/layers/${encodeURIComponent(input.layerId)}/pdf-page`,
+        {
+          renderAttachmentId: input.renderAttachmentId,
+          page: input.page,
+          width: input.width,
+          height: input.height,
+          pageRotation: input.pageRotation,
+        },
+      ),
+    onSuccess: () => {
+      if (!projectId) return;
+      void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.project(projectId) });
+    },
   });
 }
 
@@ -157,8 +294,12 @@ function useInvalidateProject(projectId: number | null) {
 export function useCreateProject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { name: string; brief?: string; site?: string; site_data?: Record<string, unknown> }) =>
-      api.post<Project>('/projects', input),
+    mutationFn: (input: {
+      name: string;
+      brief?: string;
+      site?: string;
+      site_data?: Record<string, unknown>;
+    }) => api.post<Project>('/projects', input),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects'] }),
   });
 }
@@ -178,6 +319,21 @@ export function useUpdateProject() {
   });
 }
 
+export function useUpdateSite(projectId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: Record<string, unknown>) =>
+      api.patch<Site>(`/projects/${projectId}/site`, patch),
+    onSuccess: (_data) => {
+      if (!projectId) return;
+      void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.project(projectId) });
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+      void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+    },
+  });
+}
+
 export function useDeleteProject() {
   const qc = useQueryClient();
   return useMutation({
@@ -190,8 +346,12 @@ export function useCreateZoning(projectId: number | null) {
   const invalidate = useInvalidateProject(projectId);
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { brief?: string; site?: string; site_data?: Record<string, unknown>; name?: string }) =>
-      api.post<Zoning>(`/projects/${projectId}/zonings`, input),
+    mutationFn: (input: {
+      brief?: string;
+      site?: string;
+      site_data?: Record<string, unknown>;
+      name?: string;
+    }) => api.post<Zoning>(`/projects/${projectId}/zonings`, input),
     onSuccess: () => {
       invalidate();
       if (projectId) {
@@ -280,8 +440,13 @@ export function useCreateCase(projectId: number | null) {
   const invalidate = useInvalidateProject(projectId);
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { title: string; content?: string; url?: string; note?: string; classify?: boolean }) =>
-      api.post<Case>(`/projects/${projectId}/cases`, input),
+    mutationFn: (input: {
+      title: string;
+      content?: string;
+      url?: string;
+      note?: string;
+      classify?: boolean;
+    }) => api.post<Case>(`/projects/${projectId}/cases`, input),
     onSuccess: () => {
       invalidate();
       if (projectId) {
@@ -305,7 +470,8 @@ export function useDeleteCase(projectId: number | null) {
 export function useClassifyCase(projectId: number | null) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) => api.post<Case & { classification: unknown }>(`/cases/${id}/classify`),
+    mutationFn: (id: number) =>
+      api.post<Case & { classification: unknown }>(`/cases/${id}/classify`),
     onSuccess: () => {
       if (projectId) void qc.invalidateQueries({ queryKey: qk.cases(projectId) });
     },
@@ -388,8 +554,14 @@ export function useDeleteChain(projectId: number | null) {
 export function useCreateAsset(projectId: number | null) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { name: string; kind?: string; path?: string; url?: string; note?: string; tags?: string[] }) =>
-      api.post<Asset>(`/projects/${projectId}/assets`, input),
+    mutationFn: (input: {
+      name: string;
+      kind?: string;
+      path?: string;
+      url?: string;
+      note?: string;
+      tags?: string[];
+    }) => api.post<Asset>(`/projects/${projectId}/assets`, input),
     onSuccess: () => {
       if (projectId) {
         void qc.invalidateQueries({ queryKey: qk.assets(projectId) });
@@ -413,9 +585,18 @@ export function useUploadAttachment(projectId: number | null) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (file: File) => {
-      // 后端接受 base64（走 JSON 路径）：大文件应该改走 raw body，那是后续优化项。
-      const buffer = await file.arrayBuffer();
-      const base64 = btoa(String.fromCharCode(...new Uint8Array(buffer)));
+      // 用 FileReader 而不是把 Uint8Array 展开进 String.fromCharCode：
+      // 后者对 30 MB 的图会直接撞调用栈上限，改成浏览器原生 base64 编码。
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result ?? '');
+          const comma = result.indexOf(',');
+          resolve(comma >= 0 ? result.slice(comma + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'));
+        reader.readAsDataURL(file);
+      });
       return api.post<Attachment>(`/projects/${projectId}/attachments`, {
         name: file.name,
         mime: file.type,

@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
-import { toDxf, dxfSummary, toIfc, ifcSummary, facadeToObj, facadeSummary } from '@archai/core';
+import { toDxf, dxfSummary, toIfc, ifcSummary, facadeToObj, facadeSummary, themeSvg } from '@archai/core';
 import { MassingService } from './massing.service.js';
 import { MASSING_SVC } from './massing.tokens.js';
 
@@ -75,26 +75,31 @@ export class MassingController {
   }
 
   @Get('massings/:id/axo')
-  @ApiOperation({ summary: '体块轴测 SVG' })
-  async axo(@Param('id', ParseIntPipe) id: number, @Res() reply: FastifyReply): Promise<void> {
+  @ApiOperation({ summary: '体块轴测 SVG（theme=linework 换冷灰配色）' })
+  async axo(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('theme') theme: string | undefined,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
     reply
       .status(200)
       .header('Content-Type', 'image/svg+xml; charset=utf-8')
-      .send(this.svc.exports(id).axo);
+      .send(themeSvg(this.svc.exports(id).axo, theme));
   }
 
   @Get('massings/:id/section')
-  @ApiOperation({ summary: '剖面 SVG（dir=ns|ew）' })
+  @ApiOperation({ summary: '剖面 SVG（dir=ns|ew；theme=linework 换冷灰配色）' })
   async section(
     @Param('id', ParseIntPipe) id: number,
     @Query('dir') dir: string | undefined,
+    @Query('theme') theme: string | undefined,
     @Res() reply: FastifyReply,
   ): Promise<void> {
     const out = this.svc.exports(id);
     reply
       .status(200)
       .header('Content-Type', 'image/svg+xml; charset=utf-8')
-      .send(dir === 'ew' ? out.sectionEw : out.section);
+      .send(themeSvg(dir === 'ew' ? out.sectionEw : out.section, theme));
   }
 
   @Get('massings/:id/rules')

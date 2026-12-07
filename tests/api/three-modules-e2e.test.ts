@@ -200,6 +200,19 @@ describe('P4 settings + assets + attachments', () => {
     expect(body).not.toHaveProperty('file');
   });
 
+  it('POST /attachments 的大 base64 body 能过 Fastify 默认 1MB，实际按 uploadLimit 收口', async () => {
+    // 1.2 MB 原始字节，base64 后约 1.6 MB；如果没接 bodyLimit，Fastify 会先 413。
+    const content = Buffer.alloc(1_200_000, 0x41);
+    const { status, body } = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${projectId}/attachments`, {
+      name: 'large.bin',
+      mime: 'application/octet-stream',
+      data: content.toString('base64'),
+    });
+    expect(status).toBe(201);
+    expect((body as { size: number }).size).toBe(content.length);
+    await inject(app as NestFastifyApplication, 'DELETE', `/api/v1/attachments/${(body as { id: number }).id}`);
+  });
+
   it('POST /attachments 拒收 HTML / SVG / 脚本类', async () => {
     for (const [name, mime] of [
       ['x.html', 'text/html'],

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
 import { Callout } from '../../components/Callout.js';
@@ -13,6 +13,11 @@ import {
 } from '../../lib/queries.js';
 import { download, fileUrl } from '../../lib/api.js';
 import type { Massing } from '../../lib/types.js';
+
+// three.js 只进体块阶段，首屏不背这份体积。
+const MassingViewer = lazy(() =>
+  import('../../components/MassingViewer.js').then((m) => ({ default: m.MassingViewer })),
+);
 
 /** 体块：层数/层高可改，导出五种格式。所有数字来自后端。 */
 function Exports({ massing }: { massing: Massing }) {
@@ -72,6 +77,13 @@ function Exports({ massing }: { massing: Massing }) {
       </p>
     </div>
   );
+}
+
+function adjustmentText(list: NonNullable<Massing['adjustments']>): string {
+  return list
+    .slice(0, 6)
+    .map((a) => `${a.target || '体块'} 的 ${a.field}：${String(a.requested)} → ${String(a.applied)}（${a.reason}）`)
+    .join('；');
 }
 
 function BlockEditor({ massing, projectId }: { massing: Massing; projectId: number }) {
@@ -140,6 +152,12 @@ function BlockEditor({ massing, projectId }: { massing: Massing; projectId: numb
         </Button>
         <span className="text-xs text-neutral-400">改层数会重算总高与 GFA；改 Level 标高会整层联动。</span>
       </div>
+      {update.data?.adjustments?.length ? (
+        <Callout tone="warn" title={`后端夹紧了 ${update.data.adjustments.length} 处`}>
+          {adjustmentText(update.data.adjustments)}
+          {update.data.adjustments.length > 6 ? ` 等 ${update.data.adjustments.length} 处` : ''}。
+        </Callout>
+      ) : null}
       {update.error ? <ErrorNote error={update.error} /> : null}
     </div>
   );
@@ -200,7 +218,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
               title={m.name}
               note={`${m.blocks.length} 块 · ${m.levels.length} 个 Level · GFA ${m.total_floor_area} ㎡ · 最高 ${
                 m.rules.summary?.maxHeight ?? '?'
-              } m · FAR ${m.rules.summary?.far ?? '?'}`}
+              } m · FAR ${m.rules.summary?.far ?? '?'} · 修订 ${m.revision ?? 1}`}
               actions={
                 <>
                   <Button size="sm" onClick={() => setOpenId(openId === m.id ? null : m.id)}>
@@ -219,12 +237,23 @@ export function MassingStage({ projectId }: { projectId: number }) {
               }
             />
             <div className="grid gap-4 p-4">
-              <img
-                src={fileUrl.massingAxo(m.id)}
-                alt="轴测"
-                className="w-full rounded-md border border-neutral-200 bg-white"
-                loading="lazy"
-              />
+              <Suspense
+                fallback={
+                  <img
+                    src={fileUrl.massingAxo(m.id)}
+                    alt="轴测"
+                    className="w-full rounded-lg border border-line bg-white"
+                    loading="lazy"
+                  />
+                }
+              >
+                <MassingViewer
+                  blocks={m.blocks}
+                  siteW={Number(m.rules.site?.width) || 80}
+                  siteD={Number(m.rules.site?.depth) || 60}
+                  fallbackSrc={fileUrl.massingAxo(m.id)}
+                />
+              </Suspense>
               <div className="grid gap-1 text-xs text-neutral-600 sm:grid-cols-2">
                 <div>基地：{m.rules.site?.width ?? '?'}×{m.rules.site?.depth ?? '?'} m（{m.rules.site?.area ?? '?'} ㎡）</div>
                 <div>最高：{m.rules.summary?.maxHeight ?? '?'} m</div>

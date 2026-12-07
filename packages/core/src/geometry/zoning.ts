@@ -18,6 +18,7 @@ import {
 } from '../metrics/constraints.js';
 import type { Zone } from '../schemas/zoning.js';
 import type { Rect } from '../schemas/common.js';
+import { type ClampAdjustment, nearlyEqual, recordAdjustment } from './adjustments.js';
 
 /** 分区类型注册表（与 schemas/enums 的 ZONE_KINDS 语义不同：这里带出图样式）。 */
 export const ZONE_STYLES: Record<string, { label: string; fill: string; hatch: string }> = {
@@ -665,6 +666,55 @@ export function normalizeZones(list: unknown, info: { area?: number } = {}): Zon
       area: area > 0 ? round(((w * h) / 10000) * area, 1) : round(Number(z.area) || 0, 1),
     } as Zone;
   });
+}
+
+/**
+ * 对比用户提交的分区与归一化后的结果，把越界夹紧逐条记下来。
+ * 只报告真正被改过的字段；四舍五入与面积派生的差异不算。
+ */
+export function zoneAdjustments(input: unknown, normalized: readonly Zone[]): ClampAdjustment[] {
+  const adjustments: ClampAdjustment[] = [];
+  const rows = (Array.isArray(input) ? input : []).filter(
+    (z): z is Record<string, unknown> => Boolean(z) && typeof z === 'object' && !Array.isArray(z),
+  );
+  rows.forEach((z, i) => {
+    const applied = normalized[i];
+    if (!applied) return;
+    const report = (field: string, requested: number, value: number, reason: string) =>
+      recordAdjustment(adjustments, {
+        target: applied.id,
+        field,
+        requested,
+        applied: value,
+        reason,
+      });
+
+    const rawW = Number(z.w);
+    if (Number.isFinite(rawW) && !nearlyEqual(rawW, applied.w)) {
+      report('w', rawW, applied.w, rawW < 1 ? '分区宽度不能小于 1（基地百分比）' : '分区宽度不能大于 100（基地百分比）');
+    }
+    const rawH = Number(z.h);
+    if (Number.isFinite(rawH) && !nearlyEqual(rawH, applied.h)) {
+      report('h', rawH, applied.h, rawH < 1 ? '分区进深不能小于 1（基地百分比）' : '分区进深不能大于 100（基地百分比）');
+    }
+    const rawX = Number(z.x);
+    if (Number.isFinite(rawX) && !nearlyEqual(rawX, applied.x)) {
+      report('x', rawX, applied.x, '分区位置需让整块留在基地红线内');
+    }
+    const rawY = Number(z.y);
+    if (Number.isFinite(rawY) && !nearlyEqual(rawY, applied.y)) {
+      report('y', rawY, applied.y, '分区位置需让整块留在基地红线内');
+    }
+    const rawFloors = Number(z.floors);
+    if (Number.isFinite(rawFloors) && !nearlyEqual(rawFloors, applied.floors)) {
+      report('floors', rawFloors, applied.floors, '层数需在 0–30 之间');
+    }
+    const rawLabel = String(z.label || z.name || '未命名');
+    if (rawLabel.length > 30) report('label', rawLabel.length, applied.label.length, '分区名称最长 30 字');
+    const rawNote = String(z.note || '');
+    if (rawNote.length > 200) report('note', rawNote.length, String(applied.note ?? '').length, '备注最长 200 字');
+  });
+  return adjustments;
 }
 
 /**

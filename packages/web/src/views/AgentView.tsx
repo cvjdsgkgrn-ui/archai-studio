@@ -4,6 +4,7 @@ import { Card, CardHead } from '../components/Card.js';
 import { Callout } from '../components/Callout.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { Label, Select, Textarea } from '../components/Field.js';
+import { PageHead } from '../components/PageHead.js';
 import { useAgentTools, useProjects, useRunAgent } from '../lib/queries.js';
 import type { AgentResult, AgentStep } from '../lib/types.js';
 
@@ -104,7 +105,14 @@ export function AgentView({ projectId }: { projectId: number | null }) {
   const aiBlocked = ai ? !ai.ready || ai.provider === 'mock' : false;
 
   return (
-    <main className="mx-auto grid w-full max-w-5xl gap-4 px-6 py-8 lg:grid-cols-[1fr_18rem]">
+    <main className="mx-auto grid w-full max-w-5xl gap-4 px-4 py-6 sm:px-6 sm:py-8 lg:grid-cols-[1fr_18rem]">
+      <div className="lg:col-span-2">
+        <PageHead
+          eyebrow="TOOL-USE AGENT"
+          title="Agent"
+          description="说一句话派活。模型只决定调哪个工具；面积、层高、体块全部由确定性代码给出，每一步都能回看。"
+        />
+      </div>
       <div className="grid gap-4">
         <Card>
           <CardHead title="Agent" note="模型只决定调哪个工具；几何与数字全部由确定性算法给出" />

@@ -6,7 +6,7 @@
 //   3. 迁移前 wal_checkpoint + 备份到 backups/
 //   4. 逐列 ensureColumn（SQLite 没有 ADD COLUMN IF NOT EXISTS）
 //   5. job 的 thought_chains → chain_entries 搬迁
-//   6. PRAGMA user_version = 2
+//   6. PRAGMA user_version = 5（v5 加 site_layer_assets；矢量不再塞进 sites.layers）
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { getTableName } from 'drizzle-orm';
@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import path from 'node:path';
 import * as schema from './schema.js';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 5;
 
 export interface DbPaths {
   dataDir: string;
@@ -188,6 +188,43 @@ function migrateV2(raw: Database.Database): void {
       created_at TEXT DEFAULT '',
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS sites (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      name TEXT DEFAULT '',
+      boundary TEXT DEFAULT '[]',
+      holes TEXT DEFAULT '[]',
+      origin TEXT DEFAULT '{"x":0,"y":0}',
+      north_angle REAL DEFAULT 0,
+      crs TEXT DEFAULT '',
+      extent TEXT,
+      layers TEXT DEFAULT '[]',
+      terrain TEXT,
+      settings TEXT DEFAULT '{"unit":"m","grid":5,"snap":true}',
+      revision INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS site_layer_assets (
+      id TEXT PRIMARY KEY,
+      project_id INTEGER NOT NULL,
+      layer_id TEXT NOT NULL,
+      format TEXT NOT NULL,
+      units TEXT NOT NULL,
+      unit_scale REAL NOT NULL,
+      bounds_json TEXT NOT NULL,
+      vector_layers_json TEXT NOT NULL,
+      entity_count INTEGER NOT NULL,
+      point_count INTEGER NOT NULL,
+      byte_size INTEGER NOT NULL,
+      checksum TEXT NOT NULL,
+      storage_key TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_sites_project_unique ON sites(project_id);
+    CREATE INDEX IF NOT EXISTS idx_site_layer_assets_project ON site_layer_assets(project_id, layer_id);
     CREATE INDEX IF NOT EXISTS idx_chain_project ON chain_entries(project_id, seq);
     CREATE INDEX IF NOT EXISTS idx_cases_project ON cases(project_id, id);
     CREATE INDEX IF NOT EXISTS idx_images_case ON images(case_id, sort);
@@ -228,12 +265,15 @@ function migrateV2(raw: Database.Database): void {
   ensureColumn(raw, 'assets', 'url', "TEXT DEFAULT ''");
   ensureColumn(raw, 'assets', 'tags', "TEXT DEFAULT '[]'");
   ensureColumn(raw, 'massings', 'levels', "TEXT DEFAULT '[]'");
+  // v3：体块也带 revision，前端才能判断自己拿到的响应是不是最新一版。
+  ensureColumn(raw, 'massings', 'revision', 'INTEGER DEFAULT 1');
   ensureColumn(raw, 'project_attachments', 'mime', "TEXT DEFAULT ''");
   ensureColumn(raw, 'project_attachments', 'sha256', "TEXT DEFAULT ''");
   ensureColumn(raw, 'memoranda', 'pinned', 'INTEGER DEFAULT 0');
 
   // 旧思维链是单个 JSON 数组，搬到 chain_entries 里，便于排序、引用和导出。
-  const existing = (raw.prepare('SELECT COUNT(*) AS c FROM chain_entries').get() as { c: number }).c || 0;
+  const existing =
+    (raw.prepare('SELECT COUNT(*) AS c FROM chain_entries').get() as { c: number }).c || 0;
   if (!existing) {
     const chains = raw.prepare('SELECT * FROM thought_chains').all() as {
       project_id: number;
@@ -276,9 +316,15 @@ function migrateV2(raw: Database.Database): void {
   }
 
   const now = new Date().toISOString();
-  raw.exec(`UPDATE projects SET updated_at = COALESCE(updated_at, created_at, '${now}') WHERE updated_at IS NULL`);
-  raw.exec("UPDATE cases SET fetched_at = COALESCE(fetched_at, created_at) WHERE fetched_at IS NULL");
-  raw.exec('UPDATE zonings SET updated_at = COALESCE(updated_at, created_at) WHERE updated_at IS NULL');
+  raw.exec(
+    `UPDATE projects SET updated_at = COALESCE(updated_at, created_at, '${now}') WHERE updated_at IS NULL`,
+  );
+  raw.exec(
+    'UPDATE cases SET fetched_at = COALESCE(fetched_at, created_at) WHERE fetched_at IS NULL',
+  );
+  raw.exec(
+    'UPDATE zonings SET updated_at = COALESCE(updated_at, created_at) WHERE updated_at IS NULL',
+  );
   raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
@@ -293,7 +339,11 @@ export class SchemaTooNewError extends Error {
 }
 
 /** 打开数据库并跑到最新版本。 */
-export function openDatabase(opts: { dataDir: string; dbFile?: string; backup?: boolean } ): OpenResult {
+export function openDatabase(opts: {
+  dataDir: string;
+  dbFile?: string;
+  backup?: boolean;
+}): OpenResult {
   const paths = resolvePaths(opts.dataDir, opts.dbFile);
   mkdirSync(paths.dataDir, { recursive: true });
 

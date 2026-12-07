@@ -1,4 +1,4 @@
-// 附件：原始字节上传（不走 base64），校验大小与类型，落盘 + 入库。
+// 附件：接收 controller 从 base64 解出的原始字节，校验大小与类型，落盘 + 入库。
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { stat, unlink, writeFile, readFile } from 'node:fs/promises';
@@ -27,6 +27,7 @@ const TYPE_BY_EXT: Record<string, string> = {
   '.txt': 'text/plain',
   '.md': 'text/markdown',
   '.csv': 'text/csv',
+  '.dxf': 'application/dxf',
   '.zip': 'application/zip',
 };
 
@@ -134,6 +135,23 @@ export class AttachmentService {
     const row = this.db.select().from(attachments).where(eq(attachments.id, id)).get();
     if (!row) throw notFound('附件不存在');
     return row as AttachmentRow;
+  }
+
+  /**
+   * 读取服务端解析器要吃的原始字节；先校验附件属于当前项目，
+   * 避免拿别的项目附件 id 来触发解析或探测文件是否存在。
+   */
+  async readBytes(projectId: number, id: number): Promise<{ row: AttachmentRow; buffer: Buffer }> {
+    const row = this.raw(id);
+    if (Number(row.project_id) !== projectId) throw notFound('附件不存在');
+    const file = String(row.file ?? '');
+    if (!file) throw notFound('附件文件已丢失');
+    const info = await stat(file).catch(() => null);
+    if (!info) throw notFound('附件文件已丢失');
+    if (info.size > this.config.uploadLimit) {
+      throw new HttpError(413, `附件超过 ${(this.config.uploadLimit / 1024 / 1024).toFixed(0)} MB 上限`);
+    }
+    return { row, buffer: await readFile(file) };
   }
 
   async save(

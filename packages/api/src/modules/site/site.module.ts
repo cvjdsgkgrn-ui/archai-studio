@@ -1,0 +1,29 @@
+import { Module } from '@nestjs/common';
+import { SiteController } from './site.controller.js';
+import {
+  siteAssetServiceProvider,
+  siteImportServiceProvider,
+  siteMigrationServiceProvider,
+  siteServiceProvider,
+} from './site.providers.js';
+import { ChainModule } from '../chain/chain.module.js';
+import { AttachmentModule } from '../attachment/attachment.module.js';
+
+@Module({
+  imports: [ChainModule, AttachmentModule],
+  controllers: [SiteController],
+  providers: [
+    siteServiceProvider,
+    siteAssetServiceProvider,
+    siteImportServiceProvider,
+    siteMigrationServiceProvider,
+  ],
+  exports: [
+    siteServiceProvider,
+    siteAssetServiceProvider,
+    siteImportServiceProvider,
+    siteMigrationServiceProvider,
+  ],
+})
+export class SiteModule {}
+

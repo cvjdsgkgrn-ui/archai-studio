@@ -1,0 +1,359 @@
+// 体块三维查看器：真场景 + 轨道相机，先做「能看、能选」，不做拖拽。
+//
+// 为什么单独一个组件：three.js 只在这个阶段加载，首屏不背 150 KB。
+// 几何全部来自后端 blocks，这里只负责画，不重算高度与面积。
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { MassingBlock } from '../lib/types.js';
+
+type ViewPreset = 'axo' | 'top' | 'south';
+
+const VOLUME_COLOR = 0xa3b9dc;
+const SUPPORT_COLOR = 0xc4b2df;
+const EDGE_COLOR = 0x5f7899;
+
+function blockHeight(b: MassingBlock): number {
+  const sum = (b.heights ?? []).slice(0, b.layers).reduce((s, h) => s + (Number(h) || 0), 0);
+  return sum > 0 ? sum : Math.max(b.mH, b.layers * b.floorH);
+}
+
+/** 每层一条水平轮廓线，体块才看得出楼层，而不是一块实心色。 */
+function floorLines(b: MassingBlock, height: number): THREE.BufferGeometry {
+  const w = b.mW;
+  const d = b.mD;
+  const positions: number[] = [];
+  let y = -height / 2;
+  const heights =
+    b.heights?.length === b.layers ? b.heights : Array.from({ length: b.layers }, () => b.floorH);
+  for (let i = 0; i <= b.layers; i += 1) {
+    const y0 = y + 0.01;
+    positions.push(
+      -w / 2,
+      y0,
+      -d / 2,
+      w / 2,
+      y0,
+      -d / 2,
+      w / 2,
+      y0,
+      -d / 2,
+      w / 2,
+      y0,
+      d / 2,
+      w / 2,
+      y0,
+      d / 2,
+      -w / 2,
+      y0,
+      d / 2,
+      -w / 2,
+      y0,
+      d / 2,
+      -w / 2,
+      y0,
+      -d / 2,
+    );
+    y += heights[i] ?? b.floorH;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geo;
+}
+
+export function MassingViewer({
+  blocks,
+  siteW,
+  siteD,
+  fallbackSrc,
+}: {
+  blocks: MassingBlock[];
+  siteW: number;
+  siteD: number;
+  fallbackSrc: string;
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [unsupported, setUnsupported] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [preset, setPreset] = useState<ViewPreset>('axo');
+  const cameraRef = useRef<((kind: ViewPreset) => void) | null>(null);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      // 先自己探测上下文：无 GPU 的远程桌面里直接让 three 创建会往控制台打两条错误。
+      const probe = document.createElement('canvas');
+      const gl = probe.getContext('webgl2') ?? probe.getContext('webgl');
+      if (!gl) throw new Error('WebGL unavailable');
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch {
+      setUnsupported(true);
+      return;
+    }
+
+    const maxH = Math.max(6, ...blocks.map(blockHeight));
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#eef1f6');
+
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 2000);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    host.appendChild(renderer.domElement);
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa6b8, 1.9));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+    sun.position.set(siteW * 0.6, maxH * 3 + 20, siteD * 0.5);
+    scene.add(sun);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.6);
+    fill.position.set(-siteW, maxH * 1.5, -siteD);
+    scene.add(fill);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(siteW, siteD),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(siteW / 2, 0, siteD / 2);
+    scene.add(ground);
+
+    const grid: number[] = [];
+    const step = siteW >= 60 ? 10 : 5;
+    for (let x = 0; x <= siteW + 0.01; x += step) grid.push(x, 0.02, 0, x, 0.02, siteD);
+    for (let z = 0; z <= siteD + 0.01; z += step) grid.push(0, 0.02, z, siteW, 0.02, z);
+    const gridGeo = new THREE.BufferGeometry();
+    gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(grid, 3));
+    scene.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0xd5dce7 })));
+
+    const boundary = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0.03, 0),
+        new THREE.Vector3(siteW, 0.03, 0),
+        new THREE.Vector3(siteW, 0.03, siteD),
+        new THREE.Vector3(0, 0.03, siteD),
+      ]),
+      new THREE.LineBasicMaterial({ color: 0xe11d48, transparent: true, opacity: 0.55 }),
+    );
+    scene.add(boundary);
+
+    const blockGroup = new THREE.Group();
+    scene.add(blockGroup);
+    const meshes: THREE.Mesh[] = [];
+    const byId = new Map<string, THREE.Object3D>();
+
+    for (const b of blocks) {
+      const h = blockHeight(b);
+      const geo = new THREE.BoxGeometry(b.mW, h, b.mD);
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshStandardMaterial({
+          color: b.kind === 'support' ? SUPPORT_COLOR : VOLUME_COLOR,
+          roughness: 0.86,
+          metalness: 0,
+        }),
+      );
+      mesh.position.set(b.ox + b.mW / 2, b.baseElev + h / 2, b.oy + b.mD / 2);
+      mesh.userData.blockId = b.id;
+      mesh.userData.baseY = b.baseElev;
+
+      const outline = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.55 }),
+      );
+      mesh.add(outline);
+      const floors = new THREE.LineSegments(
+        floorLines(b, h),
+        new THREE.LineBasicMaterial({ color: 0x8196b3, transparent: true, opacity: 0.4 }),
+      );
+      mesh.add(floors);
+
+      blockGroup.add(mesh);
+      meshes.push(mesh);
+      byId.set(b.id, mesh);
+    }
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 4;
+    controls.maxDistance = Math.max(siteW, siteD) * 6;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.target.set(siteW / 2, maxH / 2, siteD / 2);
+
+    const setView = (kind: ViewPreset) => {
+      const target = new THREE.Vector3(siteW / 2, maxH / 2, siteD / 2);
+      const radius = Math.hypot(siteW / 2, siteD / 2, maxH / 2);
+      const fov = (camera.fov * Math.PI) / 180;
+      const dist = (radius / Math.sin(fov / 2)) * 0.78;
+      const dir =
+        kind === 'top'
+          ? new THREE.Vector3(0, 1, 0.0001)
+          : kind === 'south'
+            ? new THREE.Vector3(0, 0.18, -1)
+            : new THREE.Vector3(1, 0.72, 1.05);
+      dir.normalize();
+      camera.up.set(0, 1, 0);
+      if (kind === 'top') camera.up.set(0, 0, -1);
+      camera.position.copy(target).add(dir.multiplyScalar(dist));
+      camera.lookAt(target);
+      controls.target.copy(target);
+      controls.update();
+    };
+    cameraRef.current = setView;
+    setView('axo');
+
+    // 选中轮廓：每次换选中重建一条，几何很小，不需要缓存。
+    let selection: THREE.LineSegments | null = null;
+    const outlineMaterial = new THREE.LineBasicMaterial({
+      color: 0x2563eb,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const applySelection = (id: string | null) => {
+      if (selection) {
+        blockGroup.remove(selection);
+        selection.geometry.dispose();
+        selection = null;
+      }
+      if (!id) return;
+      const b = blocks.find((x) => x.id === id);
+      if (!b) return;
+      const h = blockHeight(b);
+      const geo = new THREE.EdgesGeometry(
+        new THREE.BoxGeometry(b.mW + 0.03, h + 0.03, b.mD + 0.03),
+      );
+      selection = new THREE.LineSegments(geo, outlineMaterial);
+      selection.position.set(b.ox + b.mW / 2, b.baseElev + h / 2, b.oy + b.mD / 2);
+      blockGroup.add(selection);
+    };
+
+    const ray = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downX = 0;
+    let downY = 0;
+    const handleDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+    const handleUp = (e: PointerEvent) => {
+      if (Math.abs(e.clientX - downX) > 5 || Math.abs(e.clientY - downY) > 5) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      ray.setFromCamera(pointer, camera);
+      const hit = ray.intersectObjects(meshes, false)[0];
+      const id = (hit?.object.userData.blockId as string | undefined) ?? null;
+      applySelection(id);
+      setSelectedId(id);
+    };
+    renderer.domElement.addEventListener('pointerdown', handleDown);
+    renderer.domElement.addEventListener('pointerup', handleUp);
+
+    const resize = () => {
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      if (!w || !h) return;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(host);
+    resize();
+
+    let alive = true;
+    renderer.setAnimationLoop(() => {
+      if (!alive) return;
+      controls.update();
+      renderer.render(scene, camera);
+    });
+
+    return () => {
+      alive = false;
+      ro.disconnect();
+      renderer.setAnimationLoop(null);
+      renderer.domElement.removeEventListener('pointerdown', handleDown);
+      renderer.domElement.removeEventListener('pointerup', handleUp);
+      controls.dispose();
+      scene.traverse((obj) => {
+        const anyObj = obj as THREE.Mesh;
+        anyObj.geometry?.dispose?.();
+        const mat = anyObj.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose?.();
+      });
+      renderer.dispose();
+      renderer.domElement.remove();
+      cameraRef.current = null;
+    };
+  }, [blocks, siteW, siteD]);
+
+  // 选中态在 React 侧也保留一份，用来渲染 HUD；场景轮廓通过事件直接重建。
+  const selected = blocks.find((b) => b.id === selectedId) ?? null;
+
+  return (
+    <div className="relative">
+      <div
+        ref={hostRef}
+        className="h-[440px] w-full overflow-hidden rounded-lg border border-line bg-surface-2"
+      >
+        {unsupported ? (
+          <img
+            src={fallbackSrc}
+            alt="体块轴测图"
+            className="h-full w-full object-contain bg-white"
+          />
+        ) : null}
+      </div>
+
+      {!unsupported ? (
+        <>
+          <div className="absolute right-2 top-2 flex gap-1 rounded-lg border border-line bg-surface/90 p-1 shadow-card backdrop-blur">
+            {(
+              [
+                ['axo', '轴测'],
+                ['top', '顶视'],
+                ['south', '南立面'],
+              ] as [ViewPreset, string][]
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setPreset(key);
+                  cameraRef.current?.(key);
+                }}
+                className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                  preset === key ? 'bg-accent text-white' : 'text-muted hover:bg-surface-2'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {selected ? (
+            <div className="pointer-events-none absolute bottom-2 left-2 rounded-lg border border-line bg-surface/92 px-2.5 py-1.5 shadow-card backdrop-blur">
+              <div className="text-[12px] font-semibold text-ink">{selected.label}</div>
+              <div className="num mt-0.5 text-[10.5px] text-muted">
+                占地 {selected.mW}×{selected.mD} m · {selected.layers} 层 · 总高{' '}
+                {blockHeight(selected).toFixed(1)} m
+              </div>
+            </div>
+          ) : (
+            <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-surface/85 px-2 py-1 text-[10.5px] text-faint backdrop-blur">
+              点体块查看；拖动旋转，滚轮缩放
+            </div>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}

@@ -13,6 +13,14 @@ function tempDir(): string {
   return mkdtempSync(path.join(tmpdir(), 'archai-pkgtest-'));
 }
 
+function dxf(): string {
+  return [
+    '0','SECTION','2','ENTITIES',
+    '0','LINE','8','A-WALL','10','0','20','0','11','10','21','0',
+    '0','ENDSEC','0','EOF','',
+  ].join('\n');
+}
+
 describe('备份与成果包', () => {
   let app: INestApplication;
 
@@ -58,6 +66,52 @@ describe('备份与成果包', () => {
     expect(names).not.toContain('secrets.json');
     expect(names).not.toContain('settings.json');
     expect(names.filter((n) => /secret|token|key/i.test(n))).toEqual([]);
+  });
+
+  it('备份包含 site-assets，成果包包含场地索引与底图文件', async () => {
+    const created = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: '带底图项目',
+      brief: '测试成果包',
+    });
+    const projectId = (created.body as { id: number }).id;
+
+    const uploaded = await inject(
+      app as NestFastifyApplication,
+      'POST',
+      `/api/v1/projects/${projectId}/attachments`,
+      {
+        name: 'base.dxf',
+        mime: 'application/dxf',
+        data: Buffer.from(dxf(), 'utf8').toString('base64'),
+      },
+    );
+    const attachmentId = (uploaded.body as { id: number }).id;
+    const imported = await inject(
+      app as NestFastifyApplication,
+      'POST',
+      `/api/v1/projects/${projectId}/site/layers/import`,
+      { attachmentId, kind: 'dxf' },
+    );
+    expect(imported.status).toBe(201);
+    const layer = (imported.body as { layer: { id: string; assetId: string } }).layer;
+
+    const backup = await inject(app as NestFastifyApplication, 'GET', '/api/v1/backup');
+    expect(backup.statusCode).toBe(200);
+    const backupNames = zipEntryNames(backup.raw);
+    expect(backupNames).toContain(`site-assets/${projectId}/${layer.assetId}.json.gz`);
+    expect(decodeURIComponent(String(backup.headers['x-backup-notes']))).toContain('底图资产');
+
+    const pkg = await inject(
+      app as NestFastifyApplication,
+      'GET',
+      `/api/v1/projects/${projectId}/package`,
+    );
+    expect(pkg.statusCode).toBe(200);
+    const names = zipEntryNames(pkg.raw);
+    expect(names).toContain('site/site.json');
+    expect(names).toContain(`site/assets/${layer.id}.json.gz`);
+    expect(names).toContain(`site/files/${layer.id}-source.dxf`);
+    expect(decodeURIComponent(String(pkg.headers['x-package-files']))).toContain('site/site.json');
   });
 
   it('GET /projects/:id/package 缺件时点名，不静默跳过', async () => {

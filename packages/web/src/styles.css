@@ -1,15 +1,76 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
-:root {
-  --paper: #f7f4ec;
-  --ink: #23231f;
+/*
+ * ArchAI Studio · Linework（线稿工作台）
+ *
+ * 这里是主题的唯一真源：颜色、字体、阴影都从这里出。
+ * 页面里只允许用这里映射出来的工具类（bg-surface / text-muted / border-line …），
+ * 不再散写具体十六进制色值——否则下一次改主题又要全仓搜索。
+ */
+@theme {
+  --font-sans:
+    'Inter', 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+
+  --color-rail: #0b1220;
+  --color-rail-line: #1e293b;
+
+  --color-canvas: #f3f5f8;
+  --color-surface: #ffffff;
+  --color-surface-2: #f8fafc;
+
+  --color-ink: #111827;
+  --color-muted: #667085;
+  --color-faint: #98a2b3;
+
+  --color-line: #e4e7ec;
+  --color-line-strong: #d0d5dd;
+
+  --color-accent: #2563eb;
+  --color-accent-strong: #1d4ed8;
+  --color-accent-soft: #dbeafe;
+
+  --color-success: #059669;
+  --color-success-soft: #ecfdf5;
+
+  --color-warning: #d97706;
+  --color-warning-soft: #fffbeb;
+
+  --color-danger: #dc2626;
+  --color-danger-soft: #fef2f2;
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px rgba(16, 24, 40, 0.04);
+  --shadow-float: 0 12px 32px rgba(16, 24, 40, 0.14);
 }
 
-html, body { height: 100%; }
-body {
-  margin: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-strong);
+  }
+
+  .eyebrow {
+    color: var(--color-faint);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
 }

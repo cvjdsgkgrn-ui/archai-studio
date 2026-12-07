@@ -2,7 +2,35 @@
 //
 // 为什么不全量复制：后端加了列而前端没用到时，全量类型会让前端跟着变；
 // 这里只写「界面真的读了」的字段，多出来的字段自然被忽略。
-import type { StageDef } from '@archai/core';
+import type { ProjectSite, SiteLayer, SiteLayerAsset, StageDef } from '@archai/core';
+
+/** 场地 API 与 core 的 ProjectSite 同形；前端不另造一套字段。 */
+export type Site = ProjectSite;
+
+/** 独立底图资产：源单位几何，图层 transform 在外层。 */
+export type SiteAsset = SiteLayerAsset;
+
+/** 服务端 DXF 导入结果；layer 已经写进 site.layers。 */
+export interface SiteDxfImport {
+  layer: SiteLayer;
+  report: {
+    assetId: string;
+    checksum: string;
+    byteSize: number;
+    entityCount: number;
+    pointCount: number;
+    units: string;
+    unitScale: number;
+    bounds: { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } | null;
+    vectorLayers: SiteLayer['vectorLayers'];
+    warnings: string[];
+  };
+}
+
+/** 服务端登记 PDF 后的返回；渲染图已经作为独立附件落盘。 */
+export interface SitePdfImport {
+  layer: SiteLayer;
+}
 
 export interface Project {
   id: number;
@@ -30,7 +58,7 @@ export interface ProjectOverview {
   stages: Record<string, boolean>;
 }
 
-interface Zone {
+export interface Zone {
   id: string;
   label: string;
   kind: string;
@@ -44,6 +72,14 @@ interface Zone {
   color: string;
   note: string;
   polygon?: { x: number; y: number }[];
+}
+
+interface ClampAdjustment {
+  target: string;
+  field: string;
+  requested: unknown;
+  applied: unknown;
+  reason: string;
 }
 
 export interface Zoning {
@@ -60,12 +96,14 @@ export interface Zoning {
   revision: number;
   zone_count: number;
   legacy_note: string;
+  adjustments?: ClampAdjustment[];
   created_at: string;
 }
 
-interface MassingBlock {
+export interface MassingBlock {
   id: string;
   label: string;
+  kind?: 'volume' | 'support';
   mW: number;
   mD: number;
   ox: number;
@@ -89,11 +127,19 @@ export interface Massing {
   blocks: MassingBlock[];
   levels: { id: string; name: string; elev: number }[];
   rules: {
-    summary?: { blocks?: number; gfa?: number; maxHeight?: number; far?: number; footprint?: number };
+    summary?: {
+      blocks?: number;
+      gfa?: number;
+      maxHeight?: number;
+      far?: number;
+      footprint?: number;
+    };
     site?: { width?: number; depth?: number; area?: number };
     tip?: string;
   };
   total_floor_area: number;
+  revision?: number;
+  adjustments?: ClampAdjustment[];
   created_at: string;
 }
 

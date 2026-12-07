@@ -8,6 +8,50 @@
 
 const BASE = '/api/v1';
 
+interface CachedAsset<T> {
+  etag: string;
+  asset: T;
+}
+
+const assetCache = new Map<string, CachedAsset<unknown>>();
+
+function assetCacheKey(projectId: number, layerId: string): string {
+  return `${projectId}/${layerId}`;
+}
+
+/** 读底图资产：只有可见图层才会走到这里；命中 ETag 时 304 复用内存里的几何。 */
+export async function fetchSiteLayerAsset<T>(
+  projectId: number,
+  layerId: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  const key = assetCacheKey(projectId, layerId);
+  const cached = assetCache.get(key);
+  const headers: Record<string, string> = {};
+  if (cached) headers['If-None-Match'] = cached.etag;
+
+  let res: Response;
+  try {
+    res = await fetch(
+      `${BASE}/projects/${projectId}/site/layers/${encodeURIComponent(layerId)}/asset`,
+      { signal, headers },
+    );
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    throw new ApiError('连不上本地服务：确认 npm run start:next 正在运行，然后刷新页面', 0, 'offline');
+  }
+
+  if (res.status === 304 && cached) return cached.asset as T;
+  const data = (await res.json().catch(() => null)) as unknown;
+  if (!res.ok) {
+    const shaped = data as { error?: string; code?: string } | null;
+    throw new ApiError(shaped?.error || `底图资产读取失败（${res.status}）`, res.status, shaped?.code);
+  }
+  const etag = res.headers.get('ETag') ?? res.headers.get('etag');
+  if (etag) assetCache.set(key, { etag, asset: data });
+  return data as T;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -60,12 +104,13 @@ export const api = {
 
 /** 供 <a download> 与 <img src> 用的同源地址。不经过 fetch，浏览器直接取。 */
 export const fileUrl = {
-  zoningSvg: (id: number) => `${BASE}/zonings/${id}/svg`,
+  // 导出统一走 Linework 冷灰配色，和界面同一套；几何仍是后端原图。
+  zoningSvg: (id: number) => `${BASE}/zonings/${id}/svg?theme=linework`,
   massingObj: (id: number, mode?: 'envelope') =>
     `${BASE}/massings/${id}/obj${mode ? `?mode=${mode}` : ''}`,
-  massingAxo: (id: number) => `${BASE}/massings/${id}/axo`,
+  massingAxo: (id: number) => `${BASE}/massings/${id}/axo?theme=linework`,
   massingSection: (id: number, dir?: 'ns' | 'ew') =>
-    `${BASE}/massings/${id}/section${dir ? `?dir=${dir}` : ''}`,
+    `${BASE}/massings/${id}/section?${dir ? `dir=${dir}&` : ''}theme=linework`,
   massingDxf: (id: number) => `${BASE}/massings/${id}/dxf`,
   massingIfc: (id: number) => `${BASE}/massings/${id}/ifc`,
   massingFacadeObj: (id: number, style?: string) =>

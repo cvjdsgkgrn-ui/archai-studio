@@ -7,7 +7,7 @@
 //    删列属于破坏性迁移，P3 不做。
 // 3. JSON 列在库里是 TEXT，不改成 JSON 类型 —— 改类型要重建表，
 //    而 SQLite 的 ALTER 能力有限，风险远大于收益。
-import { sqliteTable, text, integer, real, index } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
 /** 项目：全部产物的根，删除时靠外键级联清理。 */
@@ -22,6 +22,61 @@ export const projects = sqliteTable('projects', {
   created_at: text('created_at').default(sql`(datetime('now'))`),
   updated_at: text('updated_at'),
 });
+
+/**
+ * 项目级场地：一个项目一份，不按楼层存。
+ * boundary/holes/... 是 JSON TEXT，保持与 v2 库的 JSON 列策略一致。
+ */
+export const sites = sqliteTable(
+  'sites',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    project_id: integer('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').default(''),
+    boundary: text('boundary').default('[]'),
+    holes: text('holes').default('[]'),
+    origin: text('origin').default('{"x":0,"y":0}'),
+    north_angle: real('north_angle').default(0),
+    crs: text('crs').default(''),
+    extent: text('extent'),
+    layers: text('layers').default('[]'),
+    terrain: text('terrain'),
+    settings: text('settings').default('{"unit":"m","grid":5,"snap":true}'),
+    revision: integer('revision').default(1),
+    created_at: text('created_at').default(sql`(datetime('now'))`),
+    updated_at: text('updated_at'),
+  },
+  (t) => [uniqueIndex('idx_sites_project_unique').on(t.project_id)],
+);
+
+/**
+ * 底图矢量资产：大几何不进 sites.layers 的 JSON，按图层独立存文件。
+ * storage_key 是 dataDir 下的相对路径，checksum 是未压缩 JSON 的 sha256。
+ */
+export const siteLayerAssets = sqliteTable(
+  'site_layer_assets',
+  {
+    id: text('id').primaryKey(),
+    project_id: integer('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    layer_id: text('layer_id').notNull(),
+    format: text('format').notNull(),
+    units: text('units').notNull(),
+    unit_scale: real('unit_scale').notNull(),
+    bounds_json: text('bounds_json').notNull(),
+    vector_layers_json: text('vector_layers_json').notNull(),
+    entity_count: integer('entity_count').notNull(),
+    point_count: integer('point_count').notNull(),
+    byte_size: integer('byte_size').notNull(),
+    checksum: text('checksum').notNull(),
+    storage_key: text('storage_key').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [index('idx_site_layer_assets_project').on(t.project_id, t.layer_id)],
+);
 
 export const cases = sqliteTable(
   'cases',
@@ -169,6 +224,8 @@ export const massings = sqliteTable(
     rules: text('rules').default('{}'),
     /** 标高实体：放这里而不是 rules 里——rules 每次重算，Level 不能跟着被覆盖。 */
     levels: text('levels').default('[]'),
+    /** 每次 PATCH 递增；前端用它判断「看到的还是不是当前这一版」。 */
+    revision: integer('revision').default(1),
     created_at: text('created_at').default(''),
     updated_at: text('updated_at').default(''),
   },
@@ -208,6 +265,8 @@ export const chainEntries = sqliteTable(
 /** 表清单：迁移自检与「记录数对照」都从这里取，避免手写漏表。 */
 export const ALL_TABLES = [
   projects,
+  sites,
+  siteLayerAssets,
   cases,
   debates,
   zonings,

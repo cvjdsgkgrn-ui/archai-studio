@@ -1,0 +1,618 @@
+// 分区画布：用 core 给出的 zone 矩形重画平面，并允许直接拖动 / 拉角点。
+//
+// 边界说明：几何与面积口径的真源仍是 core + 后端。这里只做三件事：
+// 1. 把 0–100 的归一化矩形按基地尺寸画成真实的米制平面；
+// 2. 把指针位移换算回矩形，并按后端的规则夹紧（不能出红线、最小 1 m）；
+// 3. 保存时把 zones 交回 PATCH，面积、SVG、revision 由后端重算。
+// 前端不生成导出文件，也不做合规判断。
+import { useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { Zone } from '../lib/types.js';
+import {
+  GRID_M,
+  MIN_M,
+  clamp,
+  rectToZone as toZone,
+  snapEdge,
+  snapSpan,
+  unionRect,
+  zoneRect as toRect,
+} from '../lib/zone-geometry.js';
+import type { RectM } from '../lib/zone-geometry.js';
+
+type Corner = 'nw' | 'ne' | 'sw' | 'se';
+
+/** 平面配色：按类型区分，跟主题同一套冷调，不再沿用后端导出色。 */
+const KIND_STYLE: Record<string, { fill: string; line: string }> = {
+  volume: { fill: '#cbd8ec', line: '#8ba6cd' },
+  support: { fill: '#ddd6ee', line: '#a99ac9' },
+  plaza: { fill: '#f0e3c6', line: '#c6ac7c' },
+  landscape: { fill: '#cfe1d3', line: '#8fb29a' },
+  circulation: { fill: '#dbe1ea', line: '#9aa8bc' },
+};
+
+function styleFor(kind: string) {
+  return KIND_STYLE[kind] ?? KIND_STYLE.circulation ?? { fill: '#dbe1ea', line: '#9aa8bc' };
+}
+
+/** 给列表、图例复用同一套分区色。 */
+export function zoneStyle(kind: string) {
+  return styleFor(kind);
+}
+
+interface DragState {
+  mode: 'move' | 'resize';
+  corner?: Corner;
+  id: string;
+  ids: string[];
+  start: { x: number; y: number };
+  origin: RectM;
+  origins: Record<string, RectM>;
+  moved: boolean;
+}
+
+export interface ZoneCanvasProps {
+  zones: Zone[];
+  siteW: number;
+  siteD: number;
+  siteArea: number;
+  selectedId?: string | null;
+  /** 多选优先；不传则退化为 selectedId 单选。 */
+  selectedIds?: string[];
+  onSelect?: (id: string | null) => void;
+  onSelectionChange?: (ids: string[]) => void;
+  onChange?: (zones: Zone[]) => void;
+  /** 拖动或键盘移动开始时调用一次，用来记撤销点。 */
+  onEditStart?: () => void;
+  snap?: boolean;
+  readOnly?: boolean;
+}
+
+export function ZoneCanvas({
+  zones,
+  siteW,
+  siteD,
+  siteArea,
+  selectedId = null,
+  selectedIds,
+  onSelect,
+  onSelectionChange,
+  onChange,
+  onEditStart,
+  snap = true,
+  readOnly = false,
+}: ZoneCanvasProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+
+  const vbH = (100 * siteD) / siteW;
+  const activeIds = selectedIds ?? (selectedId ? [selectedId] : []);
+  const selectedZones = zones.filter((z) => activeIds.includes(z.id));
+  const selected = zones.find((z) => z.id === selectedId) ?? selectedZones[0] ?? null;
+
+  const gridStep = siteW >= 60 ? 10 : siteW >= 30 ? 5 : 2;
+  const barM = siteW >= 60 ? 10 : 5;
+
+  const verticals = useMemo(() => {
+    const list: number[] = [];
+    for (let m = gridStep; m < siteW; m += gridStep) list.push((m / siteW) * 100);
+    return list;
+  }, [gridStep, siteW]);
+
+  const horizontals = useMemo(() => {
+    const list: number[] = [];
+    for (let m = gridStep; m < siteD; m += gridStep) list.push((m / siteD) * vbH);
+    return list;
+  }, [gridStep, siteD, vbH]);
+
+  function toMeters(e: ReactPointerEvent<Element>) {
+    const el = svgRef.current;
+    if (!el) return { x: 0, y: 0 };
+    const r = el.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) / r.width) * siteW,
+      y: ((e.clientY - r.top) / r.height) * siteD,
+    };
+  }
+
+  function zoneRect(z: Zone): ReturnType<typeof toRect> {
+    return toRect(z, siteW, siteD);
+  }
+
+  function rectToZone(z: Zone, r: ReturnType<typeof toRect>): Zone {
+    return toZone(z, r, siteW, siteD, siteArea);
+  }
+
+  function targetsFor(ids: string[]) {
+    const xs = [0, siteW];
+    const ys = [0, siteD];
+    for (const z of zones) {
+      if (ids.includes(z.id)) continue;
+      const r = zoneRect(z);
+      xs.push(r.x, r.x + r.w);
+      ys.push(r.y, r.y + r.h);
+    }
+    return { xs, ys };
+  }
+
+  function emitSelection(ids: string[]) {
+    if (onSelectionChange) onSelectionChange(ids);
+    else onSelect?.(ids[0] ?? null);
+  }
+
+  function computeRect(drag: DragState, dx: number, dy: number, snapOn: boolean): RectM {
+    const o = drag.origin;
+    const { xs, ys } = targetsFor([drag.id]);
+
+    if (drag.mode === 'move') {
+      let x = snapOn ? snapSpan(o.x + dx, o.w, xs) : o.x + dx;
+      let y = snapOn ? snapSpan(o.y + dy, o.h, ys) : o.y + dy;
+      x = clamp(x, 0, siteW - o.w);
+      y = clamp(y, 0, siteD - o.h);
+      return { x, y, w: o.w, h: o.h };
+    }
+
+    let left = o.x;
+    let top = o.y;
+    let right = o.x + o.w;
+    let bottom = o.y + o.h;
+    const west = drag.corner === 'nw' || drag.corner === 'sw';
+    const east = drag.corner === 'ne' || drag.corner === 'se';
+    const north = drag.corner === 'nw' || drag.corner === 'ne';
+    const south = drag.corner === 'sw' || drag.corner === 'se';
+
+    if (west) left = snapOn ? snapEdge(o.x + dx, xs) : o.x + dx;
+    if (east) right = snapOn ? snapEdge(o.x + o.w + dx, xs) : o.x + o.w + dx;
+    if (north) top = snapOn ? snapEdge(o.y + dy, ys) : o.y + dy;
+    if (south) bottom = snapOn ? snapEdge(o.y + o.h + dy, ys) : o.y + o.h + dy;
+
+    if (right - left < MIN_M) {
+      if (west) left = right - MIN_M;
+      else right = left + MIN_M;
+    }
+    if (bottom - top < MIN_M) {
+      if (north) top = bottom - MIN_M;
+      else bottom = top + MIN_M;
+    }
+
+    left = clamp(left, 0, siteW - MIN_M);
+    right = clamp(right, left + MIN_M, siteW);
+    top = clamp(top, 0, siteD - MIN_M);
+    bottom = clamp(bottom, top + MIN_M, siteD);
+    return { x: left, y: top, w: right - left, h: bottom - top };
+  }
+
+  function startDrag(e: ReactPointerEvent<SVGElement>, z: Zone, corner?: Corner) {
+    if (readOnly || !onChange) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    // Shift / ⌘ / Ctrl 点击只切换选中，不进入拖动；拖角点永远只针对单块。
+    const additive = !corner && (e.shiftKey || e.metaKey || e.ctrlKey);
+    if (additive) {
+      const next = activeIds.includes(z.id)
+        ? activeIds.filter((id) => id !== z.id)
+        : [...activeIds, z.id];
+      emitSelection(next);
+      return;
+    }
+
+    const ids = corner ? [z.id] : activeIds.includes(z.id) ? activeIds : [z.id];
+    if (!activeIds.includes(z.id)) emitSelection([z.id]);
+    const origins: Record<string, RectM> = {};
+    for (const item of zones) if (ids.includes(item.id)) origins[item.id] = zoneRect(item);
+
+    const p = toMeters(e);
+    dragRef.current = {
+      mode: corner ? 'resize' : 'move',
+      corner,
+      id: z.id,
+      ids,
+      start: p,
+      origin: zoneRect(z),
+      origins,
+      moved: false,
+    };
+    // 合成指针事件（测试/自动化）没有真实 pointerId，捕获会抛错；这里降级为不捕获。
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      /* 忽略：没有捕获时仍可由 svg 上的 pointermove 接住 */
+    }
+  }
+
+  function handleMove(e: ReactPointerEvent<SVGSVGElement>) {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const p = toMeters(e);
+    const dx = p.x - drag.start.x;
+    const dy = p.y - drag.start.y;
+    const snapOn = snap && !e.altKey;
+
+    if (drag.mode === 'move' && drag.ids.length > 1) {
+      const rects = drag.ids.map((id) => drag.origins[id]).filter((r): r is RectM => Boolean(r));
+      const bounds = unionRect(rects);
+      if (!bounds) return;
+      const { xs, ys } = targetsFor(drag.ids);
+      let x = snapOn ? snapSpan(bounds.x + dx, bounds.w, xs) : bounds.x + dx;
+      let y = snapOn ? snapSpan(bounds.y + dy, bounds.h, ys) : bounds.y + dy;
+      x = clamp(x, 0, Math.max(0, siteW - bounds.w));
+      y = clamp(y, 0, Math.max(0, siteD - bounds.h));
+      const mx = x - bounds.x;
+      const my = y - bounds.y;
+      if (!drag.moved) {
+        drag.moved = true;
+        onEditStart?.();
+      }
+      onChange?.(
+        zones.map((z) => {
+          const o = drag.origins[z.id];
+          return o ? rectToZone(z, { ...o, x: o.x + mx, y: o.y + my }) : z;
+        }),
+      );
+      return;
+    }
+
+    const rect = computeRect(drag, dx, dy, snapOn);
+    if (!drag.moved) {
+      drag.moved = true;
+      onEditStart?.();
+    }
+    onChange?.(zones.map((z) => (z.id === drag.id ? rectToZone(z, rect) : z)));
+  }
+
+  function endDrag(e: ReactPointerEvent<SVGSVGElement>) {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    try {
+      if (svgRef.current?.hasPointerCapture(e.pointerId))
+        svgRef.current.releasePointerCapture(e.pointerId);
+    } catch {
+      /* 同上：没有捕获时无需释放 */
+    }
+  }
+
+  function handleKey(e: ReactKeyboardEvent<SVGSVGElement>) {
+    if (readOnly || !onChange) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      emitSelection(zones.map((z) => z.id));
+      return;
+    }
+    if (!selectedZones.length) {
+      if (e.key === 'Escape') emitSelection([]);
+      return;
+    }
+    const step = e.shiftKey ? 2 : GRID_M;
+    const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+    const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+    if (dx === 0 && dy === 0) {
+      if (e.key === 'Escape') emitSelection([]);
+      return;
+    }
+    e.preventDefault();
+    const bounds = unionRect(selectedZones.map(zoneRect));
+    if (!bounds) return;
+    const x = clamp(bounds.x + dx, 0, Math.max(0, siteW - bounds.w));
+    const y = clamp(bounds.y + dy, 0, Math.max(0, siteD - bounds.h));
+    const mx = x - bounds.x;
+    const my = y - bounds.y;
+    onEditStart?.();
+    onChange(
+      zones.map((z) => {
+        if (!activeIds.includes(z.id)) return z;
+        const r = zoneRect(z);
+        return rectToZone(z, { ...r, x: r.x + mx, y: r.y + my });
+      }),
+    );
+  }
+
+  function renderZone(z: Zone) {
+    const st = styleFor(z.kind);
+    const s = activeIds.includes(z.id);
+    const hovered = z.id === hoverId && !readOnly;
+    const fontBase = 2.15;
+    const showLabel = (z.w / 100) * siteW >= 4.5 && (z.h / 100) * siteD >= 3.2;
+
+    return (
+      <g
+        key={z.id}
+        tabIndex={readOnly ? undefined : 0}
+        role={readOnly ? 'img' : 'button'}
+        aria-label={`${z.label}，${z.area} 平方米`}
+        aria-pressed={readOnly ? undefined : s}
+        className={readOnly ? '' : 'cursor-grab focus:outline-none active:cursor-grabbing'}
+        onPointerDown={(e) => startDrag(e, z)}
+        onPointerEnter={() => setHoverId(z.id)}
+        onPointerLeave={() => setHoverId((v) => (v === z.id ? null : v))}
+        onFocus={() => !readOnly && !s && emitSelection([z.id])}
+      >
+        <rect
+          x={z.x}
+          y={(z.y / 100) * vbH}
+          width={z.w}
+          height={(z.h / 100) * vbH}
+          fill={st.fill}
+          stroke={st.line}
+          strokeWidth={s ? 0.34 : hovered ? 0.26 : 0.16}
+          opacity={hovered && !s ? 0.92 : 1}
+        />
+        <rect
+          x={z.x}
+          y={(z.y / 100) * vbH}
+          width={z.w}
+          height={(z.h / 100) * vbH}
+          fill={`url(#zone-hatch-${z.kind})`}
+          pointerEvents="none"
+        />
+        {showLabel ? (
+          <g pointerEvents="none">
+            <text
+              x={z.x + z.w / 2}
+              y={(z.y / 100) * vbH + ((z.h / 100) * vbH) / 2 - 0.4}
+              textAnchor="middle"
+              fontSize={fontBase}
+              fontWeight={600}
+              fill="var(--color-ink)"
+              opacity={0.82}
+            >
+              {z.label.length > 14 ? `${z.label.slice(0, 14)}…` : z.label}
+            </text>
+            <text
+              x={z.x + z.w / 2}
+              y={(z.y / 100) * vbH + ((z.h / 100) * vbH) / 2 + 2.1}
+              textAnchor="middle"
+              fontSize={1.55}
+              fill="var(--color-ink)"
+              opacity={0.5}
+              className="num"
+            >
+              {z.area} ㎡
+            </text>
+          </g>
+        ) : null}
+      </g>
+    );
+  }
+
+  // 选中框用 viewBox 单位（0–100），尺寸标签用米；两套坐标不能混。
+  const selBoxes = selectedZones.map((z) => ({
+    zone: z,
+    rect: zoneRect(z),
+    box: {
+      x: z.x,
+      y: (z.y / 100) * vbH,
+      w: z.w,
+      h: (z.h / 100) * vbH,
+    },
+  }));
+  const selUnion = unionRect(selBoxes.map((s) => s.rect));
+  const selUnionBox = selUnion
+    ? {
+        x: (selUnion.x / siteW) * 100,
+        y: (selUnion.y / siteD) * vbH,
+        w: (selUnion.w / siteW) * 100,
+        h: (selUnion.h / siteD) * vbH,
+      }
+    : null;
+  const selArea = Math.round(selBoxes.reduce((sum, s) => sum + s.zone.area, 0) * 10) / 10;
+
+  return (
+    <div className="min-w-0 overflow-x-auto">
+      <div
+        className="min-w-[560px] overflow-hidden rounded-lg border border-line bg-surface"
+        style={{ aspectRatio: `${siteW} / ${siteD}` }}
+      >
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 100 ${vbH}`}
+          preserveAspectRatio="none"
+          className="block h-full w-full touch-none select-none"
+          role="group"
+          aria-label="分区平面画布"
+          tabIndex={readOnly ? undefined : 0}
+          onPointerMove={handleMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onKeyDown={handleKey}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) emitSelection([]);
+          }}
+        >
+          <defs>
+            {Object.entries(KIND_STYLE).map(([kind, st]) => (
+              <pattern
+                key={kind}
+                id={`zone-hatch-${kind}`}
+                width={5}
+                height={5}
+                patternUnits="userSpaceOnUse"
+              >
+                <path d="M0 5 L5 0" stroke={st.line} strokeWidth={0.12} opacity={0.22} />
+              </pattern>
+            ))}
+          </defs>
+
+          <rect
+            x={0}
+            y={0}
+            width={100}
+            height={vbH}
+            fill="#ffffff"
+            onPointerDown={() => emitSelection([])}
+          />
+
+          <g pointerEvents="none" opacity={0.5}>
+            {verticals.map((x) => (
+              <line
+                key={`v${x}`}
+                x1={x}
+                y1={0}
+                x2={x}
+                y2={vbH}
+                stroke="var(--color-line)"
+                strokeWidth={0.12}
+              />
+            ))}
+            {horizontals.map((y) => (
+              <line
+                key={`h${y}`}
+                x1={0}
+                y1={y}
+                x2={100}
+                y2={y}
+                stroke="var(--color-line)"
+                strokeWidth={0.12}
+              />
+            ))}
+          </g>
+
+          {zones.filter((z) => !activeIds.includes(z.id)).map(renderZone)}
+          {zones.filter((z) => activeIds.includes(z.id)).map(renderZone)}
+
+          <rect
+            x={0}
+            y={0}
+            width={100}
+            height={vbH}
+            fill="none"
+            stroke="#e11d48"
+            strokeWidth={0.22}
+            strokeDasharray="1.4 1"
+            opacity={0.5}
+            pointerEvents="none"
+          />
+
+          {!readOnly && selBoxes.length
+            ? selBoxes.map(({ zone, box }) => (
+                <rect
+                  key={`sel-${zone.id}`}
+                  x={box.x}
+                  y={box.y}
+                  width={box.w}
+                  height={box.h}
+                  fill="none"
+                  stroke="var(--color-accent)"
+                  strokeWidth={selBoxes.length > 1 ? 0.26 : 0.4}
+                  strokeDasharray="1.2 0.7"
+                  pointerEvents="none"
+                />
+              ))
+            : null}
+
+          {!readOnly && selBoxes.length === 1 && selUnionBox ? (
+            <text
+              x={selUnionBox.x + selUnionBox.w / 2}
+              y={selUnionBox.y + selUnionBox.h + 2.2}
+              textAnchor="middle"
+              fontSize={1.6}
+              fill="var(--color-accent)"
+              className="num"
+              pointerEvents="none"
+            >
+              {selUnion ? `${selUnion.w.toFixed(1)} m` : ''}
+            </text>
+          ) : null}
+
+          {!readOnly && selBoxes.length > 1 && selUnionBox ? (
+            <>
+              <rect
+                x={selUnionBox.x}
+                y={selUnionBox.y}
+                width={selUnionBox.w}
+                height={selUnionBox.h}
+                fill="none"
+                stroke="var(--color-accent)"
+                strokeWidth={0.34}
+                strokeDasharray="2 1"
+                pointerEvents="none"
+              />
+              <text
+                x={selUnionBox.x + selUnionBox.w / 2}
+                y={selUnionBox.y - 1.2}
+                textAnchor="middle"
+                fontSize={1.6}
+                fill="var(--color-accent)"
+                className="num"
+                pointerEvents="none"
+              >
+                {selBoxes.length} 块 · {selArea} ㎡
+              </text>
+            </>
+          ) : null}
+
+          {!readOnly && selBoxes.length === 1
+            ? (['nw', 'ne', 'sw', 'se'] as Corner[]).map((c) => {
+                const box = selBoxes[0]!.box;
+                const x = c.includes('w') ? box.x : box.x + box.w;
+                const y = c.includes('n') ? box.y : box.y + box.h;
+                return (
+                  <rect
+                    key={c}
+                    x={x - 0.65}
+                    y={y - 0.65}
+                    width={1.3}
+                    height={1.3}
+                    fill="#ffffff"
+                    stroke="var(--color-accent)"
+                    strokeWidth={0.26}
+                    className={
+                      c === 'nw' || c === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'
+                    }
+                    onPointerDown={(e) => selected && startDrag(e, selected, c)}
+                  />
+                );
+              })
+            : null}
+
+          <g pointerEvents="none">
+            <line
+              x1={2}
+              y1={vbH - 2.2}
+              x2={2 + (barM / siteW) * 100}
+              y2={vbH - 2.2}
+              stroke="var(--color-ink)"
+              strokeWidth={0.22}
+            />
+            <line
+              x1={2}
+              y1={vbH - 2.8}
+              x2={2}
+              y2={vbH - 1.6}
+              stroke="var(--color-ink)"
+              strokeWidth={0.22}
+            />
+            <line
+              x1={2 + (barM / siteW) * 100}
+              y1={vbH - 2.8}
+              x2={2 + (barM / siteW) * 100}
+              y2={vbH - 1.6}
+              stroke="var(--color-ink)"
+              strokeWidth={0.22}
+            />
+            <text x={2} y={vbH - 3.4} fontSize={1.55} fill="var(--color-muted)" className="num">
+              {barM} m
+            </text>
+            <text
+              x={98}
+              y={3.6}
+              textAnchor="end"
+              fontSize={2.1}
+              fill="var(--color-muted)"
+              fontWeight={600}
+            >
+              N ↑
+            </text>
+          </g>
+
+          {zones.length === 0 ? (
+            <text x={50} y={vbH / 2} textAnchor="middle" fontSize={2.2} fill="var(--color-faint)">
+              还没有分区
+            </text>
+          ) : null}
+        </svg>
+      </div>
+    </div>
+  );
+}

@@ -3,10 +3,10 @@ import type { ReactNode } from 'react';
 type Tone = 'info' | 'warn' | 'error' | 'ok';
 
 const TONE: Record<Tone, string> = {
-  info: 'border-neutral-200 bg-neutral-50 text-neutral-700',
-  warn: 'border-amber-200 bg-amber-50 text-amber-900',
-  error: 'border-red-200 bg-red-50 text-red-900',
-  ok: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+  info: 'border-[#bfdbfe] bg-[#eff6ff] text-[#1e40af]',
+  warn: 'border-[#fde68a] bg-warning-soft text-[#92400e]',
+  error: 'border-[#fecaca] bg-danger-soft text-[#991b1b]',
+  ok: 'border-[#bbf7d0] bg-success-soft text-[#166534]',
 };
 
 /**
@@ -17,8 +17,8 @@ const TONE: Record<Tone, string> = {
  */
 export function Callout({ tone = 'info', title, children }: { tone?: Tone; title?: ReactNode; children?: ReactNode }) {
   return (
-    <div className={`rounded-md border px-3 py-2 text-xs leading-relaxed ${TONE[tone]}`}>
-      {title ? <div className="mb-0.5 font-semibold">{title}</div> : null}
+    <div className={`rounded-[9px] border px-3 py-2.5 text-[11.5px] leading-relaxed ${TONE[tone]}`}>
+      {title ? <div className="mb-0.5 text-[11.5px] font-semibold">{title}</div> : null}
       {children}
     </div>
   );

@@ -11,7 +11,9 @@ import {
   normalizeZones,
   parseSite,
   planZones,
+  zoneAdjustments,
   zoneFillNote,
+  type ClampAdjustment,
   type Zone,
 } from '@archai/core';
 import { projects, zonings } from '../../db/schema.js';
@@ -48,6 +50,11 @@ export interface HydratedZoning extends Omit<ZoningRow, 'zones' | 'site_data'> {
   site_data: Record<string, unknown>;
   zone_count: number;
   legacy_note: string;
+}
+
+export interface ZoningUpdateResult extends HydratedZoning {
+  /** 本次 PATCH 中被夹紧的分区字段；没有越界就是空数组。 */
+  adjustments: ClampAdjustment[];
 }
 
 export class ZoningService {
@@ -188,7 +195,7 @@ export class ZoningService {
     return this.get(inserted!.id);
   }
 
-  update(id: number, patch: Record<string, unknown>): HydratedZoning {
+  update(id: number, patch: Record<string, unknown>): ZoningUpdateResult {
     const current = this.get(id);
     if (patch.zones !== undefined) ZoningService.assertZonesInput(patch.zones);
     const zones = Array.isArray(patch.zones) ? patch.zones : current.zones;
@@ -208,6 +215,7 @@ export class ZoningService {
     const info = { width, depth, area, street };
     // 与 create / 读库走同一套归一化：缺省层数、id 去重、weight 保留都只在 normalizeZones 里定义一次。
     const normalized = normalizeZones(zones, info);
+    const adjustments = Array.isArray(patch.zones) ? zoneAdjustments(patch.zones, normalized) : [];
     const title = patch.name !== undefined ? String(patch.name).slice(0, 80) : (current.name ?? '');
     const analysis =
       patch.analysis !== undefined ? String(patch.analysis).slice(0, 2000) : (current.analysis ?? '');
@@ -228,7 +236,7 @@ export class ZoningService {
       .where(eq(zonings.id, id))
       .run();
     this.touchProject(Number(current.project_id));
-    return this.get(id);
+    return { ...this.get(id), adjustments };
   }
 
   remove(id: number): { ok: true; deleted: number } {

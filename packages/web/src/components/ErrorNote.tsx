@@ -16,8 +16,9 @@ export function ErrorNote({ error }: { error: unknown }) {
 
   return (
     <div
-      className={`rounded-md border px-3 py-2 text-xs leading-relaxed ${
-        offline ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-900'
+      role="alert"
+      className={`rounded-[9px] border px-3 py-2.5 text-[11.5px] leading-relaxed ${
+        offline ? 'border-[#fde68a] bg-warning-soft text-[#92400e]' : 'border-[#fecaca] bg-danger-soft text-[#991b1b]'
       }`}
     >
       {message}

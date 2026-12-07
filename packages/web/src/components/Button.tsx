@@ -3,16 +3,23 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 type Size = 'sm' | 'md';
 
+/**
+ * 按钮。
+ *
+ * 规则：主按钮（primary）在同一屏里只出现一次——它表示「这一步唯一该做的事」。
+ * 其余操作一律 secondary / ghost，破坏性操作才用 danger。
+ */
 const VARIANT: Record<Variant, string> = {
-  primary: 'bg-neutral-900 text-white hover:bg-neutral-800 disabled:bg-neutral-400',
-  secondary: 'border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 disabled:text-neutral-400',
-  ghost: 'text-neutral-600 hover:bg-neutral-100 disabled:text-neutral-300',
-  danger: 'border border-red-300 bg-white text-red-700 hover:bg-red-50 disabled:text-red-300',
+  primary:
+    'border-accent bg-accent text-white shadow-[0_4px_10px_rgba(37,99,235,0.16)] hover:border-accent-strong hover:bg-accent-strong',
+  secondary: 'border-line-strong bg-surface text-ink hover:bg-surface-2',
+  ghost: 'border-transparent bg-transparent text-muted hover:bg-surface-2 hover:text-ink',
+  danger: 'border-line-strong bg-surface text-danger hover:border-danger/40 hover:bg-danger-soft',
 };
 
 const SIZE: Record<Size, string> = {
-  sm: 'h-8 px-2.5 text-xs',
-  md: 'h-9 px-3.5 text-sm',
+  sm: 'h-8 px-2.5 text-[11px]',
+  md: 'h-9 px-3.5 text-[12px]',
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -25,7 +32,7 @@ export function Button({ variant = 'secondary', size = 'md', icon, children, cla
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:cursor-not-allowed ${VARIANT[variant]} ${SIZE[size]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border font-semibold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-55 ${VARIANT[variant]} ${SIZE[size]} ${className}`}
       {...rest}
     >
       {icon}

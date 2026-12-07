@@ -15,6 +15,7 @@ import {
 } from './components.js';
 import type { StoredLevel } from './levelstore.js';
 import { buildProperties, psetsSummary } from './properties.js';
+import { type ClampAdjustment, nearlyEqual, recordAdjustment } from './adjustments.js';
 
 const LAYERS_BY_LABEL: readonly { kw: readonly string[]; layers: number }[] = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -280,42 +281,150 @@ const OBJ_FACES: readonly (readonly [number, number, number, number])[] = [
 ];
 
 /** 前端可改层数/层高/占地；这里统一夹紧到合理区间，防止导出 0 高或超高层。 */
-export function normalizeBlocks(blocks: unknown, site: SiteInfo): MassingBlock[] {
+export interface NormalizeBlocksResult {
+  blocks: MassingBlock[];
+  adjustments: ClampAdjustment[];
+}
+
+/**
+ * 归一化的「带账本」版本：除了把越界值夹回合法范围，还把每一次夹紧的
+ * 原值 / 采用值 / 原因记下来，供 PATCH 响应回给前端。
+ *
+ * 只记录真正的越界；四舍五入（如 3.604 → 3.6）不算夹紧，避免一次保存刷出几十条噪音。
+ */
+export function normalizeBlocksWithAdjustments(blocks: unknown, site: SiteInfo): NormalizeBlocksResult {
+  const adjustments: ClampAdjustment[] = [];
   // 读库/脏入参里可能混进 null，跳过而不是整个接口 500；写入侧由 assertBlocksInput 拦成 400。
-  return (Array.isArray(blocks) ? blocks : [])
-    .filter((b): b is Record<string, unknown> => Boolean(b) && typeof b === 'object' && !Array.isArray(b))
-    .map((b, i) => {
-      const mW = clamp(Number(b.mW) || 6, 2, site.width);
-      const mD = clamp(Number(b.mD) || 6, 2, site.depth);
-      const ox = clamp(Number(b.ox) || 0, 0, Math.max(0, site.width - mW));
-      const oy = clamp(Number(b.oy) || 0, 0, Math.max(0, site.depth - mD));
-      // 层高既能给单值 floorH，也能给每层一个高度 heights；heights 优先。
-      const layers = Math.round(clamp(Number(b.layers) || 1, 1, 40));
-      const floorH = clamp(Number(b.floorH) || 3.6, 2.2, 8);
-      const heights = normalizeHeights(b.heights, layers, floorH);
-      return {
-        id: String(b.id || `b${i + 1}`),
-        zone_id: String(b.zone_id || ''),
-        label: String(b.label || `体块 ${i + 1}`).slice(0, 30),
-        kind: b.kind === 'support' ? 'support' : 'volume',
-        mW: round(mW, 1),
-        mD: round(mD, 1),
-        ox: round(ox, 1),
-        oy: round(oy, 1),
-        layers: heights.length,
-        floorH: round(heights.reduce((sum, h) => sum + h, 0) / heights.length, 2),
-        heights,
-        mH: round(heights.reduce((sum, h) => sum + h, 0), 2),
-        baseElev: round(clamp(Number(b.baseElev) || 0, -60, 60), 2),
-        // 逐层四边收进：不填就是全 0（每层同轮廓），旧数据不需要迁移。
-        insets: normalizeInsets(b.insets, heights.length),
-        // 保留 Level 引用：丢了它，改 Level 标高时块会被当成「没挂过」重新挂到新 Level 上。
-        levelId: String(b.levelId || '').slice(0, 12),
-        slabThickness: round(clamp(Number(b.slabThickness) || DEFAULT_SLAB, 0.1, 0.6), 2),
-        color: String(b.color || '#c3ccd4'),
-        note: String(b.note || '').slice(0, 200),
-      } as MassingBlock;
-    });
+  const rows = (Array.isArray(blocks) ? blocks : []).filter(
+    (b): b is Record<string, unknown> => Boolean(b) && typeof b === 'object' && !Array.isArray(b),
+  );
+  const out = rows.map((b, i) => {
+    const id = String(b.id || `b${i + 1}`);
+    const report = (field: string, requested: unknown, applied: unknown, reason: string) =>
+      recordAdjustment(adjustments, { target: id, field, requested, applied, reason });
+
+    const rawMW = Number(b.mW);
+    const wantedMW = Number.isFinite(rawMW) && rawMW !== 0 ? rawMW : 6;
+    const cappedMW = clamp(wantedMW, 2, site.width);
+    const mW = round(cappedMW, 1);
+    if (Number.isFinite(rawMW) && rawMW !== 0 && !nearlyEqual(rawMW, cappedMW)) {
+      report(
+        'mW',
+        rawMW,
+        mW,
+        rawMW < 2 ? '体块宽度不能小于 2 m' : `体块宽度不能大于基地宽度 ${site.width} m`,
+      );
+    }
+
+    const rawMD = Number(b.mD);
+    const wantedMD = Number.isFinite(rawMD) && rawMD !== 0 ? rawMD : 6;
+    const cappedMD = clamp(wantedMD, 2, site.depth);
+    const mD = round(cappedMD, 1);
+    if (Number.isFinite(rawMD) && rawMD !== 0 && !nearlyEqual(rawMD, cappedMD)) {
+      report(
+        'mD',
+        rawMD,
+        mD,
+        rawMD < 2 ? '体块进深不能小于 2 m' : `体块进深不能大于基地进深 ${site.depth} m`,
+      );
+    }
+
+    const rawOX = Number(b.ox);
+    const wantedOX = Number.isFinite(rawOX) ? rawOX : 0;
+    const cappedOX = clamp(wantedOX, 0, Math.max(0, site.width - mW));
+    const ox = round(cappedOX, 1);
+    if (Number.isFinite(rawOX) && !nearlyEqual(rawOX, cappedOX)) {
+      report('ox', rawOX, ox, rawOX < 0 ? '体块位置不能为负' : '体块宽度加位置超出了基地红线');
+    }
+
+    const rawOY = Number(b.oy);
+    const wantedOY = Number.isFinite(rawOY) ? rawOY : 0;
+    const cappedOY = clamp(wantedOY, 0, Math.max(0, site.depth - mD));
+    const oy = round(cappedOY, 1);
+    if (Number.isFinite(rawOY) && !nearlyEqual(rawOY, cappedOY)) {
+      report('oy', rawOY, oy, rawOY < 0 ? '体块位置不能为负' : '体块进深加位置超出了基地红线');
+    }
+
+    const rawLayers = Number(b.layers);
+    const wantedLayers = Number.isFinite(rawLayers) && rawLayers !== 0 ? Math.round(rawLayers) : 1;
+    const cappedLayers = Math.round(clamp(wantedLayers, 1, 40));
+    if (Number.isFinite(rawLayers) && rawLayers !== 0 && cappedLayers !== wantedLayers) {
+      report('layers', rawLayers, cappedLayers, '层数需在 1–40 之间');
+    }
+
+    const rawFloorH = Number(b.floorH);
+    const wantedFloorH = Number.isFinite(rawFloorH) && rawFloorH !== 0 ? rawFloorH : 3.6;
+    const cappedFloorH = round(clamp(wantedFloorH, 2.2, 8), 2);
+    if (Number.isFinite(rawFloorH) && rawFloorH !== 0 && !nearlyEqual(rawFloorH, cappedFloorH)) {
+      report('floorH', rawFloorH, cappedFloorH, '层高需在 2.2–8 m 之间');
+    }
+
+    const heights = normalizeHeights(b.heights, Math.max(1, cappedLayers), cappedFloorH);
+    const rawHeights = Array.isArray(b.heights) ? b.heights.map((v) => Number(v)) : null;
+    if (rawHeights?.length) {
+      const bad =
+        rawHeights.length !== heights.length ||
+        rawHeights.some((v, index) => !Number.isFinite(v) || !nearlyEqual(clamp(v, 2.2, 8), heights[index]!, 0.011));
+      if (bad) report('heights', rawHeights, heights, '逐层高度需为 2.2–8 m，且数量与层数一致');
+    }
+
+    const rawBaseElev = Number(b.baseElev);
+    const wantedBaseElev = Number.isFinite(rawBaseElev) ? rawBaseElev : 0;
+    const cappedBaseElev = round(clamp(wantedBaseElev, -60, 60), 2);
+    if (Number.isFinite(rawBaseElev) && !nearlyEqual(rawBaseElev, cappedBaseElev)) {
+      report('baseElev', rawBaseElev, cappedBaseElev, '底标高需在 -60–60 m 之间');
+    }
+
+    // 逐层四边收进：不填就是全 0（每层同轮廓），旧数据不需要迁移。
+    const insets = normalizeInsets(b.insets, heights.length);
+    let insetBad = false;
+    for (let floor = 0; floor < insets.length; floor += 1) {
+      const raw = (Array.isArray(b.insets) ? b.insets[floor] : null) as Record<string, unknown> | null;
+      if (!raw || typeof raw !== 'object') continue;
+      for (const key of ['n', 's', 'e', 'w'] as const) {
+        const value = Number(raw[key]);
+        if (Number.isFinite(value) && !nearlyEqual(clamp(value, -6, 50), insets[floor]![key])) {
+          insetBad = true;
+        }
+      }
+    }
+    if (insetBad) report('insets', b.insets, insets, '逐层退进 / 悬挑需在 -6–50 m 之间');
+
+    const rawLabel = String(b.label || `体块 ${i + 1}`);
+    const label = rawLabel.slice(0, 30);
+    if (rawLabel.length > 30) report('label', rawLabel, label, '体块名称最长 30 字');
+
+    const rawNote = String(b.note || '');
+    const note = rawNote.slice(0, 200);
+    if (rawNote.length > 200) report('note', rawNote, note, '备注最长 200 字');
+
+    return {
+      id,
+      zone_id: String(b.zone_id || ''),
+      label,
+      kind: b.kind === 'support' ? 'support' : 'volume',
+      mW,
+      mD,
+      ox,
+      oy,
+      layers: heights.length,
+      floorH: round(heights.reduce((sum, h) => sum + h, 0) / heights.length, 2),
+      heights,
+      mH: round(heights.reduce((sum, h) => sum + h, 0), 2),
+      baseElev: cappedBaseElev,
+      insets,
+      // 保留 Level 引用：丢了它，改 Level 标高时块会被当成「没挂过」重新挂到新 Level 上。
+      levelId: String(b.levelId || '').slice(0, 12),
+      slabThickness: round(clamp(Number(b.slabThickness) || DEFAULT_SLAB, 0.1, 0.6), 2),
+      color: String(b.color || '#c3ccd4'),
+      note,
+    } as MassingBlock;
+  });
+  return { blocks: out, adjustments };
+}
+
+export function normalizeBlocks(blocks: unknown, site: SiteInfo): MassingBlock[] {
+  return normalizeBlocksWithAdjustments(blocks, site).blocks;
 }
 
 export interface MassingBlock extends DerivedBlock {

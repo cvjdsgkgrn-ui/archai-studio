@@ -14,9 +14,11 @@ import {
   buildSection,
   deriveBlocks,
   normalizeBlocks,
+  normalizeBlocksWithAdjustments,
   normalizeLevels,
   siteOf,
   siteOfMassing,
+  type ClampAdjustment,
   type MassingBlock,
   type StoredLevel,
   type ZoningSiteInfo,
@@ -44,6 +46,7 @@ export interface MassingRow {
   blocks: string | null;
   rules: string | null;
   levels: string | null;
+  revision: number | null;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -53,6 +56,11 @@ export interface HydratedMassing extends Omit<MassingRow, 'blocks' | 'rules' | '
   rules: Record<string, unknown>;
   levels: StoredLevel[];
   total_floor_area: number;
+}
+
+export interface MassingUpdateResult extends HydratedMassing {
+  /** 本次 PATCH 中被后端夹紧的字段；没有越界就是空数组。 */
+  adjustments: ClampAdjustment[];
 }
 
 export interface MassingExports {
@@ -182,6 +190,7 @@ export class MassingService {
         blocks: JSON.stringify(nextBlocks),
         rules: JSON.stringify(rules),
         levels: JSON.stringify(levels),
+        revision: 1,
         created_at: ts,
         updated_at: ts,
       })
@@ -218,14 +227,16 @@ export class MassingService {
     );
   }
 
-  update(id: number, patch: Record<string, unknown>): HydratedMassing {
+  update(id: number, patch: Record<string, unknown>): MassingUpdateResult {
     const current = this.get(id);
     const site = this.siteFor(current);
     if (patch.blocks !== undefined && patch.blocks !== null) MassingService.assertBlocksInput(patch.blocks);
-    let blocks = normalizeBlocks(
+    const normalized = normalizeBlocksWithAdjustments(
       Array.isArray(patch.blocks) ? (patch.blocks as MassingBlock[]) : current.blocks,
       site,
-    ) as MassingBlock[];
+    );
+    let blocks = normalized.blocks;
+    const adjustments = patch.blocks === undefined || patch.blocks === null ? [] : normalized.adjustments;
     // Level 可以先改：改完再拿它去解析构件的 baseElev，这样「改标高整层跟着动」才成立。
     const levels = normalizeLevels(
       patch.levels !== undefined ? patch.levels : current.levels,
@@ -245,12 +256,13 @@ export class MassingService {
         blocks: JSON.stringify(blocks),
         rules: JSON.stringify(rules),
         levels: JSON.stringify(attached.levels),
+        revision: (Number(current.revision) || 1) + 1,
         updated_at: nowIso(),
       })
       .where(eq(massings.id, id))
       .run();
     this.touchProject(Number(current.project_id));
-    return this.get(id);
+    return { ...this.get(id), adjustments };
   }
 
   remove(id: number): { ok: true; deleted: number } {

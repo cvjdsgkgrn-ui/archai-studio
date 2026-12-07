@@ -8,6 +8,7 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { projects, chainEntries } from '../../db/schema.js';
 import { HttpError, badRequest, notFound } from '../../common/http-error.js';
 import * as schema from '../../db/schema.js';
+import type { SiteAssetService } from '../site/site-asset.service.js';
 
 type Db = BetterSQLite3Database<typeof schema>;
 
@@ -60,7 +61,10 @@ function decorate(row: ProjectRow): Project {
 }
 
 export class ProjectRepository {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly assets?: SiteAssetService,
+  ) {}
 
   list({ includeArchived = false }: { includeArchived?: boolean } = {}): Project[] {
     const rows = this.db
@@ -186,6 +190,9 @@ export class ProjectRepository {
   remove(id: number): { ok: true; deleted: number } {
     const project = this.get(id);
     this.db.delete(projects).where(eq(projects.id, id)).run();
+    // 项目行删除后数据库资产行会级联消失，但 dataDir 里的 gzip 文件不会；
+    // 这里异步清目录，失败不回滚项目删除。
+    if (this.assets) void this.assets.deleteProject(id).catch(() => undefined);
     return { ok: true, deleted: Number(project.id) };
   }
 

@@ -4,6 +4,7 @@ import { Card, CardHead } from '../components/Card.js';
 import { Callout } from '../components/Callout.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { Input, Label, Select } from '../components/Field.js';
+import { PageHead } from '../components/PageHead.js';
 import { useHealth, useMeta } from '../lib/queries.js';
 import { api } from '../lib/api.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -72,10 +73,10 @@ export function SettingsView() {
     }
   };
 
-  if (settings.isPending) return <main className="p-8 text-sm text-neutral-400">读取设置…</main>;
+  if (settings.isPending) return <main className="p-8 text-[12px] text-faint">读取设置…</main>;
   if (settings.error) {
     return (
-      <main className="mx-auto max-w-3xl p-8">
+      <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
         <ErrorNote error={settings.error} />
       </main>
     );
@@ -83,10 +84,14 @@ export function SettingsView() {
   if (!form) return null;
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-6 py-8">
-      <h1 className="mb-6 text-xl font-semibold tracking-tight">设置</h1>
+    <main className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
+      <PageHead
+        eyebrow="LOCAL WORKSPACE"
+        title="设置"
+        description="模型接入、本机网关与界面偏好。密钥单独存放，接口不会回显明文。"
+      />
 
-      <div className="grid gap-4">
+      <div className="mt-5 grid gap-4">
         <Card>
           <CardHead title="运行状态" note="数据目录是真实路径，不是写死的" />
           <div className="grid gap-1.5 p-4 text-xs text-neutral-600">

@@ -3,20 +3,28 @@ import { mkdtempSync, copyFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { openDatabase, tableCounts, SchemaTooNewError, SCHEMA_VERSION } from '../../packages/api/src/db/open.js';
+import {
+  openDatabase,
+  tableCounts,
+  SchemaTooNewError,
+  SCHEMA_VERSION,
+} from '../../packages/api/src/db/open.js';
 import * as schema from '../../packages/api/src/db/schema.js';
 
 function tempDir(): string {
   return mkdtempSync(path.join(tmpdir(), 'archai-db-'));
 }
 
-/** 拿 Drizzle 表定义里的列名，跟真实库 的 PRAGMA table_info 对照。 */
+/** 拿 Drizzle 表定义里的列名，跟真实库
+ 的 PRAGMA table_info 对照。 */
 function drizzleColumns(): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const table of schema.ALL_TABLES) {
     const name = table[Symbol.for('drizzle:Name')] as string;
     const cols = table[Symbol.for('drizzle:Columns')] as Record<string, { name: string }>;
-    out[name] = Object.values(cols).map((c) => c.name).sort();
+    out[name] = Object.values(cols)
+      .map((c) => c.name)
+      .sort();
   }
   return out;
 }
@@ -28,7 +36,7 @@ function actualColumns(raw: Database.Database, table: string): string[] {
 }
 
 describe('P3 数据层 · 全新库', () => {
-  it('建出全部 12 张表，user_version 正确', () => {
+  it('建出全部核心表，user_version 正确', () => {
     const dir = tempDir();
     const { raw } = openDatabase({ dataDir: dir });
     const tables = (
@@ -38,6 +46,7 @@ describe('P3 数据层 · 全新库', () => {
     ).map((t) => t.name);
     for (const t of [
       'projects',
+      'sites',
       'cases',
       'debates',
       'zonings',
@@ -52,9 +61,9 @@ describe('P3 数据层 · 全新库', () => {
     ]) {
       expect(tables).toContain(t);
     }
-    expect((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      SCHEMA_VERSION,
-    );
+    expect(
+      (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+    ).toBe(SCHEMA_VERSION);
     raw.close();
   });
 
@@ -107,11 +116,18 @@ describe('P3 数据层 · 打开真实库的副本', () => {
     const { raw, migrated } = openDatabase({ dataDir: dir, dbFile: copy });
     const after = tableCounts(raw);
 
-    expect(after).toEqual(before);
-    expect((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
-      SCHEMA_VERSION,
-    );
-    expect((raw.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys).toBe(1);
+    // 迁移前后逐表对账；迁移新增的表在旧库副本里量不到（-1），只要求迁移后建出来。
+    for (const [table, count] of Object.entries(before)) {
+      if (count >= 0) expect(after[table], `${table} 记录数变了`).toBe(count);
+      else expect(after[table], `${table} 迁移后仍未建出`).toBeGreaterThanOrEqual(0);
+    }
+    expect(after.sites).toBeGreaterThanOrEqual(0);
+    expect(
+      (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+    ).toBe(SCHEMA_VERSION);
+    expect(
+      (raw.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys,
+    ).toBe(1);
     // 已经是 v2 的库不应该被判定为「需要迁移」
     expect(migrated).toBe(false);
     raw.close();
@@ -150,17 +166,19 @@ describe('P3 数据层 · v1 库升级', () => {
         title TEXT DEFAULT '', entry TEXT DEFAULT '[]',
         updated_at TEXT DEFAULT (datetime('now')));
     `);
-    old.prepare("INSERT INTO projects (name, brief) VALUES (?, ?)").run('旧项目', '旧任务书');
-    old.prepare('INSERT INTO thought_chains (project_id, title, entry, updated_at) VALUES (?,?,?,?)').run(
-      1,
-      '链1',
-      JSON.stringify([
-        { type: 'task', content: '读任务书', ts: '2026-11-01T00:00:00Z' },
-        { type: 'zoning', content: '生成分区', ts: '2026-11-01T00:01:00Z' },
-        { type: 'style', content: '评估风格', ts: '2026-11-01T00:02:00Z' },
-      ]),
-      '2026-11-01T00:02:00Z',
-    );
+    old.prepare('INSERT INTO projects (name, brief) VALUES (?, ?)').run('旧项目', '旧任务书');
+    old
+      .prepare('INSERT INTO thought_chains (project_id, title, entry, updated_at) VALUES (?,?,?,?)')
+      .run(
+        1,
+        '链1',
+        JSON.stringify([
+          { type: 'task', content: '读任务书', ts: '2026-11-01T00:00:00Z' },
+          { type: 'zoning', content: '生成分区', ts: '2026-11-01T00:01:00Z' },
+          { type: 'style', content: '评估风格', ts: '2026-11-01T00:02:00Z' },
+        ]),
+        '2026-11-01T00:02:00Z',
+      );
     old.pragma('user_version = 1');
     old.close();
 
@@ -171,7 +189,9 @@ describe('P3 数据层 · v1 库升级', () => {
     expect(existsSync(backup!)).toBe(true);
     expect(readdirSync(path.join(dir, 'backups')).length).toBeGreaterThan(0);
 
-    expect((raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(2);
+    expect(
+      (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+    ).toBe(SCHEMA_VERSION);
 
     // 思维链搬迁：3 条，kind 映射正确
     const entries = raw.prepare('SELECT * FROM chain_entries ORDER BY seq').all() as {
@@ -184,9 +204,9 @@ describe('P3 数据层 · v1 库升级', () => {
     expect(entries[0]!.body).toBe('读任务书');
 
     // 旧表保留（v1 遗留不删）
-    expect(
-      (raw.prepare('SELECT COUNT(*) AS c FROM thought_chains').get() as { c: number }).c,
-    ).toBe(1);
+    expect((raw.prepare('SELECT COUNT(*) AS c FROM thought_chains').get() as { c: number }).c).toBe(
+      1,
+    );
     raw.close();
   });
 
@@ -201,10 +221,9 @@ describe('P3 数据层 · v1 库升级', () => {
         title TEXT DEFAULT '', entry TEXT DEFAULT '[]', updated_at TEXT DEFAULT (datetime('now')));
     `);
     old.prepare("INSERT INTO projects (name) VALUES ('p')").run();
-    old.prepare('INSERT INTO thought_chains (project_id, entry) VALUES (?,?)').run(
-      1,
-      JSON.stringify([{ type: 'task', content: 'a' }]),
-    );
+    old
+      .prepare('INSERT INTO thought_chains (project_id, entry) VALUES (?,?)')
+      .run(1, JSON.stringify([{ type: 'task', content: 'a' }]));
     old.pragma('user_version = 1');
     old.close();
 

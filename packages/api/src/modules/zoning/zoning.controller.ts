@@ -9,10 +9,12 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   Res,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
+import { themeSvg } from '@archai/core';
 import { ZoningService } from './zoning.service.js';
 import { ZONING_SVC } from './zoning.tokens.js';
 
@@ -63,13 +65,17 @@ export class ZoningController {
   }
 
   @Get('zonings/:id/svg')
-  @ApiOperation({ summary: '分区 SVG（image/svg+xml）' })
-  async svg(@Param('id', ParseIntPipe) id: number, @Res() reply: FastifyReply): Promise<void> {
+  @ApiOperation({ summary: '分区 SVG（image/svg+xml，theme=linework 换冷灰配色）' })
+  async svg(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('theme') theme: string | undefined,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
     const zoning = this.svc.get(id);
     reply
       .status(200)
       .header('Content-Type', 'image/svg+xml; charset=utf-8')
       .header('Cache-Control', 'no-store')
-      .send(zoning.svg || '');
+      .send(themeSvg(zoning.svg || '', theme));
   }
 }

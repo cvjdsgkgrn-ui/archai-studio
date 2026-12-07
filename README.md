@@ -4,12 +4,12 @@
 
 ![ArchAI Studio](docs/screenshots/00-cover.png)
 
-| | |
-|---|---|
-| **零第三方依赖** | 只用 Node 内置模块（`node:http` / `node:sqlite` / `node:test`），`git clone` 后 `npm start` 就能跑 |
-| **数据不出本机** | 全部内容进一份 SQLite，默认只监听 `127.0.0.1` |
-| **数字不由 AI 编** | 面积、层高、体块、构件全部确定性计算。模型只做判断和措辞，不产出一个数字 |
-| **两种用法** | 装了 Node 就 `npm start`；不想碰终端就装桌面版（dmg / exe，内置服务） |
+|                    |                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| **零第三方依赖**   | 只用 Node 内置模块（`node:http` / `node:sqlite` / `node:test`），`git clone` 后 `npm start` 就能跑 |
+| **数据不出本机**   | 全部内容进一份 SQLite，默认只监听 `127.0.0.1`                                                      |
+| **数字不由 AI 编** | 面积、层高、体块、构件全部确定性计算。模型只做判断和措辞，不产出一个数字                           |
+| **两种用法**       | 装了 Node 就 `npm start`；不想碰终端就装桌面版（dmg / exe，内置服务）                              |
 
 ---
 
@@ -17,13 +17,13 @@
 
 不用装 Node 的话，直接下载安装包：
 
-| 平台 | 文件 |
-|---|---|
-| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.1.2-arm64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-arm64.dmg) |
-| macOS Intel（2020 年以前） | [`ArchAI Studio-1.1.2-x64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg) |
-| Windows x64（绝大多数电脑） | [`ArchAI Studio Setup 1.1.2-x64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-x64.exe) |
-| Windows arm64（骁龙 X 等） | [`ArchAI Studio Setup 1.1.2-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-arm64.exe) |
-| Windows x64 免安装 | [`ArchAI Studio-1.1.2-win-x64.zip`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-win-x64.zip) |
+| 平台                        | 文件                                                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| macOS Apple 芯片（M1–M4）   | [`ArchAI Studio-1.1.2-arm64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-arm64.dmg)                 |
+| macOS Intel（2020 年以前）  | [`ArchAI Studio-1.1.2-x64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg)                     |
+| Windows x64（绝大多数电脑） | [`ArchAI Studio Setup 1.1.2-x64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-x64.exe)     |
+| Windows arm64（骁龙 X 等）  | [`ArchAI Studio Setup 1.1.2-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-arm64.exe) |
+| Windows x64 免安装          | [`ArchAI Studio-1.1.2-win-x64.zip`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-win-x64.zip)             |
 
 包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
 
@@ -55,15 +55,29 @@ npm test      # 252 项
 
 ![任务书](docs/screenshots/02-brief.png)
 
+### 场地：项目级模型，不是一张受限画板
+
+侧栏「设计工具 → 场地」是项目级无限画布，不参与八阶段完成度。场地存的是米制世界坐标：不规则边界、内洞、出图范围、指北针，分区 / 体块 / 结构以后共用这一份 `Site`，不再每层各画一个矩形。
+
+拖空白平移、滚轮缩放、拖蓝点改边界、双击边线插点；选中顶点可在右栏输入精确 X/Y。世界 **Y 轴向上**，原点由项目自己定义。虚线是出图范围：没显式保存过就按边界自动外扩 10 m，拖点时跟着走；保存后写入 `sites` 表并递增 revision。面积、周长和默认图框都由 `@archai/core` 的纯函数算，后端落库口径为准。
+
+底图已支持 PNG / JPG / WebP / DXF：栅格图按图层显示/隐藏、锁定、改透明度，解锁后可点两个已知点配准（比例 + 可选方位角）；DXF 先读单位、CAD 图层与实体，再按图层显隐，指北针也能直接改北向角。DXF 在服务端解析，完整几何存独立 gzip 资产（`site_layer_assets`），`sites.layers` 只留 `assetId`、校验和与图层级包围盒；前端只加载当前可见图层的几何，切到隐藏图层不会拉整份 DXF。PDF / SVG 导入、地形 TIN、识图候选仍在 S1.1–S3，界面里明确标成未支持。
+
+![场地底图与 DXF](docs/screenshots/17-site-dxf.png)
+
+![场地资产按需加载](docs/screenshots/21-site-asset.png)
+
+![场地底图与配准](docs/screenshots/16-site-basemap.png)
+
 ### 分区：先定结构，再谈造型
 
-按真实尺寸排布，拖得动、改得了尺寸，导出 SVG 继续在 CAD / Illustrator 里画。铺满、不重叠、入口朝街，都是算法保证的。
+按真实尺寸排布，拖得动、改得了尺寸，支持多选整体拖动、六向对齐与复制阵列，导出 SVG 继续在 CAD / Illustrator 里画。铺满、不重叠、入口朝街，都是算法保证的。
 
 ![分区](docs/screenshots/03-zoning.png)
 
 ### 体块：从平面抬起立体，量得出来
 
-分区抬成米制体块，改层数、层高、逐层退台。左上角是等距轴测，右边是基底面积、估算建筑面积、容积率、最高点——**这些数字都在 OBJ 里量得出来**，不是画上去的。
+分区抬成米制体块，改层数、层高、逐层退台。体块页是可旋转、可缩放的 3D 场景，点体块能读占地、层数、总高，也能切轴测 / 顶视 / 南立面；右边是基底面积、估算建筑面积、容积率、最高点——**这些数字都在 OBJ 里量得出来**，不是画上去的。保存会递增修订号，越界字段会被后端夹紧并明确提示。
 
 ![体块](docs/screenshots/04-massing.png)
 
@@ -87,20 +101,22 @@ OBJ 的约定：原点在基地西南角，`+x` 向东、`+z` 向北、`+y` 向�
 
 ## 八个阶段
 
-阶段定义只有一份（`server/src/stages.mjs`），前端导航和进度都从这里读，不会出现序号对不上的情况。
+阶段定义只有一份（`packages/core/src/stages.ts`），前端导航、后端 `/meta` 与进度判定都从这里读，不会出现序号对不上的情况。
 
-| # | 阶段 | 做什么 | 产出 |
-|---|---|---|---|
-| 1 | 任务书 | 项目名、设计任务、基地尺寸/面积/临街面、红线；可上传图片 / PDF / 文档作附件 | 存库 + 附件按原始字节落盘 |
-| 2 | 案例 | 贴链接抓取，或手动录入；自动提取正文与候选图 | 案例条目 + 图片（按图组归类） |
-| 3 | 辩论 | 提一个想推进的方向，四个维度同时给支持与反对 | 多轮对话 + 收敛结论 + 置信度 |
-| 4 | 分区 | 按基地条件生成功能分区，可拖动、可改尺寸 | 分区方案 + SVG（红线/网格/指北针/比例尺） |
-| 5 | 体块 | 分区 → 米制体块，改层数层高与退台 | 等距轴测 + OBJ + 参数化规则 + 指标统计 |
-| 6 | 风格 | 六维语义打分，确认主调 | 分数 + 雷达图 + 倾向结论 + 每条依据 |
-| 7 | 思维链 | 回看整条推导，补笔记，导出 Markdown | 带时间戳的条目流 |
-| 8 | 素材 | 登记要复用的模型、图纸、参考 | 素材清单 |
+| #   | 阶段   | 做什么                                                                      | 产出                                      |
+| --- | ------ | --------------------------------------------------------------------------- | ----------------------------------------- |
+| 1   | 任务书 | 项目名、设计任务、基地尺寸/面积/临街面、红线；可上传图片 / PDF / 文档作附件 | 存库 + 附件按原始字节落盘                 |
+| 2   | 案例   | 贴链接抓取，或手动录入；自动提取正文与候选图                                | 案例条目 + 图片（按图组归类）             |
+| 3   | 辩论   | 提一个想推进的方向，四个维度同时给支持与反对                                | 多轮对话 + 收敛结论 + 置信度              |
+| 4   | 分区   | 按基地条件生成功能分区，可拖动、可改尺寸                                    | 分区方案 + SVG（红线/网格/指北针/比例尺） |
+| 5   | 体块   | 分区 → 米制体块，改层数层高与退台                                           | 等距轴测 + OBJ + 参数化规则 + 指标统计    |
+| 6   | 风格   | 六维语义打分，确认主调                                                      | 分数 + 雷达图 + 倾向结论 + 每条依据       |
+| 7   | 思维链 | 回看整条推导，补笔记，导出 Markdown                                         | 带时间戳的条目流                          |
+| 8   | 素材   | 登记要复用的模型、图纸、参考                                                | 素材清单                                  |
 
 任意阶段都能调出**备忘录**抽屉（⌘↵ 记一条，⇧⌘↵ 让 AI 结合备忘回答），数据按项目隔离。
+
+八阶段之外还有一个**项目级设计工具**：场地。它不改变阶段序号，也不参与完成度，只提供分区 / 体块 / 结构共用的边界、图框、底图与地形容器。
 
 ---
 
@@ -108,12 +124,12 @@ OBJ 的约定：原点在基地西南角，`+x` 向东、`+z` 向北、`+y` 向�
 
 体块页上就有点：**DXF（CAD）** 和 **IFC（BIM）**。装完就能用，不需要 Python。
 
-| 格式 | 怎么来的 | 带什么语义 | 谁读得懂 |
-|---|---|---|---|
-| **OBJ**（逐层 / 包络） | `massing.mjs` | 米制坐标、楼层线 | SketchUp、Rhino、Blender |
-| **DXF** R2000 / 3DFACE | `services/dxf.mjs` | 三图层：MASS / SLAB / SITE | AutoCAD、中望、浩辰 |
-| **IFC4** 子集 | `services/ifc.mjs` | 楼层 + `Pset_Archai` | Revit、ArchiCAD、BricsCAD |
-| **.3dm** | `bridge/` + `rhino3dm` | `UserString` | Rhino（可选，要 Python） |
+| 格式                   | 怎么来的               | 带什么语义                 | 谁读得懂                  |
+| ---------------------- | ---------------------- | -------------------------- | ------------------------- |
+| **OBJ**（逐层 / 包络） | `massing.mjs`          | 米制坐标、楼层线           | SketchUp、Rhino、Blender  |
+| **DXF** R2000 / 3DFACE | `services/dxf.mjs`     | 三图层：MASS / SLAB / SITE | AutoCAD、中望、浩辰       |
+| **IFC4** 子集          | `services/ifc.mjs`     | 楼层 + `Pset_Archai`       | Revit、ArchiCAD、BricsCAD |
+| **.3dm**               | `bridge/` + `rhino3dm` | `UserString`               | Rhino（可选，要 Python）  |
 
 单位一律毫米（DXF）或米（IFC/OBJ），Z 轴向上，原点在基地西南角 —— **导进任何软件量出来的尺寸都和界面里显示的一致**。
 
@@ -135,11 +151,11 @@ PYTHONPATH=bridge .venv/bin/python bridge/selfcheck.py 3
 
 体块页下半部分。给体块套一层表皮，**三种手法，参数都可调**。
 
-| 风格 | 做什么 | 参数重点 |
-|---|---|---|
-| **竖向鳍片** `fin` | 一面墙排竖向鳍片，外挑按波形变化 | `wdir` 波纹方向、`sp` 间距、`dmax` 最大外挑 |
-| **挑檐** `eave` | 墙垂直，只在顶部挑出一圈檐并反翘 | `eaveZ` 檐口起始高度、`eaveOut` 挑出量、`lip` 反翘 |
-| **横向百叶** `louver` | 横向分带，适合遮阳 | `sp` 带高、`dmax` 出挑 |
+| 风格                  | 做什么                           | 参数重点                                           |
+| --------------------- | -------------------------------- | -------------------------------------------------- |
+| **竖向鳍片** `fin`    | 一面墙排竖向鳍片，外挑按波形变化 | `wdir` 波纹方向、`sp` 间距、`dmax` 最大外挑        |
+| **挑檐** `eave`       | 墙垂直，只在顶部挑出一圈檐并反翘 | `eaveZ` 檐口起始高度、`eaveOut` 挑出量、`lip` 反翘 |
+| **横向百叶** `louver` | 横向分带，适合遮阳               | `sp` 带高、`dmax` 出挑                             |
 
 ### 一条关键设计：波纹用世界坐标
 
@@ -173,25 +189,25 @@ s = x·cos(wdir) + y·sin(wdir)      ← 世界坐标，不是局部坐标
 
 证据分五档，只有前两档能当事实说：
 
-| 档位 | 含义 |
-|---|---|
-| `PROVIDED` | 人给的 |
-| `VERIFIED` | 核实过 |
+| 档位       | 含义     |
+| ---------- | -------- |
+| `PROVIDED` | 人给的   |
+| `VERIFIED` | 核实过   |
 | `INFERRED` | 推出来的 |
-| `ASSUMED` | 假设 |
-| `PROPOSED` | 提议 |
+| `ASSUMED`  | 假设     |
+| `PROPOSED` | 提议     |
 
 ---
 
 ## 运行配置
 
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `ARCHAI_HOST` | `127.0.0.1` | 改成 `0.0.0.0` 可局域网访问，启动时会打印警告 |
-| `ARCHAI_PORT` | `4399` | 端口 |
-| `ARCHAI_DATA_DIR` | `server/data` | 数据根目录（库、上传、缓存、备份都在里面） |
-| `ARCHAI_DB` | `<data>/archai.sqlite` | 单独指定库文件 |
-| `ARCHAI_SETTINGS` | `<data>/settings.json` | 单独指定设置文件 |
+| 变量              | 默认                   | 说明                                          |
+| ----------------- | ---------------------- | --------------------------------------------- |
+| `ARCHAI_HOST`     | `127.0.0.1`            | 改成 `0.0.0.0` 可局域网访问，启动时会打印警告 |
+| `ARCHAI_PORT`     | `4399`                 | 端口                                          |
+| `ARCHAI_DATA_DIR` | `server/data`          | 数据根目录（库、上传、缓存、备份都在里面）    |
+| `ARCHAI_DB`       | `<data>/archai.sqlite` | 单独指定库文件                                |
+| `ARCHAI_SETTINGS` | `<data>/settings.json` | 单独指定设置文件                              |
 
 AI 有四种来源：
 
@@ -226,12 +242,12 @@ AI 有四种来源：
 
 ## 技术栈
 
-| 层 | 用什么 |
-|---|---|
+| 层   | 用什么                                                                     |
+| ---- | -------------------------------------------------------------------------- |
 | 后端 | Node ≥ 22 原生 `node:http` + `node:sqlite` + `node:test`，**零第三方依赖** |
-| 前端 | 原生 ES 模块 + 手写 CSS，零框架、零构建 |
-| 桌面 | Electron 壳内置本地服务，dmg / exe |
-| 桥接 | Python 3.13+ / `bridge/`，独立环境，不进主包依赖 |
+| 前端 | 原生 ES 模块 + 手写 CSS，零框架、零构建                                    |
+| 桌面 | Electron 壳内置本地服务，dmg / exe                                         |
+| 桥接 | Python 3.13+ / `bridge/`，独立环境，不进主包依赖                           |
 
 服务端 11,069 行、前端 4,019 行、31 个测试文件。
 

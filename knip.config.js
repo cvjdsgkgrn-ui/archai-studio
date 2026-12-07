@@ -21,5 +21,9 @@ export default {
     'lint-staged',
     // 声明在 packages/api，但 tests/api/ 直接从根 workspace 借用
     'better-sqlite3',
+    // 根目录的 vitest.web.config.ts 与 web 的 vite.config.ts 共用；
+    // 包声明在 packages/web，根配置通过 workspace 提升解析。
+    '@vitejs/plugin-react',
+    'jsdom',
   ],
 };

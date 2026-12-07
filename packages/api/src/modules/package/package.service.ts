@@ -5,7 +5,7 @@
 //   2. **安全拉链（VACUUM INTO）而不是复制文件**：WAL 下最新改动还在 -wal 里。
 import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -38,6 +38,7 @@ export interface BackupResult {
   name: string;
   notes: string[];
   uploadCount: number;
+  siteAssetCount: number;
   dbBytes: number;
 }
 
@@ -69,6 +70,40 @@ function safeBase(name: string): string {
     .trim()
     .slice(0, 60);
   return cleaned || 'project';
+}
+
+/** 收集目录里的普通文件，跳过符号链接，避免备份把仓库外的东西带出去。 */
+function collectDirectory(
+  dir: string,
+  prefix: string,
+  depth = 0,
+): { files: ZipFile[]; count: number } {
+  if (depth > 4 || !existsSync(dir)) return { files: [], count: 0 };
+  const files: ZipFile[] = [];
+  let count = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const nested = collectDirectory(full, `${prefix}/${entry.name}`, depth + 1);
+      files.push(...nested.files);
+      count += nested.count;
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    try {
+      files.push({ name: `${prefix}/${entry.name}`, data: readFileSync(full) });
+      count += 1;
+    } catch {
+      // 单个损坏/占用文件不能把整份备份拖死；缺件由上层 README 计数说明。
+    }
+  }
+  return { files, count };
+}
+
+function fileExtension(name: string): string {
+  const ext = path.extname(String(name ?? '')).toLowerCase();
+  return /^\.(png|jpg|jpeg|webp|pdf|gif|dxf)$/.test(ext) ? ext : '.bin';
 }
 
 @Injectable()
@@ -119,6 +154,13 @@ export class PackageService {
         // uploads 不存在不是错误：新装的应用还没传过文件
       }
 
+      // 独立底图资产不经过 uploads；漏掉它会让恢复后的场地只剩指针，几何全丢。
+      const siteAssets = collectDirectory(
+        path.join(this.config.dataDir, 'site-assets'),
+        'site-assets',
+      );
+      files.push(...siteAssets.files);
+
       const sha = createHash('sha256').update(Buffer.from(dbBytes)).digest('hex');
       const generatedAt = new Date().toISOString();
       files.unshift({
@@ -131,13 +173,15 @@ export class PackageService {
           `- 数据库：archai.sqlite（${(dbBytes.length / 1024).toFixed(0)} KB）`,
           `- 数据库 SHA256：${sha}`,
           `- 附件：${uploadCount} 个`,
+          `- 底图资产：${siteAssets.count} 个`,
           '',
           '## 恢复',
           '',
           '1. 退出应用。',
           '2. 把 archai.sqlite 覆盖到数据目录。',
           '3. 把 uploads/ 整个覆盖到数据目录下的 uploads/。',
-          `4. 当前数据目录：${this.config.dataDir}`,
+          '4. 把 site-assets/ 整个覆盖到数据目录下的 site-assets/。',
+          `5. 当前数据目录：${this.config.dataDir}`,
           '',
           '## 包里没有的东西',
           '',
@@ -149,12 +193,14 @@ export class PackageService {
 
       notes.push('不含 API Key 与账号令牌');
       notes.push(`含 ${uploadCount} 个附件`);
+      notes.push(`含 ${siteAssets.count} 个底图资产`);
 
       return {
         zip: buildZip(files),
         name: `archai-backup-${generatedAt.replace(/[:.]/g, '-').slice(0, 19)}.zip`,
         notes,
         uploadCount,
+        siteAssetCount: siteAssets.count,
         dbBytes: dbBytes.length,
       };
     } finally {
@@ -166,10 +212,94 @@ export class PackageService {
   packageProject(projectId: number): PackageResult {
     const project = this.db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get();
     if (!project) throw notFound('项目不存在');
+    const siteRow = this.db
+      .select()
+      .from(schema.sites)
+      .where(eq(schema.sites.project_id, projectId))
+      .get();
+    const attachmentRows = this.db
+      .select()
+      .from(schema.attachments)
+      .where(eq(schema.attachments.project_id, projectId))
+      .all();
+    const attachmentById = new Map(attachmentRows.map((row) => [Number(row.id), row]));
 
     const files: ZipFile[] = [];
     const missing: string[] = [];
     const rows: string[][] = [['文件', '内容', '口径']];
+
+    // 场地与底图是设计成果的输入证据；没有它，成果包只剩一个悬空的分区/体块。
+    if (siteRow) {
+      const layersRaw = JSON.parse(String(siteRow.layers ?? '[]')) as unknown;
+      const layers = Array.isArray(layersRaw)
+        ? layersRaw.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        : [];
+      const packagedLayers: Record<string, unknown>[] = [];
+      for (const [index, layer] of layers.entries()) {
+        const layerId = String(layer.id ?? `layer-${index + 1}`);
+        const copy: Record<string, unknown> = { ...layer };
+        const attachmentId = Number(layer.attachmentId ?? 0);
+        const renderAttachmentId = Number(layer.renderAttachmentId ?? 0);
+        const assetId = typeof layer.assetId === 'string' ? layer.assetId : '';
+        const source = attachmentById.get(attachmentId);
+        const render = attachmentById.get(renderAttachmentId);
+        const sourceName = source?.file ? `site/files/${layerId}-source${fileExtension(String(source.name ?? ''))}` : '';
+        const renderName = render?.file ? `site/files/${layerId}-page-${Number(layer.page ?? 1)}${fileExtension(String(render.name ?? ''))}` : '';
+        if (source?.file) {
+          try {
+            files.push({ name: sourceName, data: readFileSync(String(source.file)) });
+            copy.sourceFile = sourceName;
+            rows.push([sourceName, '底图原文件', `附件 #${attachmentId}，随项目归档`]);
+          } catch {
+            missing.push(`底图原文件（图层 ${layerId}）`);
+          }
+        }
+        if (render?.file && renderAttachmentId !== attachmentId) {
+          try {
+            files.push({ name: renderName, data: readFileSync(String(render.file)) });
+            copy.renderFile = renderName;
+            rows.push([renderName, 'PDF 当前页渲染图', `附件 #${renderAttachmentId}`]);
+          } catch {
+            missing.push(`PDF 当前页渲染图（图层 ${layerId}）`);
+          }
+        }
+        if (assetId) {
+          const assetFile = path.join(this.config.dataDir, 'site-assets', String(projectId), `${assetId}.json.gz`);
+          const assetName = `site/assets/${layerId}.json.gz`;
+          if (existsSync(assetFile)) {
+            try {
+              files.push({ name: assetName, data: readFileSync(assetFile) });
+              copy.assetFile = assetName;
+              rows.push([assetName, 'DXF 几何资产', `gzip JSON；assetId ${assetId}`]);
+            } catch {
+              missing.push(`DXF 几何资产（图层 ${layerId}）`);
+            }
+          } else {
+            missing.push(`DXF 几何资产（图层 ${layerId}）`);
+          }
+        }
+        packagedLayers.push(copy);
+      }
+
+      const siteJson = {
+        name: siteRow.name,
+        boundary: JSON.parse(String(siteRow.boundary ?? '[]')),
+        holes: JSON.parse(String(siteRow.holes ?? '[]')),
+        origin: JSON.parse(String(siteRow.origin ?? '{"x":0,"y":0}')),
+        north_angle: siteRow.north_angle,
+        crs: siteRow.crs,
+        extent: siteRow.extent ? JSON.parse(String(siteRow.extent)) : null,
+        layers: packagedLayers,
+        terrain: siteRow.terrain ? JSON.parse(String(siteRow.terrain)) : null,
+        settings: JSON.parse(String(siteRow.settings ?? '{}')),
+        revision: siteRow.revision,
+      };
+      files.push({ name: 'site/site.json', data: JSON.stringify(siteJson, null, 2) });
+      rows.push(['site/site.json', '场地与底图索引', `边界、图层、配准、地形；引用 site/files 与 site/assets`]);
+      if (!layers.length) missing.push('底图（先在第 1 步导入总平面）');
+    } else {
+      missing.push('场地模型');
+    }
 
     const zoning = this.zoning.list(projectId)[0];
     if (zoning) {
@@ -277,6 +407,14 @@ export class PackageService {
     if (style) {
       metrics.push(['风格倾向', style.leading.join('、') || '中性', '文本证据评分，非定论']);
     }
+    if (siteRow) {
+      const layerCount = (JSON.parse(String(siteRow.layers ?? '[]')) as unknown[]).length;
+      metrics.push(['底图图层', String(layerCount), '场地工作台当前保存的图层数']);
+      const pdfPages = (JSON.parse(String(siteRow.layers ?? '[]')) as { kind?: string; pageCount?: number }[])
+        .filter((layer) => layer.kind === 'pdf')
+        .reduce((sum, layer) => sum + (Number(layer.pageCount) || 0), 0);
+      if (pdfPages) metrics.push(['PDF 页数', String(pdfPages), '已导入 PDF 的总页数']);
+    }
     // BOM 让 Excel 直接认出 UTF-8，不然中文全变乱码
     files.push({
       name: 'indicators.csv',
@@ -304,6 +442,7 @@ export class PackageService {
       '## 使用说明',
       '',
       '- OBJ 可直接导入 SketchUp / Rhino / Blender，量出来就是真实尺寸。',
+      '- site/site.json 是场地与底图索引；site/files 存原始底图/PDF 页渲染图，site/assets 存 gzip DXF 几何。',
       '- 若后续改了分区或体块，重新导出即可，本包不参与版本管理。',
       '',
     ].join('\n');
