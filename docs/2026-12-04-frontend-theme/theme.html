@@ -1,0 +1,1545 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ArchAI Studio · 主题原型</title>
+    <style>
+      :root {
+        --rail: #0b1220;
+        --rail-2: #111b2e;
+        --canvas: #f3f5f8;
+        --surface: #ffffff;
+        --surface-2: #f8fafc;
+        --ink: #111827;
+        --muted: #667085;
+        --faint: #98a2b3;
+        --line: #e4e7ec;
+        --line-strong: #d0d5dd;
+        --accent: #2563eb;
+        --accent-strong: #1d4ed8;
+        --accent-soft: #dbeafe;
+        --success: #059669;
+        --success-soft: #ecfdf5;
+        --warning: #d97706;
+        --warning-soft: #fffbeb;
+        --danger: #dc2626;
+        --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px rgba(16, 24, 40, 0.04);
+        --radius: 12px;
+        --font:
+          Inter, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system,
+          sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--canvas);
+        font-family: var(--font);
+        font-size: 14px;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+      svg {
+        display: block;
+      }
+      .num {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .app {
+        display: grid;
+        grid-template-columns: 72px 232px minmax(0, 1fr) 304px;
+        min-height: 100vh;
+      }
+
+      /* Left rail */
+      .rail {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        padding: 16px 10px;
+        color: #94a3b8;
+        background: var(--rail);
+      }
+      .brand-mark {
+        width: 40px;
+        height: 40px;
+        display: grid;
+        place-items: center;
+        margin-bottom: 18px;
+        border-radius: 12px;
+        color: white;
+        background: linear-gradient(145deg, #3b82f6, #1d4ed8);
+        box-shadow: 0 8px 20px rgba(37, 99, 235, 0.28);
+      }
+      .rail-btn {
+        width: 44px;
+        height: 44px;
+        display: grid;
+        place-items: center;
+        border: 0;
+        border-radius: 10px;
+        color: #94a3b8;
+        background: transparent;
+        transition: 0.16s ease;
+      }
+      .rail-btn:hover {
+        color: #e2e8f0;
+        background: rgba(255, 255, 255, 0.06);
+      }
+      .rail-btn.active {
+        color: #fff;
+        background: rgba(59, 130, 246, 0.18);
+        box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.22);
+      }
+      .rail-spacer {
+        flex: 1;
+      }
+      .avatar {
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        color: #cbd5e1;
+        background: #1e293b;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      /* Project sidebar */
+      .sidebar {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        border-right: 1px solid var(--line);
+        background: var(--surface);
+      }
+      .project-switch {
+        padding: 18px 16px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .eyebrow {
+        color: var(--faint);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      .project-button {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 8px;
+        padding: 10px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        color: var(--ink);
+        background: var(--surface-2);
+        text-align: left;
+      }
+      .project-button:hover {
+        border-color: var(--line-strong);
+      }
+      .project-icon {
+        width: 30px;
+        height: 30px;
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        border-radius: 8px;
+        color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .project-meta {
+        min-width: 0;
+        flex: 1;
+      }
+      .project-name {
+        overflow: hidden;
+        font-weight: 650;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .project-sub {
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .stage-nav {
+        flex: 1;
+        overflow: auto;
+        padding: 18px 10px;
+      }
+      .stage-nav .eyebrow {
+        padding: 0 8px;
+      }
+      .stage-list {
+        display: grid;
+        gap: 4px;
+        margin-top: 10px;
+      }
+      .stage-item {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 24px minmax(0, 1fr) 16px;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 8px;
+        border: 0;
+        border-radius: 8px;
+        color: var(--muted);
+        background: transparent;
+        text-align: left;
+        transition: 0.16s ease;
+      }
+      .stage-item:hover {
+        color: var(--ink);
+        background: var(--surface-2);
+      }
+      .stage-item.active {
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+      }
+      .stage-index {
+        color: var(--faint);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+      .stage-item.active .stage-index {
+        color: var(--accent);
+      }
+      .stage-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 550;
+      }
+      .stage-dot {
+        width: 7px;
+        height: 7px;
+        justify-self: center;
+        border-radius: 50%;
+        background: var(--success);
+      }
+      .stage-dot.empty {
+        background: #e4e7ec;
+      }
+      .sidebar-foot {
+        padding: 14px 16px;
+        border-top: 1px solid var(--line);
+      }
+      .progress-row {
+        display: flex;
+        justify-content: space-between;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .progress {
+        height: 5px;
+        margin-top: 8px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: #eef2f6;
+      }
+      .progress > span {
+        display: block;
+        width: 62.5%;
+        height: 100%;
+        border-radius: inherit;
+        background: var(--accent);
+      }
+
+      /* Main */
+      .main {
+        min-width: 0;
+      }
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        height: 60px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 0 24px;
+        border-bottom: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.92);
+        backdrop-filter: blur(12px);
+      }
+      .breadcrumb {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .breadcrumb strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .topbar-spacer {
+        flex: 1;
+      }
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        color: var(--muted);
+        background: var(--surface);
+        font-size: 11px;
+      }
+      .status-pill i {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--success);
+      }
+      .icon-btn {
+        width: 32px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--muted);
+        background: var(--surface);
+      }
+      .icon-btn:hover {
+        color: var(--ink);
+        border-color: var(--line-strong);
+      }
+
+      .content {
+        padding: 26px 24px 32px;
+      }
+      .page-head {
+        display: flex;
+        align-items: flex-start;
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+      .page-title {
+        margin: 0;
+        font-size: 26px;
+        line-height: 1.2;
+        letter-spacing: -0.03em;
+      }
+      .page-desc {
+        max-width: 680px;
+        margin: 8px 0 0;
+        color: var(--muted);
+        line-height: 1.65;
+      }
+      .page-actions {
+        display: flex;
+        gap: 8px;
+        margin-left: auto;
+      }
+      .btn {
+        height: 36px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        padding: 0 13px;
+        border: 1px solid var(--line-strong);
+        border-radius: 9px;
+        color: var(--ink);
+        background: var(--surface);
+        font-weight: 600;
+        font-size: 12px;
+        transition: 0.16s ease;
+      }
+      .btn:hover {
+        background: var(--surface-2);
+      }
+      .btn.primary {
+        color: #fff;
+        border-color: var(--accent);
+        background: var(--accent);
+        box-shadow: 0 4px 10px rgba(37, 99, 235, 0.16);
+      }
+      .btn.primary:hover {
+        background: var(--accent-strong);
+      }
+      .btn.ghost {
+        border-color: transparent;
+        color: var(--muted);
+        background: transparent;
+      }
+      .btn.ghost:hover {
+        color: var(--ink);
+        background: var(--surface-2);
+      }
+
+      .metric-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .metric {
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+      .metric-label {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .metric-value {
+        margin-top: 7px;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+      .metric-value small {
+        margin-left: 3px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0;
+      }
+      .metric-foot {
+        margin-top: 5px;
+        color: var(--faint);
+        font-size: 10px;
+      }
+
+      .workspace {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+      .workspace-bar {
+        min-height: 52px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      .segmented {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 9px;
+        background: #f1f5f9;
+      }
+      .segmented button {
+        height: 28px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: 7px;
+        color: var(--muted);
+        background: transparent;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .segmented button.active {
+        color: var(--ink);
+        background: var(--surface);
+        box-shadow: 0 1px 3px rgba(16, 24, 40, 0.1);
+      }
+      .toolbar-spacer {
+        flex: 1;
+      }
+      .canvas-wrap {
+        position: relative;
+        min-height: 470px;
+        background: #f8fafc;
+      }
+      .canvas-wrap::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: radial-gradient(#dfe5ee 1px, transparent 1px);
+        background-size: 22px 22px;
+        opacity: 0.55;
+      }
+      .plan-svg {
+        position: relative;
+        width: 100%;
+        height: 470px;
+      }
+      .zone {
+        cursor: pointer;
+        transition: 0.14s ease;
+      }
+      .zone:hover {
+        filter: brightness(0.98);
+      }
+      .zone.selected > rect {
+        stroke: var(--accent);
+        stroke-width: 3;
+      }
+      .canvas-badge {
+        position: absolute;
+        top: 14px;
+        left: 14px;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--muted);
+        background: rgba(255, 255, 255, 0.94);
+        box-shadow: var(--shadow);
+        font-size: 11px;
+      }
+      .canvas-tools {
+        position: absolute;
+        right: 14px;
+        bottom: 14px;
+        display: flex;
+        gap: 4px;
+        padding: 4px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.96);
+        box-shadow: var(--shadow);
+      }
+      .canvas-tools button {
+        width: 30px;
+        height: 30px;
+        display: grid;
+        place-items: center;
+        border: 0;
+        border-radius: 6px;
+        color: var(--muted);
+        background: transparent;
+      }
+      .canvas-tools button:hover {
+        color: var(--ink);
+        background: var(--surface-2);
+      }
+      .workspace-status {
+        min-height: 38px;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 0 14px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        background: var(--surface);
+        font-size: 10px;
+      }
+      .workspace-status .ok {
+        color: var(--success);
+        font-weight: 650;
+      }
+
+      .placeholder-stage {
+        min-height: 470px;
+        display: grid;
+        place-items: center;
+        padding: 32px;
+        text-align: center;
+        background: linear-gradient(180deg, #fff, #f8fafc);
+      }
+      .placeholder-stage .big-icon {
+        width: 64px;
+        height: 64px;
+        display: grid;
+        place-items: center;
+        margin: 0 auto 16px;
+        border-radius: 18px;
+        color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .placeholder-stage h3 {
+        margin: 0 0 8px;
+        font-size: 18px;
+      }
+      .placeholder-stage p {
+        max-width: 420px;
+        margin: 0;
+        color: var(--muted);
+        line-height: 1.7;
+      }
+
+      /* Inspector */
+      .inspector {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        overflow: auto;
+        border-left: 1px solid var(--line);
+        background: var(--surface);
+      }
+      .inspector-tabs {
+        height: 60px;
+        display: flex;
+        align-items: stretch;
+        gap: 20px;
+        padding: 0 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .inspector-tabs button {
+        position: relative;
+        border: 0;
+        color: var(--muted);
+        background: transparent;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .inspector-tabs button.active {
+        color: var(--ink);
+      }
+      .inspector-tabs button.active::after {
+        content: '';
+        position: absolute;
+        right: 0;
+        bottom: -1px;
+        left: 0;
+        height: 2px;
+        border-radius: 2px;
+        background: var(--accent);
+      }
+      .inspector-section {
+        padding: 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .section-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 14px;
+      }
+      .section-title h3 {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        padding: 0 7px;
+        border-radius: 6px;
+        color: var(--accent-strong);
+        background: var(--accent-soft);
+        font-size: 10px;
+        font-weight: 650;
+      }
+      .field {
+        display: grid;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .field label {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .field input,
+      .field select {
+        width: 100%;
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 8px;
+        color: var(--ink);
+        background: var(--surface);
+        outline: none;
+      }
+      .field input:focus,
+      .field select:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+      }
+      .field-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .data-list {
+        display: grid;
+        gap: 10px;
+      }
+      .data-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .data-row strong {
+        color: var(--ink);
+        font-weight: 650;
+      }
+      .notice {
+        display: flex;
+        gap: 9px;
+        padding: 11px;
+        border: 1px solid #bfdbfe;
+        border-radius: 9px;
+        color: #1e40af;
+        background: #eff6ff;
+        font-size: 11px;
+        line-height: 1.55;
+      }
+      .notice.warn {
+        color: #92400e;
+        border-color: #fde68a;
+        background: var(--warning-soft);
+      }
+      .check-list {
+        display: grid;
+        gap: 9px;
+      }
+      .check-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .check-item i {
+        width: 16px;
+        height: 16px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        color: var(--success);
+        background: var(--success-soft);
+        font-style: normal;
+        font-size: 10px;
+      }
+
+      .toast {
+        position: fixed;
+        right: 22px;
+        bottom: 22px;
+        z-index: 20;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        max-width: 360px;
+        padding: 12px 14px;
+        border: 1px solid #bbf7d0;
+        border-radius: 10px;
+        color: #166534;
+        background: #f0fdf4;
+        box-shadow: 0 12px 32px rgba(16, 24, 40, 0.14);
+        font-size: 12px;
+        opacity: 0;
+        transform: translateY(8px);
+        pointer-events: none;
+        transition: 0.2s ease;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      @media (max-width: 1240px) {
+        .app {
+          grid-template-columns: 68px 210px minmax(0, 1fr) 280px;
+        }
+        .metric-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 1020px) {
+        .app {
+          grid-template-columns: 68px 210px minmax(0, 1fr);
+        }
+        .inspector {
+          display: none;
+        }
+      }
+      @media (max-width: 760px) {
+        .app {
+          grid-template-columns: 56px minmax(0, 1fr);
+        }
+        .rail {
+          padding-inline: 6px;
+        }
+        .sidebar {
+          display: none;
+        }
+        .topbar {
+          padding-inline: 14px;
+        }
+        .content {
+          padding: 18px 14px 24px;
+        }
+        .page-head {
+          flex-direction: column;
+        }
+        .page-actions {
+          margin-left: 0;
+        }
+        .metric-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+        .canvas-wrap,
+        .plan-svg {
+          min-height: 380px;
+          height: 380px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="rail" aria-label="主导航">
+        <div class="brand-mark" aria-label="ArchAI Studio">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M4 19V9l8-5 8 5v10"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M8 19v-6h8v6M4 19h16"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+        <button class="rail-btn active" type="button" aria-label="项目">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button class="rail-btn" type="button" aria-label="案例库">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4Z"
+              stroke="currentColor"
+              stroke-width="1.7"
+            />
+            <path
+              d="M8 4v13M11 8h5M11 12h5"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button class="rail-btn" type="button" aria-label="Agent">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            />
+            <path
+              d="m18 16 .8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8L18 16Z"
+              fill="currentColor"
+            />
+          </svg>
+        </button>
+        <div class="rail-spacer"></div>
+        <button class="rail-btn" type="button" aria-label="帮助">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7" />
+            <path
+              d="M9.8 9a2.3 2.3 0 1 1 3.4 2c-.8.4-1.2.9-1.2 1.8M12 16h.01"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <div class="avatar" title="本地用户">GA</div>
+      </aside>
+
+      <aside class="sidebar" aria-label="项目阶段">
+        <div class="project-switch">
+          <div class="eyebrow">当前项目</div>
+          <button class="project-button" type="button">
+            <span class="project-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M4 20V7l8-4 8 4v13M8 20v-6h8v6M4 20h16"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <span class="project-meta">
+              <span class="project-name">街角小剧场</span>
+              <span class="project-sub">P–01 · 本地项目</span>
+            </span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="m8 10 4 4 4-4"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+        <nav class="stage-nav">
+          <div class="eyebrow">设计流程</div>
+          <div class="stage-list" id="stageList">
+            <button class="stage-item" type="button" data-stage="brief">
+              <span class="stage-index">01</span><span class="stage-label">任务书</span
+              ><span class="stage-dot"></span>
+            </button>
+            <button class="stage-item" type="button" data-stage="cases">
+              <span class="stage-index">02</span><span class="stage-label">案例</span
+              ><span class="stage-dot"></span>
+            </button>
+            <button class="stage-item" type="button" data-stage="debate">
+              <span class="stage-index">03</span><span class="stage-label">辩论</span
+              ><span class="stage-dot"></span>
+            </button>
+            <button class="stage-item active" type="button" data-stage="zoning">
+              <span class="stage-index">04</span><span class="stage-label">分区</span
+              ><span class="stage-dot"></span>
+            </button>
+            <button class="stage-item" type="button" data-stage="massing">
+              <span class="stage-index">05</span><span class="stage-label">体块</span
+              ><span class="stage-dot"></span>
+            </button>
+            <button class="stage-item" type="button" data-stage="style">
+              <span class="stage-index">06</span><span class="stage-label">风格</span
+              ><span class="stage-dot empty"></span>
+            </button>
+            <button class="stage-item" type="button" data-stage="chain">
+              <span class="stage-index">07</span><span class="stage-label">思维链</span
+              ><span class="stage-dot"></span>
+            </button>
+            <button class="stage-item" type="button" data-stage="assets">
+              <span class="stage-index">08</span><span class="stage-label">素材</span
+              ><span class="stage-dot empty"></span>
+            </button>
+          </div>
+        </nav>
+        <div class="sidebar-foot">
+          <div class="progress-row"><span>阶段进度</span><span class="num">5 / 8</span></div>
+          <div class="progress"><span></span></div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="breadcrumb"><span>项目</span><span>/</span><strong>街角小剧场</strong></div>
+          <div class="topbar-spacer"></div>
+          <span class="status-pill"><i></i>本地服务已连接</span>
+          <button class="icon-btn" type="button" aria-label="更多操作">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.6" />
+              <circle cx="12" cy="12" r="1.6" />
+              <circle cx="19" cy="12" r="1.6" />
+            </svg>
+          </button>
+        </header>
+
+        <div class="content">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title" id="pageTitle">功能分区</h1>
+              <p class="page-desc" id="pageDesc">
+                先确认结构与流线，再进入体块。所有尺寸、面积与校验结果都来自确定性计算。
+              </p>
+            </div>
+            <div class="page-actions">
+              <button class="btn" type="button" id="exportBtn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M12 3v12m0 0 4-4m-4 4-4-4M5 15v5h14v-5"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                导出
+              </button>
+              <button class="btn primary" type="button" id="generateBtn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                生成方案
+              </button>
+            </div>
+          </div>
+
+          <section class="metric-grid" aria-label="关键指标">
+            <div class="metric">
+              <div class="metric-label">基地面积</div>
+              <div class="metric-value num">1,000<small>㎡</small></div>
+              <div class="metric-foot">40 × 25 m</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">功能面积</div>
+              <div class="metric-value num">955<small>㎡</small></div>
+              <div class="metric-foot">占基地 95.5%</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">分区数量</div>
+              <div class="metric-value num">6<small>个</small></div>
+              <div class="metric-foot">4 个建筑体量</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">几何校验</div>
+              <div class="metric-value num" style="color: var(--success)">
+                通过<small>0 冲突</small>
+              </div>
+              <div class="metric-foot">铺满 · 不重叠</div>
+            </div>
+          </section>
+
+          <section class="workspace" id="workspace">
+            <div class="workspace-bar">
+              <div class="segmented" aria-label="视图切换">
+                <button class="active" type="button" data-view="plan">平面</button>
+                <button type="button" data-view="flow">流线</button>
+                <button type="button" data-view="data">数据</button>
+              </div>
+              <div class="toolbar-spacer"></div>
+              <span class="status-pill"><i></i>第 3 版</span>
+              <button class="icon-btn" type="button" aria-label="适应画布">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            <div class="canvas-wrap" id="canvasWrap">
+              <div class="canvas-badge">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M4 20V5h16v15H4Z" stroke="currentColor" stroke-width="1.7" />
+                  <path
+                    d="M8 9h8M8 13h8M8 17h5"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                  />
+                </svg>
+                40 × 25 m · 比例 1:200
+              </div>
+              <svg
+                class="plan-svg"
+                viewBox="0 0 900 470"
+                role="img"
+                aria-label="街角小剧场功能分区平面图"
+              >
+                <defs>
+                  <pattern
+                    id="hatch"
+                    width="8"
+                    height="8"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(45)"
+                  >
+                    <line x1="0" y1="0" x2="0" y2="8" stroke="#cbd5e1" stroke-width="1" />
+                  </pattern>
+                </defs>
+                <!-- site -->
+                <rect
+                  x="120"
+                  y="70"
+                  width="660"
+                  height="330"
+                  rx="2"
+                  fill="#ffffff"
+                  stroke="#dc2626"
+                  stroke-width="2"
+                  stroke-dasharray="8 5"
+                />
+                <!-- zones -->
+                <g
+                  class="zone selected"
+                  data-zone="剧场"
+                  data-area="555"
+                  data-kind="建筑体量"
+                  data-floors="2"
+                >
+                  <rect
+                    x="120"
+                    y="70"
+                    width="360"
+                    height="330"
+                    fill="#dbeafe"
+                    stroke="#93c5fd"
+                    stroke-width="1.5"
+                  />
+                  <text
+                    x="300"
+                    y="225"
+                    text-anchor="middle"
+                    fill="#1e3a8a"
+                    font-size="20"
+                    font-weight="700"
+                  >
+                    剧场
+                  </text>
+                  <text x="300" y="250" text-anchor="middle" fill="#3b82f6" font-size="13">
+                    555 ㎡ · 2F
+                  </text>
+                </g>
+                <g
+                  class="zone"
+                  data-zone="黑匣子"
+                  data-area="139"
+                  data-kind="建筑体量"
+                  data-floors="1"
+                >
+                  <rect
+                    x="480"
+                    y="70"
+                    width="150"
+                    height="200"
+                    fill="#ede9fe"
+                    stroke="#c4b5fd"
+                    stroke-width="1.5"
+                  />
+                  <text
+                    x="555"
+                    y="165"
+                    text-anchor="middle"
+                    fill="#5b21b6"
+                    font-size="17"
+                    font-weight="700"
+                  >
+                    黑匣子
+                  </text>
+                  <text x="555" y="188" text-anchor="middle" fill="#8b5cf6" font-size="12">
+                    139 ㎡ · 1F
+                  </text>
+                </g>
+                <g
+                  class="zone"
+                  data-zone="排练"
+                  data-area="89"
+                  data-kind="建筑体量"
+                  data-floors="1"
+                >
+                  <rect
+                    x="630"
+                    y="70"
+                    width="150"
+                    height="200"
+                    fill="#ccfbf1"
+                    stroke="#5eead4"
+                    stroke-width="1.5"
+                  />
+                  <text
+                    x="705"
+                    y="165"
+                    text-anchor="middle"
+                    fill="#115e59"
+                    font-size="17"
+                    font-weight="700"
+                  >
+                    排练
+                  </text>
+                  <text x="705" y="188" text-anchor="middle" fill="#14b8a6" font-size="12">
+                    89 ㎡ · 1F
+                  </text>
+                </g>
+                <g
+                  class="zone"
+                  data-zone="咖啡"
+                  data-area="67"
+                  data-kind="配套服务"
+                  data-floors="1"
+                >
+                  <rect
+                    x="480"
+                    y="270"
+                    width="190"
+                    height="130"
+                    fill="#fef3c7"
+                    stroke="#fcd34d"
+                    stroke-width="1.5"
+                  />
+                  <text
+                    x="575"
+                    y="332"
+                    text-anchor="middle"
+                    fill="#92400e"
+                    font-size="17"
+                    font-weight="700"
+                  >
+                    咖啡
+                  </text>
+                  <text x="575" y="355" text-anchor="middle" fill="#d97706" font-size="12">
+                    67 ㎡ · 1F
+                  </text>
+                </g>
+                <g
+                  class="zone"
+                  data-zone="室外檐下广场"
+                  data-area="45"
+                  data-kind="室外空间"
+                  data-floors="0"
+                >
+                  <rect
+                    x="670"
+                    y="270"
+                    width="110"
+                    height="130"
+                    fill="#dcfce7"
+                    stroke="#86efac"
+                    stroke-width="1.5"
+                  />
+                  <text
+                    x="725"
+                    y="332"
+                    text-anchor="middle"
+                    fill="#166534"
+                    font-size="15"
+                    font-weight="700"
+                  >
+                    檐下广场
+                  </text>
+                  <text x="725" y="355" text-anchor="middle" fill="#16a34a" font-size="12">
+                    45 ㎡
+                  </text>
+                </g>
+                <g
+                  class="zone"
+                  data-zone="非机动车"
+                  data-area="60"
+                  data-kind="交通组织"
+                  data-floors="0"
+                >
+                  <rect x="120" y="400" width="300" height="0" fill="url(#hatch)" />
+                  <text x="270" y="430" text-anchor="middle" fill="#64748b" font-size="13">
+                    非机动车 · 60 ㎡
+                  </text>
+                </g>
+                <!-- north -->
+                <g transform="translate(820 105)">
+                  <path
+                    d="M0 28V0M0 0l-7 12M0 0l7 12"
+                    stroke="#111827"
+                    stroke-width="2"
+                    fill="none"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <text
+                    x="0"
+                    y="-8"
+                    text-anchor="middle"
+                    fill="#111827"
+                    font-size="12"
+                    font-weight="700"
+                  >
+                    N
+                  </text>
+                </g>
+                <!-- scale -->
+                <g transform="translate(120 455)" stroke="#64748b" stroke-width="1.5">
+                  <path d="M0 0v6M0 3h120M120 0v6" />
+                  <text
+                    x="60"
+                    y="-7"
+                    text-anchor="middle"
+                    fill="#64748b"
+                    stroke="none"
+                    font-size="11"
+                  >
+                    10 m
+                  </text>
+                </g>
+              </svg>
+              <div class="canvas-tools">
+                <button type="button" aria-label="缩小">−</button>
+                <button type="button" aria-label="放大">+</button>
+                <button type="button" aria-label="重置视图">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 11a8 8 0 1 1 2 6M4 11V5m0 6h6"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="placeholder-stage" id="placeholderStage" hidden>
+              <div>
+                <div class="big-icon">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 20V7l8-4 8 4v13M8 20v-6h8v6M4 20h16"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </div>
+                <h3 id="placeholderTitle">任务书</h3>
+                <p id="placeholderDesc">
+                  该阶段将沿用同一套主题、导航、表单与数据展示组件，这里只展示主题框架。
+                </p>
+              </div>
+            </div>
+
+            <div class="workspace-status">
+              <span class="ok">✓ 无重叠</span>
+              <span>✓ 铺满基地</span>
+              <span>入口朝南</span>
+              <span style="margin-left: auto"
+                >拖动分区移动 · 拖动角点改尺寸 · 方向键微调 0.5 m</span
+              >
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <aside class="inspector" aria-label="属性检查器">
+        <div class="inspector-tabs">
+          <button class="active" type="button">属性</button>
+          <button type="button">数据</button>
+        </div>
+        <section class="inspector-section">
+          <div class="section-title">
+            <h3>选中分区</h3>
+            <span class="tag" id="zoneKind">建筑体量</span>
+          </div>
+          <div class="field">
+            <label for="zoneName">名称</label><input id="zoneName" value="剧场" />
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="zoneX">X / m</label><input class="num" id="zoneX" value="0" />
+            </div>
+            <div class="field">
+              <label for="zoneY">Y / m</label><input class="num" id="zoneY" value="0" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="zoneW">宽 / m</label><input class="num" id="zoneW" value="21.8" />
+            </div>
+            <div class="field">
+              <label for="zoneH">深 / m</label><input class="num" id="zoneH" value="25.0" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="zoneFloors">层数</label><input class="num" id="zoneFloors" value="2" />
+            </div>
+            <div class="field">
+              <label for="zoneArea">面积 / ㎡</label
+              ><input class="num" id="zoneArea" value="555" readonly />
+            </div>
+          </div>
+        </section>
+        <section class="inspector-section">
+          <div class="section-title"><h3>实时指标</h3></div>
+          <div class="data-list">
+            <div class="data-row"><span>基底面积</span><strong class="num">851 ㎡</strong></div>
+            <div class="data-row">
+              <span>估算建筑面积</span><strong class="num">1,407 ㎡</strong>
+            </div>
+            <div class="data-row"><span>容积率</span><strong class="num">1.41</strong></div>
+            <div class="data-row"><span>最高点</span><strong class="num">7.2 m</strong></div>
+          </div>
+        </section>
+        <section class="inspector-section">
+          <div class="section-title"><h3>校验</h3></div>
+          <div class="check-list">
+            <div class="check-item"><i>✓</i><span>分区不重叠</span></div>
+            <div class="check-item"><i>✓</i><span>面积预算匹配</span></div>
+            <div class="check-item"><i>✓</i><span>入口朝临街面</span></div>
+          </div>
+        </section>
+        <section class="inspector-section" style="border-bottom: 0">
+          <div class="notice warn">
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              style="flex: 0 0 auto; margin-top: 1px"
+            >
+              <path
+                d="M12 9v4m0 4h.01M10.3 4.7 2.9 18a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0Z"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>退距、消防与日照需要在深化阶段复核。当前结果只表示几何关系成立。</span>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7" />
+        <path
+          d="m8 12 2.5 2.5L16 9"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <span id="toastText">已生成新的分区方案</span>
+    </div>
+
+    <script>
+      const stageCopy = {
+        brief: {
+          title: '设计任务书',
+          desc: '把项目条件、基地边界与设计目标写清楚，后续所有阶段都从这里取依据。',
+        },
+        cases: { title: '案例库', desc: '收集可追溯的参考案例，按图组、类型与证据等级整理。' },
+        debate: {
+          title: '方向辩论',
+          desc: '对同一个设计方向同时列出支持与反对证据，收敛成可执行结论。',
+        },
+        zoning: {
+          title: '功能分区',
+          desc: '先确认结构与流线，再进入体块。所有尺寸、面积与校验结果都来自确定性计算。',
+        },
+        massing: {
+          title: '体块推敲',
+          desc: '从分区抬出体量，调整层数与退台，并核对面积、容积率和最高点。',
+        },
+        style: {
+          title: '风格倾向',
+          desc: '用可追溯的语义评分确认主调，不把风格标签当成最终造型。',
+        },
+        chain: { title: '设计思维链', desc: '回看每个阶段的关键判断、依据与版本变化。' },
+        assets: { title: '素材管理', desc: '登记模型、图纸与参考素材，让后续深化可以复用。' },
+      };
+
+      const pageTitle = document.getElementById('pageTitle');
+      const pageDesc = document.getElementById('pageDesc');
+      const canvasWrap = document.getElementById('canvasWrap');
+      const placeholderStage = document.getElementById('placeholderStage');
+      const placeholderTitle = document.getElementById('placeholderTitle');
+      const placeholderDesc = document.getElementById('placeholderDesc');
+
+      document.querySelectorAll('.stage-item').forEach((button) => {
+        button.addEventListener('click', () => {
+          document.querySelectorAll('.stage-item').forEach((b) => b.classList.remove('active'));
+          button.classList.add('active');
+          const key = button.dataset.stage;
+          const copy = stageCopy[key];
+          pageTitle.textContent = copy.title;
+          pageDesc.textContent = copy.desc;
+          const isZoning = key === 'zoning';
+          canvasWrap.hidden = !isZoning;
+          placeholderStage.hidden = isZoning;
+          if (!isZoning) {
+            placeholderTitle.textContent = copy.title;
+            placeholderDesc.textContent =
+              '该阶段将沿用同一套主题、导航、表单与数据展示组件，这里只展示主题框架。';
+          }
+        });
+      });
+
+      document.querySelectorAll('.zone').forEach((zone) => {
+        zone.addEventListener('click', () => {
+          document.querySelectorAll('.zone').forEach((z) => z.classList.remove('selected'));
+          zone.classList.add('selected');
+          document.getElementById('zoneName').value = zone.dataset.zone;
+          document.getElementById('zoneKind').textContent = zone.dataset.kind;
+          document.getElementById('zoneFloors').value = zone.dataset.floors;
+          document.getElementById('zoneArea').value = zone.dataset.area;
+        });
+      });
+
+      document.querySelectorAll('.segmented button').forEach((button) => {
+        button.addEventListener('click', () => {
+          document
+            .querySelectorAll('.segmented button')
+            .forEach((b) => b.classList.remove('active'));
+          button.classList.add('active');
+          if (button.dataset.view === 'data') {
+            showToast('已切换到数据视图（主题原型）');
+          } else if (button.dataset.view === 'flow') {
+            showToast('流线视图将沿用当前画布与检查器布局');
+          }
+        });
+      });
+
+      let toastTimer;
+      function showToast(message) {
+        const toast = document.getElementById('toast');
+        document.getElementById('toastText').textContent = message;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+      }
+
+      document
+        .getElementById('generateBtn')
+        .addEventListener('click', () => showToast('已基于当前任务书生成新的分区方案'));
+      document
+        .getElementById('exportBtn')
+        .addEventListener('click', () => showToast('导出面板将沿用当前主题'));
+    </script>
+  </body>
+</html>
