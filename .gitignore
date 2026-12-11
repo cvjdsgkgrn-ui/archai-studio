@@ -34,6 +34,7 @@ packages/*/*.tsbuildinfo
 .tmp-cc/
 .scratch/
 png/
+# 课设 / 作业材料 2026-12-09 已整体搬出到 ~/数据/设计作业（模型制作设计、301-B 图纸、室内设计原理等）
 模型制作设计/
 *.docx
 __pycache__/
