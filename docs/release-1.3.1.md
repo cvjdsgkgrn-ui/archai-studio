@@ -88,9 +88,9 @@ API 的错误响应不再一处一个形状：`{ code, message, status, details?
 - **更新检查**：`current 1.3.1 / latest 1.3.1 / hasUpdate false` —— 版本号读对了，
   不会再出现「开发版字符串导致永远显示已最新」。
 
-![分区（打包产物内实测）](screenshots/23-zoning-131.png)
+![分区（打包产物内实测）](https://raw.githubusercontent.com/cvjdsgkgrn-ui/archai-studio/v1.3.1/docs/screenshots/23-zoning-131.png)
 
-![体块（打包产物内实测）](screenshots/22-massing-131.png)
+![体块（打包产物内实测）](https://raw.githubusercontent.com/cvjdsgkgrn-ui/archai-studio/v1.3.1/docs/screenshots/22-massing-131.png)
 
 两张图都是在装好的 `.app` 里跑出来的，不是源码 dev server。
 
