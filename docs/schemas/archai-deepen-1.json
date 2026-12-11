@@ -1,0 +1,153 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "archai-deepen/1 深化指令",
+  "$comment": "datum.elevation 的 [-100000, 100000] 区间由 zod .refine() 校验，JSON Schema 无法表达：结构通过不代表数值通过，读端不要当它已经校验过。",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "archai-deepen/1"
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "units": {
+      "type": "string",
+      "enum": [
+        "mm",
+        "m"
+      ]
+    },
+    "datum": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "const": "±0.000"
+        },
+        "elevation": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "level",
+        "elevation"
+      ],
+      "additionalProperties": false
+    },
+    "tolerance": {
+      "type": "object",
+      "properties": {
+        "areaPct": {
+          "type": "number",
+          "const": 5
+        },
+        "heightPct": {
+          "type": "number",
+          "const": 5
+        },
+        "coveragePct": {
+          "type": "number",
+          "const": 5
+        },
+        "elevationMm": {
+          "type": "number",
+          "const": 50
+        }
+      },
+      "required": [
+        "areaPct",
+        "heightPct",
+        "coveragePct",
+        "elevationMm"
+      ],
+      "additionalProperties": false
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "floors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20
+                },
+                "heightMm": {
+                  "type": "number"
+                },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      "qty": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "qty"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "level",
+                "heightMm",
+                "components"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "floors"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "version",
+    "projectId",
+    "units",
+    "datum",
+    "tolerance",
+    "blocks"
+  ],
+  "additionalProperties": false
+}
