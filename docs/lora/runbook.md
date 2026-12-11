@@ -6,7 +6,7 @@
 
 | 项         | 固定值                                                  |
 | ---------- | ------------------------------------------------------- |
-| 本地仓库   | `/Users/sisia-mac/数据/_agent_ops/wt/archai`            |
+| 本地仓库   | `/Users/sisia-mac/数据/archai-studio`            |
 | 本地暂存   | `outbox/lora/archai_studio_ui_v1`                       |
 | 上传包     | `outbox/lora/archai_studio_ui_v1.tar.gz`                |
 | GPU 主机   | `gpu4060`（`~/.ssh/config` 里的 Host 别名）             |
@@ -57,7 +57,7 @@ Host gpu4060
 ### 1.2 建目录并拷图
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 rm -rf outbox/lora/archai_studio_ui_v1
 mkdir -p outbox/lora/archai_studio_ui_v1/image/15_archai_studio_ui
 DST=outbox/lora/archai_studio_ui_v1/image/15_archai_studio_ui
@@ -78,7 +78,7 @@ cp docs/screenshots/14-concept-diagram.png "$DST/concept-diagram.png"
 ### 1.3 生成 caption 初稿
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 node scripts/lora/caption.mjs \
   outbox/lora/archai_studio_ui_v1/image/15_archai_studio_ui \
   --out outbox/lora/archai_studio_ui_v1/image/15_archai_studio_ui
@@ -89,7 +89,7 @@ node scripts/lora/caption.mjs \
 ### 1.4 打包前硬检查
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai/outbox/lora/archai_studio_ui_v1/image/15_archai_studio_ui
+cd /Users/sisia-mac/数据/archai-studio/outbox/lora/archai_studio_ui_v1/image/15_archai_studio_ui
 
 test "$(ls -1 *.png | wc -l | tr -d ' ')" -eq 11
 test "$(ls -1 *.txt | wc -l | tr -d ' ')" -eq 11
@@ -122,7 +122,7 @@ ${EDITOR:-vim} projects.txt brief.txt agent.txt style.txt chain.txt concept-plan
 ### 1.5 打 tar 包
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai/outbox/lora
+cd /Users/sisia-mac/数据/archai-studio/outbox/lora
 tar -czf archai_studio_ui_v1.tar.gz archai_studio_ui_v1
 shasum -a 256 archai_studio_ui_v1.tar.gz
 find archai_studio_ui_v1 -type f | sort
@@ -147,7 +147,7 @@ ssh gpu4060 'df -h /data/lora | tail -n 1'
 ### 2.2 上传、解包、核对
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 
 rsync -avP outbox/lora/archai_studio_ui_v1.tar.gz \
   gpu4060:/data/lora/archai-studio/datasets/
@@ -458,7 +458,7 @@ readlink "$REL/current.safetensors"
 本次只新增本文档，不涉及代码和训练产物。文档内容要退回上一版：
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 git checkout -- docs/lora/runbook.md
 ```
 

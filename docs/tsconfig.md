@@ -190,11 +190,11 @@ $ npx tsc -b packages/api --verbose --dry
 
 2:32:58 PM - Project 'packages/core/tsconfig.json' is up to date because newest input 'packages/core/src/schemas/deepen-adapter.ts' is older than output 'packages/core/tsconfig.tsbuildinfo'
 
-2:32:58 PM - Project '/Users/sisia-mac/数据/_agent_ops/wt/archai/packages/core/tsconfig.json' is up to date
+2:32:58 PM - Project '/Users/sisia-mac/数据/archai-studio/packages/core/tsconfig.json' is up to date
 
 2:32:58 PM - Project 'packages/api/tsconfig.json' is up to date because newest input 'packages/api/src/app.module.ts' is older than output 'packages/api/tsconfig.tsbuildinfo'
 
-2:32:58 PM - Project '/Users/sisia-mac/数据/_agent_ops/wt/archai/packages/api/tsconfig.json' is up to date
+2:32:58 PM - Project '/Users/sisia-mac/数据/archai-studio/packages/api/tsconfig.json' is up to date
 
 exit=0
 ```

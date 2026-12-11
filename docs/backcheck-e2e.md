@@ -150,7 +150,7 @@ return { rows, summary: { pass: failCount === 0, failCount, warnCount } };
 ```text
 $ npx vitest run tests/unit/backcheck-rows.test.ts tests/api/backcheck-controller.test.ts
 
- RUN  v5.1.2 /Users/sisia-mac/数据/_agent_ops/wt/archai
+ RUN  v5.1.2 /Users/sisia-mac/数据/archai-studio
 
  ✓ tests/unit/backcheck-rows.test.ts (4 tests) 3ms
  ✓ tests/api/backcheck-controller.test.ts (3 tests) 117ms

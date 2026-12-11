@@ -18,7 +18,7 @@
 `manifest.mjs` 只读文件元信息，按文件名升序列出 `png/jpg/webp`，输出 `file`、`bytes`、`ext` 三个字段。后续筛图以这份清单为唯一输入，避免 shell glob 顺序不一致。
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 OUT=outbox/lora/archai_studio_ui_v1
 node scripts/lora/manifest.mjs docs/screenshots --out "$OUT/manifest.json"
 ```
@@ -41,7 +41,7 @@ v1 的真实输出：
 macOS 自带 `sips`；Linux 上把 `sips -g pixelWidth -g pixelHeight` 换成 `identify -format '%w %h'` 即可，其余不变。
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 SRC=docs/screenshots
 OUT=outbox/lora/archai_studio_ui_v1
 N=15
@@ -112,7 +112,7 @@ v1 的真实输出：
 `caption.mjs` 为每张图生成同名 `.txt`，内容以触发词 `archai_studio_ui` 开头，按文件名关键词选模板。输出目录直接给图片目录，保证图片和 caption 同名同目录，kohya 才能按 `caption_extension .txt` 配对。
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 N=15
 CONCEPT=archai_studio_ui
 IMG=outbox/lora/archai_studio_ui_v1/image/${N}_${CONCEPT}
@@ -142,7 +142,7 @@ kohya 把图像目录名的第一个下划线前整数当作每张图的重复�
 命名自检：
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 OUT=outbox/lora/archai_studio_ui_v1
 DST=$OUT/image/15_archai_studio_ui
 BASE=$(basename "$DST")
@@ -173,7 +173,7 @@ mv "$OUT/image/15_archai_studio_ui" "$OUT/image/8_archai_studio_ui"
 四项硬检查：目录层级、图片与 txt 数量、每张图有同名非空 txt、所有 txt 以触发词开头。任何一项失败都会以非零退出码结束。
 
 ```bash
-cd /Users/sisia-mac/数据/_agent_ops/wt/archai
+cd /Users/sisia-mac/数据/archai-studio
 OUT=outbox/lora/archai_studio_ui_v1
 N=15
 CONCEPT=archai_studio_ui

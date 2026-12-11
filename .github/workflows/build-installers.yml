@@ -2,6 +2,12 @@ name: build-installers
 
 # 手动触发或打 tag 时出两个安装包：macOS dmg（arm64）与 Windows exe（NSIS）。
 # 不用 electron-builder 的自动下载路径做签名：两个包都未签名，首次打开需要用户手动放行。
+#
+# 三件事必须按顺序做完，少一步就打不出能用的包（1.3.1 本地出包时踩过）：
+#   1. 根目录 npm ci —— 后端运行时依赖在这里
+#   2. npm run build + node scripts/bundle-api.mjs —— 前者出 dist，后者把 API 打成单文件
+#      （asar 里没有 node_modules，直接 fork dist/main.js 会 ERR_MODULE_NOT_FOUND）
+#   3. 装 native 依赖后打包 —— better-sqlite3 由 extraResources 单独搬进 Resources
 on:
   workflow_dispatch:
   push:
@@ -15,7 +21,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: npm ci
       - run: npm test
+      - run: npm run build
+      - run: node scripts/bundle-api.mjs
       - run: npm ci
         working-directory: desktop
       - run: npx electron-builder --mac dmg --arm64
@@ -34,6 +43,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/bundle-api.mjs
       - run: npm ci
         working-directory: desktop
       - run: npx electron-builder --win nsis --x64
