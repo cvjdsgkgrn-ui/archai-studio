@@ -1,6 +1,6 @@
 // 阶段状态字面值的唯一来源。
 // 别的模块判定进度时只引用这里，不要再写一份 'done' / 'pending' / 'needs-human'。
-export const STAGE_STATUSES = ['done', 'pending', 'needs-human'] as const;
+const STAGE_STATUSES = ['done', 'pending', 'needs-human'] as const;
 
 export type StageStatus = (typeof STAGE_STATUSES)[number];
 

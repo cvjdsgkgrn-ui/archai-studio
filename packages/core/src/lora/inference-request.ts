@@ -31,7 +31,7 @@ export interface BuildLoraRequestOptions {
 }
 
 /** 各字段默认值。集中在常量里，调用方做表单回显时可以直接复用。 */
-export const LORA_REQUEST_DEFAULTS = {
+const LORA_REQUEST_DEFAULTS = {
   negativePrompt: '',
   loraWeight: 0.8,
   steps: 28,
@@ -42,7 +42,7 @@ export const LORA_REQUEST_DEFAULTS = {
 } as const;
 
 /** 校验边界，导出给上层做提示文案时复用，避免两处写死不同数字。 */
-export const LORA_REQUEST_LIMITS = {
+const LORA_REQUEST_LIMITS = {
   loraWeight: [0, 1] as const,
   steps: [10, 60] as const,
   cfg: [1, 15] as const,

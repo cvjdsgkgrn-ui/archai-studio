@@ -68,7 +68,7 @@
 
 注意：以下源码模块不在 `src/index.ts` 的导出面里，只能作为内部实现使用，外部包不要依赖。
 
-- `src/schemas/deepen-adapter.ts`、`src/schemas/deepen-check.ts`、`src/schemas/deepen-roundtrip.ts`：深化指令的 Python 形状适配、组件 id 校验与往返序列化。
+- `src/schemas/deepen-adapter.ts`、`src/schemas/deepen-roundtrip.ts`：深化指令的 Python 形状适配与往返序列化。
 - `src/stage/status.ts`：阶段状态字面值（同样未导出，见下文 stage 清单）。
 - `src/lora/*`（`caption-template.ts`、`dataset-audit.ts`、`inference-request.ts`）：LoRA 数据集与请求构造，未进入公开入口。
 
@@ -93,7 +93,7 @@ import { STAGES, stageByKey, planZones, buildObj } from '@archai/core';
 | `src/schemas/agent.ts` | `ToolSpecSchema`, `AgentStepSchema`, `AgentRunSchema`, `AgentResultSchema`, `CAPABILITY_TIERS` | `ToolSpec`, `AgentStep`, `AgentRunInput`, `AgentResult`, `CapabilityTier` | — |
 | `src/schemas/deepen.ts` | `DeepenInstructionSchema` | `DeepenInstruction` | — |
 
-上表仅覆盖公开入口中的 10 个 schema 模块，共 135 个导出。另有 3 个深化相关内部模块（`deepen-adapter.ts`、`deepen-check.ts`、`deepen-roundtrip.ts`，各 1 个导出）不对外。
+上表仅覆盖公开入口中的 10 个 schema 模块，共 135 个导出。另有 2 个深化相关内部模块（`deepen-adapter.ts`、`deepen-roundtrip.ts`，各 1 个导出）不对外。
 
 ## geometry 清单
 

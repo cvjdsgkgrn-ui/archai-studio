@@ -290,9 +290,11 @@ node tools/ui-walk.mjs
 
 ## 文档
 
-- [docs/AGENT-OPS-REPORT.md](docs/AGENT-OPS-REPORT.md)：31 小时 56 分、93 条任务的自动化运行总结，每个数字都对齐 `INDEX.md` 口径。
-- [docs/gaps.md](docs/gaps.md)：当前最该补的五件事，按依赖链排序并对应到 open issue。
-- [docs/agent-runner.md](docs/agent-runner.md)：`~/数据/_agent_ops` 串行任务机的复现说明：队列、执行、测试、判定、提交、报告。
+- [docs/deepen-flow.md](docs/deepen-flow.md)：深化链路（体块 → `archai-deepen/1` → SketchUp → 回校）现在走到哪一步，哪一段断了。
+- [docs/backcheck-api.md](docs/backcheck-api.md)：`POST /backcheck` 的请求与响应契约，判定全部在 `@archai/core`。
+- [docs/tolerance.md](docs/tolerance.md)：回校容差口径（`±0` 与「取整后为 0」的区分在这里定义）。
+- [docs/db-schema.md](docs/db-schema.md)：12 张表、124 列、6 索引、12 外键，与 `schema.ts` 逐列对齐。
+- [docs/lora/](docs/lora/)：LoRA 数据集准备、caption 规则、训练参数、开训 runbook。
 
 ---
 
