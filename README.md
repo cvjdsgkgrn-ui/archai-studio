@@ -6,7 +6,7 @@
 
 |                    |                                                                                                    |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
-| **零第三方依赖**   | 只用 Node 内置模块（`node:http` / `node:sqlite` / `node:test`），`git clone` 后 `npm start` 就能跑 |
+| **算法自己写**     | 面积、分区、体块、导出全部是自己写的确定性代码，被 442 项测试锁住；框架用 NestJS / React / Drizzle |
 | **数据不出本机**   | 全部内容进一份 SQLite，默认只监听 `127.0.0.1`                                                      |
 | **数字不由 AI 编** | 面积、层高、体块、构件全部确定性计算。模型只做判断和措辞，不产出一个数字                           |
 | **两种用法**       | 装了 Node 就 `npm start`；不想碰终端就装桌面版（dmg / exe，内置服务）                              |
@@ -17,17 +17,15 @@
 
 不用装 Node 的话，直接下载安装包：
 
-| 平台                        | 文件                                                                                                                 |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| macOS Apple 芯片（M1–M4）   | [`ArchAI Studio-1.1.2-arm64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-arm64.dmg)                 |
-| macOS Intel（2020 年以前）  | [`ArchAI Studio-1.1.2-x64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg)                     |
-| Windows x64（绝大多数电脑） | [`ArchAI Studio Setup 1.1.2-x64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-x64.exe)     |
-| Windows arm64（骁龙 X 等）  | [`ArchAI Studio Setup 1.1.2-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.1.2-arm64.exe) |
-| Windows x64 免安装          | [`ArchAI Studio-1.1.2-win-x64.zip`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-win-x64.zip)             |
+| 平台                      | 文件                                                                                                                         |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.3.1-arm64.dmg`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.3.1/ArchAI.Studio-1.3.1-arm64.dmg) |
+| Windows x64（绝大多数）   | [`ArchAI Studio Setup 1.3.1-x64.exe`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.3.1/ArchAI.Studio.Setup.1.3.1-x64.exe) |
+| macOS Intel（2020 年以前）| [1.1.2 的 x64 dmg](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg)（1.3.1 未出 Intel 包）                  |
 
 包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
 
-**先对架构再下**：macOS 看「关于本机 → 芯片」（Apple M 系列下 arm64 那个，Intel 下 x64 那个）；Windows 看 `设置 → 系统 → 系统信息 → 系统类型`。macOS 装错架构会提示「无法打开」；Windows 装错不会报错、只是双击没反应——这时去「设置 → 应用」卸掉换一个包。
+**先对架构再下**：macOS 看「关于本机 → 芯片」（Apple M 系列下 arm64 那个，Intel 下上面第三行）；Windows 看 `设置 → 系统 → 系统信息 → 系统类型`。macOS 装错架构会提示「无法打开」；Windows 装错不会报错、只是双击没反应——这时去「设置 → 应用」卸掉换一个包。
 
 本机构建产物在 `docs/downloads/`（不进仓库）。出包脚本已按架构命名（`-arm64` / `-x64`）：漏写 `--x64` 会在 Apple Silicon 上得到 arm64 包，装得上但双击无反应——详见 `desktop/README.md`。
 
@@ -38,7 +36,7 @@
 ```bash
 npm start     # http://127.0.0.1:4399（Node ≥ 22）
 npm run dev   # 改动自动重启
-npm test      # 383 项
+npm test      # 442 项
 ```
 
 ---
@@ -242,21 +240,22 @@ AI 有四种来源：
 
 ## 技术栈
 
-| 层   | 用什么                                                                     |
-| ---- | -------------------------------------------------------------------------- |
-| 后端 | Node ≥ 22 原生 `node:http` + `node:sqlite` + `node:test`，**零第三方依赖** |
-| 前端 | 原生 ES 模块 + 手写 CSS，零框架、零构建                                    |
-| 桌面 | Electron 壳内置本地服务，dmg / exe                                         |
-| 桥接 | Python 3.13+ / `bridge/`，独立环境，不进主包依赖                           |
+| 层       | 用什么                                                              |
+| -------- | ------------------------------------------------------------------- |
+| 后端     | NestJS 11 + Fastify，Drizzle ORM + better-sqlite3，Zod 契约          |
+| 前端     | React 19 + Vite，TanStack Query                                      |
+| 业务算法 | 全部自己写、无外部求解器：分区 / 体块 / 剖面 / 导出 / 回校 / 容差    |
+| 桌面     | Electron 壳内置本地服务，dmg / exe（后端打成单文件 bundle 再 fork）   |
+| 桥接     | Python 3.13+ / `bridge/`，独立环境，不进主包依赖                    |
 
-core 9,663 行、api 7,575 行、web 3,056 行、59 个测试文件。
+core 11,939 行、api 9,311 行、web 7,597 行、66 个测试文件。
 
 ---
 
 ## 测试
 
 ```bash
-npm test     # 395 项，59 个文件
+npm test     # 442 项，66 个文件
 ```
 
 覆盖：HTTP 接口与安全头、**本机访问边界（DNS 重绑定 / 跨站写入）**、项目 CRUD、分区算法（铺满不重叠、入口朝街、面积预算）、体块与 OBJ 坐标、逐层高度与退台、剖面求交、构件与属性集、Level 实体、面积预算、案例抓取、PDF/docx 抽正文、图片归类、成果包 zip、**整库备份与密钥不外泄**、阶段完成口径、SSRF 拦截、启动错误提示、**旧版拒开新库**、Agent 工具表与工具调用解析、风格建议不许存模型结构化输出。
