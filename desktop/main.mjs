@@ -68,10 +68,16 @@ async function freePort() {
 //   3. 退出时要能干净地杀掉服务、释放端口。fork 出来的子进程有明确的 pid。
 async function boot() {
   const port = await freePort();
-  const entry = path.join(root, 'packages', 'api', 'dist', 'main.js');
+  // 打包后优先 fork 单文件 bundle：asar 与 extraResources 里都没有 node_modules，
+  // 直接跑 dist/main.js 会 ERR_MODULE_NOT_FOUND（reflect-metadata 等一堆运行时依赖）。
+  // bundle 由 scripts/bundle-api.mjs 生成，只把 better-sqlite3 留作外部依赖。
+  // 源码开发态没有 bundle 时回落到 dist/main.js —— 那种情况下 node_modules 就在仓库里。
+  const bundled = path.join(root, 'packages', 'api', 'dist', 'bundle.cjs');
+  const plain = path.join(root, 'packages', 'api', 'dist', 'main.js');
+  const entry = existsSync(bundled) ? bundled : plain;
   if (!existsSync(entry)) {
     throw new Error(
-      `找不到后端构建产物：${entry}\n打包前需要先跑 npm run build。`,
+      `找不到后端构建产物：${bundled} / ${plain}\n打包前需要先跑 npm run build && node scripts/bundle-api.mjs。`,
     );
   }
 

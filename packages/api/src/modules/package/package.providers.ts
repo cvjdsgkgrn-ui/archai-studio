@@ -15,6 +15,7 @@ import type { MassingService } from '../massing/massing.service.js';
 import type { StyleService } from '../style/style.service.js';
 import type { ChainService } from '../project/chain.service.js';
 import type { OpenResult } from '../../db/open.js';
+import { APP_VERSION } from '../../version.js';
 
 export const packageServiceProvider: Provider = {
   provide: PACKAGE_SVC,
@@ -27,6 +28,6 @@ export const packageServiceProvider: Provider = {
     style: StyleService,
     chain: ChainService,
     opened: OpenResult,
-  ) => new PackageService(db, config, paths, zoning, massing, style, chain, opened.raw, '2.0.0-dev'),
+  ) => new PackageService(db, config, paths, zoning, massing, style, chain, opened.raw, APP_VERSION),
   inject: [DB_HANDLE, CONFIG, PATHS, ZONING_SVC, MASSING_SVC, STYLE_SVC, CHAIN_SVC, DB_OPEN_RESULT],
 };

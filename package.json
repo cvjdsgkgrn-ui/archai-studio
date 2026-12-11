@@ -23,6 +23,7 @@
     "verify": "npm run typecheck && npm run lint:arch && npm run knip && npm run test && npm run test:web",
     "clean": "node scripts/clean.mjs",
     "deepen:export": "node scripts/deepen-export.mjs",
+    "bundle:api": "node scripts/bundle-api.mjs",
     "hooks:install": "sh scripts/install-hooks.sh",
     "test:web": "vitest run --config vitest.web.config.ts"
   },

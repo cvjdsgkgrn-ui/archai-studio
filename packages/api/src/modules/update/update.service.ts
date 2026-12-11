@@ -9,7 +9,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { compareVersion } from '@archai/core';
 import { safeFetch } from '../../common/net-guard.js';
 
-const VERSION = '2.0.0-dev';
+import { APP_VERSION } from '../../version.js';
+
+const VERSION = APP_VERSION;
 
 interface UpdateSource {
   name: string;

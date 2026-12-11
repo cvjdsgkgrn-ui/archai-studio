@@ -21,7 +21,9 @@ import { CONFIG } from '../db/db.tokens.js';
 import { DEBATE_DIMENSIONS } from '../debate/debate-dims.js';
 
 
-const VERSION = '2.0.0-dev';
+import { APP_VERSION } from '../../version.js';
+
+const VERSION = APP_VERSION;
 
 @ApiTags('meta')
 @Controller()

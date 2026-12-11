@@ -17,6 +17,7 @@ import { LegacyShapeExceptionFilter } from './common/legacy-exception.filter.js'
 import { mountStatic, resolveClientDir } from './modules/static/mount-static.js';
 import { mountLocalhostGuard } from './common/localhost-guard.js';
 import { createConfig } from './config.js';
+import { APP_VERSION } from './version.js';
 
 export const API_PREFIX = 'api/v1';
 
@@ -79,7 +80,7 @@ export function configureAppAfterInit(
   const { docs = true, serveStatic = true, clientDir } = options;
 
   if (docs) {
-    const config = new DocumentBuilder().setTitle('ArchAI Studio API').setVersion('2.0.0-dev').build();
+    const config = new DocumentBuilder().setTitle('ArchAI Studio API').setVersion(APP_VERSION).build();
     SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, config));
   }
 

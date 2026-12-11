@@ -8,6 +8,7 @@
   "scripts": {
     "start": "electron .",
     "smoke": "ARCHAI_SMOKE=1 electron .",
+    "prepack:all": "node ../scripts/bundle-api.mjs",
     "dist:mac": "electron-builder --mac dmg --arm64",
     "dist:win": "electron-builder --win nsis --x64",
     "dist:win:zip": "electron-builder --win zip --x64"
@@ -47,6 +48,10 @@
       {
         "from": "../packages/core/package.json",
         "to": "packages/core/package.json"
+      },
+      {
+        "from": "../node_modules/better-sqlite3",
+        "to": "node_modules/better-sqlite3"
       }
     ],
     "mac": {
