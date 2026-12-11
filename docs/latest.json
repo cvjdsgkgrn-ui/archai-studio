@@ -2,18 +2,18 @@
   "version": "1.3.1",
   "publishedAt": "2026-12-11T12:14:00Z",
   "pageUrl": "https://archaistudio.cn/",
-  "notes": "1.3.0 重写后的第一个安装包版本。新增回校（POST /backcheck）：复核值按面积比例与绝对偏差两把尺子逐项判定，偏差文案区分「恰好相等 ±0」与「取整后为 0」；新增深化指令 schema（archai-deepen/1）与 npm run deepen:export 校验入口；API 统一错误信封（错误码对照见 docs/api-error-codes.md）；容差口径单独成篇（docs/tolerance.md）。测试 442 项 + 前端 14 项。",
+  "notes": "1.3.0 重写后的第一个安装包版本。新增回校（POST /backcheck）：复核值按面积比例与绝对偏差两把尺子逐项判定，偏差文案区分「恰好相等 ±0」与「取整后为 0」；新增深化指令 schema（archai-deepen/1）与 npm run deepen:export 校验入口；API 统一错误信封（错误码对照见 docs/api-error-codes.md）；容差口径单独成篇（docs/tolerance.md）。修掉安装包后端起不来（缺运行时依赖）与版本号写死成开发版两个问题。测试 442 项 + 前端 14 项。",
   "mac": {
     "name": "ArchAI Studio-1.3.1-arm64.dmg",
-    "size": 122918661,
-    "sha256": "4700b687193e9dfce25c18860f6cc180374669a684539889be9f9dbb827f9b21",
+    "size": 135421456,
+    "sha256": "e6ad62cf56dfa838449cb693d15c5ef79d65481558395557c81b8f15d9ba7bf2",
     "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.3.1-arm64.dmg",
     "arch": "arm64"
   },
   "win": {
     "name": "ArchAI Studio Setup 1.3.1-x64.exe",
-    "size": 118010574,
-    "sha256": "6b02a6dabacdd51943b446d35349ca44c8a1435632ae436f719f3f0439afb704",
+    "size": 127744822,
+    "sha256": "8c4fc1e8157bfdf19fcf9c3e500e071e305c64eacc65d45372089a5be2997be7",
     "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.3.1-x64.exe",
     "arch": "x64"
   }

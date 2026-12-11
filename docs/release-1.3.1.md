@@ -70,8 +70,26 @@ API 的错误响应不再一处一个形状：`{ code, message, status, details?
   SmartScreen，点「更多信息 → 仍要运行」。
 - **macOS 只出 arm64**：Intel 机的 dmg 这一版没有出（1.1.2 那份还能下）。
 - **在线账号仍没迁过来**：用自己填的 API Key。
-- **未做窗口级验收**：打包产物验了架构（Windows exe 为 `0x8664`）与启动冒烟，
-  没有在真机上点完整流程。
+- **未做窗口级验收**：两个包都验到了「后端起得来、接口与首页通」，
+  Windows exe 另验了架构（`0x8664`）。Electron 窗口本身没在真机上点完整流程。
+
+### 出包时修掉的两个问题
+
+第一次打出来的 dmg 是坏的，实测才发现的，不是推断：
+
+1. **后端起不来**：electron-builder 的 asar 只装 `main.mjs` 与 `package.json`，
+   `extraResources` 只搬 `packages/*/dist` —— 没有 `node_modules`。
+   fork 未打包的 `dist/main.js` 直接 `ERR_MODULE_NOT_FOUND: reflect-metadata`。
+   现在 API 由 `scripts/bundle-api.mjs` 用 esbuild 打成 CJS 单文件，
+   `better-sqlite3` 保持外部依赖（带 `.node`，靠 `__dirname` 找 prebuilds），
+   由 `extraResources` 单独搬进 `Resources/node_modules`。
+2. **版本号写死成 `2.0.0-dev`**：meta 与 update/check 报的都是这个字符串，
+   发 1.3.1 的包也永远显示「已是最新」。现在 `packages/api/src/version.ts`
+   运行时读根 `package.json`，一处可改。
+
+验证方式：挂载 dmg、直接从 `.app` 里跑后端，以及在 Windows 上从
+`win-unpacked\resources` 里跑同一份 bundle —— 两边都 `health=200`、
+`meta.version=1.3.1`、首页返回真实 HTML。
 
 ---
 
