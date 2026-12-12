@@ -62,4 +62,5 @@ export * from './schemas/agent.js';
 export * from './schemas/deepen.js';
 export * from './schemas/deepen-build.js';
 export * from './schemas/deepen-backcheck-plan.js';
+export * from './schemas/deepen-backcheck-fill.js';
 export * from './agent/tools.js';
