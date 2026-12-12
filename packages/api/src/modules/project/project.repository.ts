@@ -9,6 +9,7 @@ import { projects, chainEntries } from '../../db/schema.js';
 import { HttpError, badRequest, notFound } from '../../common/http-error.js';
 import * as schema from '../../db/schema.js';
 import type { SiteAssetService } from '../site/site-asset.service.js';
+import type { StageStatus } from '@archai/core';
 
 type Db = BetterSQLite3Database<typeof schema>;
 
@@ -197,19 +198,25 @@ export class ProjectRepository {
   }
 
   /**
-   * 每阶段的「完成」口径：改这里等于改全站显示，前端只读 stages 的布尔值。
+   * 每阶段的「完成」口径：改这里等于改全站显示，前端只读 stages 的状态值。
    * 与 stages.ts 里的 done 描述一一对应，改动时两边一起改。
+   * 返回 StageStatus 而不是布尔：'needs-human' 已在值域里留好，
+   * 但触发规则尚未定义，当前不会有任何阶段返回它。
    */
-  stageDone(project: Project, counts: Record<string, unknown>): Record<string, boolean> {
+  stageDone(project: Project, counts: Record<string, unknown>): Record<string, StageStatus> {
+    const done = (ok: boolean): StageStatus => (ok ? 'done' : 'pending');
+    const massingDone = Number(counts.massings_filled) > 0;
     return {
-      brief: Boolean(String(project.brief ?? '').trim()),
-      cases: Number(counts.cases) > 0,
-      debate: Number(counts.debates_resolved) > 0,
-      zoning: Number(counts.zonings_filled) > 0,
-      massing: Number(counts.massings_filled) > 0,
-      style: Number(counts.styles_filled) > 0,
-      chain: Number(counts.chain) > 0,
-      assets: Number(counts.assets) > 0,
+      brief: done(Boolean(String(project.brief ?? '').trim())),
+      cases: done(Number(counts.cases) > 0),
+      debate: done(Number(counts.debates_resolved) > 0),
+      zoning: done(Number(counts.zonings_filled) > 0),
+      massing: done(massingDone),
+      style: done(Number(counts.styles_filled) > 0),
+      chain: done(Number(counts.chain) > 0),
+      assets: done(Number(counts.assets) > 0),
+      // 有体块就能生成深化指令，所以深化随体块完成而完成。
+      deepen: done(massingDone),
     };
   }
 

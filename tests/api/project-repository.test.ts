@@ -209,7 +209,7 @@ describe('P4 仓储 · 写入路径（临时库，不碰真实数据）', () => 
     ).toBe(0);
   });
 
-  it('stageDone 八个口径与 legacy 一致', () => {
+  it('stageDone 八个口径 + deepen 与 legacy 一致（done/pending）', () => {
     const project = repo.create({ name: 's', brief: '有任务书' });
     const stages = repo.stageDone(project, {
       cases: 1,
@@ -221,14 +221,19 @@ describe('P4 仓储 · 写入路径（临时库，不碰真实数据）', () => 
       assets: 0,
     });
     expect(normalize(stages)).toEqual({
-      brief: true,
-      cases: true,
-      debate: false,
-      zoning: true,
-      massing: false,
-      style: true,
-      chain: true,
-      assets: false,
+      brief: 'done',
+      cases: 'done',
+      debate: 'pending',
+      zoning: 'done',
+      massing: 'pending',
+      style: 'done',
+      chain: 'done',
+      assets: 'pending',
+      deepen: 'pending',
     });
+    // 有体块就能生成深化指令：deepen 随 massing 完成。
+    const withMassing = repo.stageDone(project, { massings_filled: 1 });
+    expect(withMassing.massing).toBe('done');
+    expect(withMassing.deepen).toBe('done');
   });
 });
