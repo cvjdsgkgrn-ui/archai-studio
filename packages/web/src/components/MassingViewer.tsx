@@ -96,7 +96,8 @@ export function MassingViewer({
 
     const maxH = Math.max(6, ...blocks.map(blockHeight));
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#eef1f6');
+    // 与纸面同色系：3D 视口的底不该是冷灰蓝，否则嵌在米黄页面里像开了个洞。
+    scene.background = new THREE.Color('#f0ece1');
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 2000);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));

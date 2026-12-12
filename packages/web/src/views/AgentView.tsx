@@ -16,7 +16,7 @@ const TIER_LABEL: Record<string, string> = {
 
 const TIER_TONE: Record<string, string> = {
   read: 'bg-neutral-100 text-neutral-700',
-  compute: 'bg-blue-100 text-blue-800',
+  compute: 'bg-accent-soft text-ink',
   'write-data': 'bg-amber-100 text-amber-800',
 };
 

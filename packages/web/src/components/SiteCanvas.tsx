@@ -558,8 +558,10 @@ export function SiteCanvas({
 
         <polygon
           points={pointsAttr(boundary)}
-          fill="rgba(37, 99, 235, 0.06)"
-          stroke="#2563eb"
+          // SVG 属性不认 CSS 变量，这里写死与 --color-ink 同值的墨色。
+          // 填充压到 6%，只是让边界区域比纸面略深一点，不做成蓝色蒙版。
+          fill="rgba(28, 27, 24, 0.06)"
+          stroke="#1c1b18"
           strokeWidth={1.5 / view.scale}
           vectorEffect="non-scaling-stroke"
           className={readOnly ? 'cursor-grab' : 'cursor-crosshair'}
@@ -577,8 +579,9 @@ export function SiteCanvas({
                   cx={point.x}
                   cy={point.y}
                   r={(selected ? 6 : 4.5) / view.scale}
-                  fill={selected ? '#2563eb' : '#ffffff'}
-                  stroke="#2563eb"
+                  // 选中的顶点实心墨色，未选中是纸白 —— 黑白对比，不靠颜色区分。
+                  fill={selected ? '#1c1b18' : '#faf8f2'}
+                  stroke="#1c1b18"
                   strokeWidth={1.2 / view.scale}
                   className="cursor-move"
                   onPointerDown={handleVertexDown(index)}

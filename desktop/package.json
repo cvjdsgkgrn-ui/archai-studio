@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "ArchAI Studio 桌面版：内置本地服务，双击即用",
-  "main": "main.mjs",
+  "main": "main.cjs",
   "scripts": {
     "start": "electron .",
     "smoke": "ARCHAI_SMOKE=1 electron .",
@@ -21,7 +21,7 @@
     "appId": "studio.archai.desktop",
     "productName": "ArchAI Studio",
     "files": [
-      "main.mjs",
+      "main.cjs",
       "package.json"
     ],
     "extraResources": [

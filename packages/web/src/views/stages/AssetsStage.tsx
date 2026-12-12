@@ -122,7 +122,7 @@ export function AssetsStage({ projectId }: { projectId: number }) {
                     </span>
                     <span className="min-w-0 flex-1 truncate text-sm">{a.name}</span>
                     {a.url ? (
-                      <a href={a.url} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline">
+                      <a href={a.url} target="_blank" rel="noreferrer" className="text-xs text-accent underline-offset-2 hover:underline">
                         打开
                       </a>
                     ) : null}
@@ -149,7 +149,7 @@ export function AssetsStage({ projectId }: { projectId: number }) {
                       href={fileUrl.attachment(f.id)}
                       target="_blank"
                       rel="noreferrer"
-                      className="min-w-0 flex-1 truncate text-sm text-blue-700 hover:underline"
+                      className="min-w-0 flex-1 truncate text-sm text-accent hover:underline"
                     >
                       {f.name}
                     </a>

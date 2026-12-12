@@ -17,7 +17,16 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
   const meta = useMeta();
 
   return (
-    <div className="flex min-h-screen bg-canvas text-ink">
+    // 网格画在这一层而不是 body：Layout 的 bg-canvas 会盖住 body 的背景图。
+    // 24px 细格，透明度压到几乎看不见，只在空白处显形（纸面感来自它，不是纯色）。
+    <div
+      className="flex min-h-screen bg-canvas text-ink"
+      style={{
+        backgroundImage:
+          'linear-gradient(to right, rgba(28,27,24,0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(28,27,24,0.045) 1px, transparent 1px)',
+        backgroundSize: '24px 24px',
+      }}
+    >
       <AppRail route={route} />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar route={route} />

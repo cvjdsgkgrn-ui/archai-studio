@@ -11,35 +11,59 @@
   --font-sans:
     'Inter', 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
 
-  --color-rail: #0b1220;
-  --color-rail-line: #1e293b;
+  /* 纸面主题：米黄纸 + 墨黑字，强调靠黑白对比，不用彩色。
+     色值取自 docs/screenshots 里改版前的实拍，别按印象调。 */
+  /* 轨道用纸白、画布用米黄：两块靠色差分开，不画分割线。
+     原设计就是这样——左侧一条浅色纸，右侧是带格子的底。 */
+  --color-rail: #faf8f2;
+  --color-rail-line: #e5e0d2;
 
-  --color-canvas: #f3f5f8;
-  --color-surface: #ffffff;
-  --color-surface-2: #f8fafc;
+  --color-canvas: #f2efe6;
+  --color-surface: #faf8f2;
+  --color-surface-2: #f5f2e9;
 
-  --color-ink: #111827;
-  --color-muted: #667085;
-  --color-faint: #98a2b3;
+  --color-ink: #1c1b18;
+  --color-muted: #6b675e;
+  --color-faint: #9a958a;
 
-  --color-line: #e4e7ec;
-  --color-line-strong: #d0d5dd;
+  --color-line: #dad5c7;
+  --color-line-strong: #c4beae;
 
-  --color-accent: #2563eb;
-  --color-accent-strong: #1d4ed8;
-  --color-accent-soft: #dbeafe;
+  /* accent 是「墨」不是「蓝」：选中态黑底白字，链接与按钮同色 */
+  --color-accent: #1c1b18;
+  --color-accent-strong: #000000;
+  --color-accent-soft: #e5e0d2;
 
-  --color-success: #059669;
-  --color-success-soft: #ecfdf5;
+  --color-success: #4d6b4a;
+  --color-success-soft: #e8ede6;
 
-  --color-warning: #d97706;
-  --color-warning-soft: #fffbeb;
+  --color-warning: #8a6a2f;
+  --color-warning-soft: #f3ecdd;
 
-  --color-danger: #dc2626;
-  --color-danger-soft: #fef2f2;
+  --color-danger: #9b3d32;
+  --color-danger-soft: #f4e6e3;
 
-  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px rgba(16, 24, 40, 0.04);
-  --shadow-float: 0 12px 32px rgba(16, 24, 40, 0.14);
+  --shadow-card: 0 1px 2px rgba(28, 27, 24, 0.04), 0 8px 24px rgba(28, 27, 24, 0.05);
+  --shadow-float: 0 12px 32px rgba(28, 27, 24, 0.16);
+
+  /* 冷灰换暖灰：页面里散着 60 多处 neutral-* / slate-*，
+     逐处改容易漏，直接在主题层把这两条色阶改写成纸面暖灰。
+     数值对应关系：50/100 是极浅底、400/500 是次要文字、700/800 是正文。 */
+  --color-neutral-50: #faf8f2;
+  --color-neutral-100: #f0ece1;
+  --color-neutral-200: #e5e0d2;
+  --color-neutral-300: #d5cfbe;
+  --color-neutral-400: #9a958a;
+  --color-neutral-500: #7d786d;
+  --color-neutral-600: #6b675e;
+  --color-neutral-700: #524e46;
+  --color-neutral-800: #3a3730;
+  --color-neutral-900: #1c1b18;
+
+  --color-slate-100: #f0ece1;
+  --color-slate-300: #7d786d;
+  --color-slate-400: #6b675e;
+  --color-slate-500: #524e46;
 }
 
 @layer base {
@@ -50,7 +74,13 @@
 
   body {
     margin: 0;
-    background: var(--color-canvas);
+    /* 纸面细网格：原设计的底色不是纯色，是一张带格子的道林纸。
+       两向 24px 细线，透明度压到几乎看不见，只在空白处显形。 */
+    background-color: var(--color-canvas);
+    background-image:
+      linear-gradient(to right, rgba(28, 27, 24, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(28, 27, 24, 0.045) 1px, transparent 1px);
+    background-size: 24px 24px;
     color: var(--color-ink);
     font-family: var(--font-sans);
     font-size: 14px;

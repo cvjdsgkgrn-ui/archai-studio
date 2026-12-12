@@ -56,7 +56,7 @@ export function AppRail({ route }: { route: Route }) {
 
   return (
     <aside
-      className="sticky top-0 flex h-screen w-14 shrink-0 flex-col items-center gap-2 overflow-visible bg-rail px-2 pb-4 text-slate-400 sm:w-[72px] sm:px-2.5"
+      className="sticky top-0 flex h-screen w-14 shrink-0 flex-col items-center gap-2 overflow-visible border-r border-line bg-rail px-2 pb-4 text-muted sm:w-[72px] sm:px-2.5"
       // macOS 的 hiddenInset 窗口把红绿灯浮在左上角（约 78×28）。
       // 轨道顶部的品牌按钮正好落在那块，必须让开；浏览器与其它平台没有这层。
       style={{ paddingTop: hasInsetTitleBar ? 44 : 16 }}
@@ -65,7 +65,7 @@ export function AppRail({ route }: { route: Route }) {
         type="button"
         aria-label="回到项目列表"
         onClick={() => navigate({ name: 'projects' })}
-        className="mb-4 grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-[#3b82f6] to-[#1d4ed8] text-white shadow-[0_8px_20px_rgba(37,99,235,0.28)]"
+        className="mb-4 grid h-10 w-10 place-items-center rounded-xl bg-ink text-surface shadow-[0_2px_8px_rgba(28,27,24,0.18)]"
       >
         <BrandMark />
       </button>
@@ -92,7 +92,7 @@ export function AppRail({ route }: { route: Route }) {
             className={`grid h-11 w-11 place-items-center rounded-[10px] transition-colors ${
               active
                 ? 'bg-accent/20 text-white shadow-[inset_0_0_0_1px_rgba(96,165,250,0.22)]'
-                : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-100'
+                : 'text-muted hover:bg-accent-soft hover:text-ink'
             }`}
           >
             <Icon />
@@ -146,8 +146,8 @@ function AccountButton() {
         aria-haspopup="menu"
         title="本地账户"
         onClick={() => setOpen((value) => !value)}
-        className={`grid h-8 w-8 place-items-center rounded-full bg-rail-line text-[11px] font-bold text-slate-300 transition-colors hover:bg-white/[0.14] hover:text-white ${
-          open ? 'ring-2 ring-accent/60' : ''
+        className={`grid h-8 w-8 place-items-center rounded-full border border-line-strong bg-surface text-[11px] font-bold text-muted transition-colors hover:border-accent hover:text-ink ${
+          open ? 'ring-2 ring-accent/40' : ''
         }`}
       >
         GA

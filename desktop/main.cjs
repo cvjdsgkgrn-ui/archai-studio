@@ -1,13 +1,22 @@
 // Electron 主进程：把 archai 的本地服务拉起来，再用窗口装前端。
 // 数据落在系统的用户数据目录，不写进 app 包（包里的东西更新即丢、且可能只读）。
-import { app, BrowserWindow, Menu, shell, dialog } from 'electron';
-import net from 'node:net';
-import path from 'node:path';
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { fork } from 'node:child_process';
+//
+// 本文件是 CommonJS（.cjs），不是 ESM。
+// 为什么：electron 包（45.x）是 CJS，package.json 没有 exports 字段、也没有
+// ESM 入口。在 "type": "module" 的包里 import 它只会拿到 undefined ——
+//   import { BrowserWindow } from 'electron'  → does not provide an export named
+//   import electron from 'electron'           → app 是 undefined
+// 两种写法都让主进程在第一行就死：打包后双击没反应、日志为空、端口不监听。
+// Electron 见到 .cjs 就按 CJS 加载，所以这里用 require。
+const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
+
+const net = require('node:net');
+const path = require('node:path');
+const { appendFileSync, existsSync, mkdirSync, writeFileSync } = require('node:fs');
+const { fork } = require('node:child_process');
 
 // 服务端与前端随包发在 Resources/ 下；开发时就在仓库根。
-const root = app.isPackaged ? process.resourcesPath : path.resolve(import.meta.dirname, '..');
+const root = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '..');
 const dataDir = path.join(app.getPath('userData'), 'data');
 
 process.env.ARCHAI_DATA_DIR = dataDir;
@@ -183,7 +192,9 @@ async function createWindow(url) {
     minWidth: 1024,
     minHeight: 700,
     title: 'ArchAI Studio',
-    backgroundColor: '#f4f1ea',
+    // 与 packages/web/src/styles.css 的 --color-canvas 保持一致：
+    // 窗口底色在首帧渲染前就显示，不一致会闪一下别的颜色。
+    backgroundColor: '#f2efe6',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     // hiddenInset 把 macOS 的红绿灯浮在内容上（约左上 78×28px）。
     // 把这个事实告诉前端：它据此给左侧轨道留安全区，否则品牌按钮会被盖住。
