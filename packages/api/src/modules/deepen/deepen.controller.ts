@@ -118,15 +118,28 @@ export class DeepenController {
     this.massing = new MassingService(db, new ZoningService(db));
   }
 
-  /** 把整份判定结果存进 backcheck_runs 留档；存不下只记日志，不能拖累本次响应。 */
+  /**
+   * 把整份判定结果存进 backcheck_runs 留档，写完顺手裁掉该项目超出 20 条的老记录。
+   * 存不下 / 裁剪失败只记日志，不能拖累本次响应。
+   *
+   * 为什么在写入时裁剪：这张表是快照留档，不是审计日志；前端 check-history 只显示最近 20 条，
+   * 留着更多既没人看，又会让库无限长。写入时裁剪比加定时任务简单，不引入常驻逻辑。
+   */
   private archiveBackcheck(payload: DeepenCheckOk): void {
     try {
       this.db.run(
         sql`INSERT INTO backcheck_runs (project_id, payload) VALUES (${payload.projectId}, ${JSON.stringify(payload)})`,
       );
+      this.db.run(
+        sql`DELETE FROM backcheck_runs
+            WHERE project_id = ${payload.projectId}
+              AND id NOT IN (
+                SELECT id FROM backcheck_runs WHERE project_id = ${payload.projectId} ORDER BY id DESC LIMIT 20
+              )`,
+      );
     } catch (error) {
       this.logger.warn(
-        `回校判定未落库（project ${payload.projectId}）：${error instanceof Error ? error.message : String(error)}`,
+        `回校判定落库或裁剪未完成（project ${payload.projectId}）：${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }
