@@ -19,9 +19,9 @@
 
 | 平台                      | 文件                                                                                                                         |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.3.1-arm64.dmg`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.3.1/ArchAI.Studio-1.3.1-arm64.dmg) |
-| Windows x64（绝大多数）   | [`ArchAI Studio Setup 1.3.1-x64.exe`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.3.1/ArchAI.Studio.Setup.1.3.1-x64.exe) |
-| macOS Intel（2020 年以前）| [1.1.2 的 x64 dmg](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg)（1.3.1 未出 Intel 包）                  |
+| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.3.2-arm64.dmg`](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.3.2/ArchAI.Studio-1.3.2-arm64.dmg) |
+| Windows x64（绝大多数）   | 1.3.2 未出 Windows 包，用 [1.3.1 的 exe](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/download/v1.3.1/ArchAI.Studio.Setup.1.3.1-x64.exe)（配色是旧的蓝白） |
+| macOS Intel（2020 年以前）| [1.1.2 的 x64 dmg](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg)（1.3.x 未出 Intel 包）                  |
 
 包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
 
