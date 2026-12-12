@@ -64,6 +64,20 @@ type DeepenCheckOk = {
 
 type DeepenCheckResponse = DeepenCheckOk | { ok: false; projectId: number; note: string };
 
+/** 回校历史里的一行：payload 已还原，只透出前端要用的摘要字段。 */
+type DeepenCheckRun = {
+  id: number;
+  createdAt: string;
+  summary: DeepenCheckSummary | null;
+  total: number;
+};
+
+type DeepenCheckHistoryResponse = {
+  ok: true;
+  projectId: number;
+  runs: DeepenCheckRun[];
+};
+
 /** 表格单元格转义：体块名可能带竖线，不转义会把列冲散。 */
 function cell(text: string): string {
   return text.replace(/\|/g, '\\|');
@@ -162,6 +176,41 @@ export class DeepenController {
         buildDeepenInstruction({ projectId: id, blocks: massing.blocks, levels: massing.levels }),
       ),
     };
+  }
+
+  /** 回校历史：最近 20 次判定，坏掉的 payload 单条跳过，不让一条脏数据拖垮整个列表。 */
+  @Get('projects/:id/deepen/check-history')
+  @ApiOperation({ summary: '深化：按项目取回校历史（最近 20 次）' })
+  checkHistory(@Param('id', ParseIntPipe) id: number): DeepenCheckHistoryResponse {
+    const rows = this.db.all(
+      sql`SELECT id, payload, created_at FROM backcheck_runs WHERE project_id = ${id} ORDER BY id DESC LIMIT 20`,
+    ) as Array<{ id: number; payload: string; created_at: string }>;
+
+    const runs: DeepenCheckRun[] = [];
+    for (const row of rows) {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(row.payload);
+      } catch {
+        this.logger.warn(`回校历史跳过无法解析的记录（id ${row.id}）`);
+        continue;
+      }
+      const summary =
+        payload && typeof payload === 'object'
+          ? ((payload as { summary?: unknown }).summary ?? null)
+          : null;
+      const total =
+        summary && typeof summary === 'object' && typeof (summary as { total?: unknown }).total === 'number'
+          ? (summary as { total: number }).total
+          : 0;
+      runs.push({
+        id: row.id,
+        createdAt: row.created_at,
+        summary: (summary as DeepenCheckSummary | null) ?? null,
+        total,
+      });
+    }
+    return { ok: true, projectId: id, runs };
   }
 
   /** 实测回填：只有量到的项进复核，量不到的记入 unanswered，不凑 0 参与比较。 */
