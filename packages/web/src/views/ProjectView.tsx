@@ -15,6 +15,7 @@ import { MassingStage } from './stages/MassingStage.js';
 import { StyleStage } from './stages/StyleStage.js';
 import { ChainStage } from './stages/ChainStage.js';
 import { AssetsStage } from './stages/AssetsStage.js';
+import { DeepenStage } from './stages/DeepenStage.js';
 import { SiteStage } from './stages/SiteStage.js';
 
 const STAGE_VIEWS: Record<string, (props: { projectId: number }) => ReactNode> = {
@@ -26,6 +27,7 @@ const STAGE_VIEWS: Record<string, (props: { projectId: number }) => ReactNode> =
   style: StyleStage,
   chain: ChainStage,
   assets: AssetsStage,
+  deepen: DeepenStage,
 };
 
 /** 小屏没有侧栏，用一个原生下拉承接阶段切换；大屏不渲染它。 */
