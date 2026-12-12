@@ -6,13 +6,16 @@
 // 因此不能按 massing.controller 那样 @Inject(MASSING_SVC)。这里注入 @Global 的 DB_HANDLE，
 // 用同一份连接组装同一个 MassingService，读到的仍是同一套 hydrate 逻辑（含旧记录的 levels 补推）。
 // 后续若允许动 module，把这段换成 constructor(@Inject(MASSING_SVC) svc: MassingService) 即可。
-import { Controller, Get, Header, Inject, Param, ParseIntPipe } from '@nestjs/common';
+import { Body, Controller, Get, Header, Inject, Param, ParseIntPipe, Post } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import {
+  backcheckRows,
   buildDeepenInstruction,
+  fillActuals,
   planBackcheck,
   type BackcheckCriterion,
+  type BackcheckRow,
   type DeepenInstruction,
 } from '@archai/core';
 import * as schema from '../../db/schema.js';
@@ -29,6 +32,24 @@ type DeepenReadResponse =
 
 type DeepenChecklistResponse =
   | { ok: true; projectId: number; criteria: BackcheckCriterion[] }
+  | { ok: false; projectId: number; note: string };
+
+/** 实测回填后的复核汇总：fail 含判负与答不上来之外的全部条目。 */
+type DeepenCheckSummary = {
+  total: number;
+  pass: number;
+  fail: number;
+  unanswered: number;
+};
+
+type DeepenCheckResponse =
+  | {
+      ok: true;
+      projectId: number;
+      rows: BackcheckRow[];
+      summary: DeepenCheckSummary;
+      unanswered: string[];
+    }
   | { ok: false; projectId: number; note: string };
 
 /** 表格单元格转义：体块名可能带竖线，不转义会把列冲散。 */
@@ -114,6 +135,33 @@ export class DeepenController {
       criteria: planBackcheck(
         buildDeepenInstruction({ projectId: id, blocks: massing.blocks, levels: massing.levels }),
       ),
+    };
+  }
+
+  /** 实测回填：只有量到的项进复核，量不到的记入 unanswered，不凑 0 参与比较。 */
+  @Post('projects/:id/deepen/check')
+  @ApiOperation({ summary: '深化：按项目提交实测值，取回校复核结论' })
+  check(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { measured: Record<string, number> },
+  ): DeepenCheckResponse {
+    const massing = this.latestMassing(id);
+    if (!massing) return { ok: false, projectId: id, note: NO_MASSING_NOTE };
+
+    const planned = planBackcheck(
+      buildDeepenInstruction({ projectId: id, blocks: massing.blocks, levels: massing.levels }),
+    );
+    const { filled, unanswered } = fillActuals(planned, body?.measured ?? {});
+    const rows = backcheckRows({ criteria: filled });
+    const total = rows.length;
+    const pass = rows.filter((row) => row.verdict === 'ok').length;
+
+    return {
+      ok: true,
+      projectId: id,
+      rows,
+      summary: { total, pass, fail: total - pass, unanswered: unanswered.length },
+      unanswered,
     };
   }
 }
