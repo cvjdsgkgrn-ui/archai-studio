@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { STAGES, stageByKey } from '@archai/core';
 
 describe('阶段定义（@archai/core 唯一来源）', () => {
-  it('八阶段，序号 1..8 连续', () => {
-    expect(STAGES).toHaveLength(8);
-    expect(STAGES.map((s) => s.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  it('阶段数等于最大序号，序号 1..N 连续', () => {
+    // toHaveLength(STAGES.length) 恒真，改成和最大序号互校：漏写 index 或跳号都会被抓到。
+    expect(STAGES).toHaveLength(STAGES[STAGES.length - 1]!.index);
+    expect(STAGES.map((s) => s.index)).toEqual(STAGES.map((_, i) => i + 1));
   });
 
   it('key 唯一且可按 key 反查', () => {
