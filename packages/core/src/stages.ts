@@ -1,5 +1,7 @@
 // 九阶段定义：全应用唯一来源。
 // 前端导航、后端 /meta、进度判定都从这里读，不允许在别处再写一份序号。
+import type { StageStatus } from './stage/status.js';
+
 export interface StageDef {
   key: string;
   index: number;
@@ -7,6 +9,7 @@ export interface StageDef {
   description: string;
   action: string;
   done: string;
+  status?: StageStatus;
 }
 
 export const STAGES: readonly StageDef[] = [
