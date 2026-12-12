@@ -3,10 +3,11 @@
 //
 // 口径：
 //   · 每个体块一项：abs / 个，expected 为该体块所有楼层构件数之和；这是构件数，不是面积。
+//     构件数是整数计数，差一个就是错，故 absTolerance 传 0，不吃默认的 50。
 //   · 每个非零层高一项：pct / mm，expected 为该层 heightMm；heightMm 为 0 的层不量。
 //     层高 label 带楼层序号（floors 下标 + 1），避免同块同层高时 label 重名。
-//   · 一条正负零：abs / mm，expected 为 datum.elevation。
-//   · 一条构件总数：abs / 个，expected 为全部 components 的 qty 之和。
+//   · 一条正负零：abs / mm，expected 为 datum.elevation；沿用默认 50mm 容差。
+//   · 一条构件总数：abs / 个，expected 为全部 components 的 qty 之和；同样 absTolerance 传 0。
 //   · actual 一律留空串：计划阶段还没量，实测值由回校步骤回填。
 
 import type { BackcheckCriterion } from '../geometry/backcheck.js';
@@ -22,14 +23,26 @@ import type { DeepenInstruction } from './deepen.js';
  */
 const NOT_MEASURED = '' as unknown as number;
 
-/** 组装一条复核项：统一补上「未实测」的 actual，避免逐条重复。 */
+/**
+ * 组装一条复核项：统一补上「未实测」的 actual，避免逐条重复。
+ * 只有需要偏离默认毫米容差的行才传 absTolerance（如整数计数的 0）；
+ * 不传时字段直接缺席，回校侧仍按默认 50 走。
+ */
 function criterion(
   label: string,
   expected: number,
   kind: BackcheckCriterion['kind'],
   unit: string,
+  absTolerance?: number,
 ): BackcheckCriterion {
-  return { label, expected, actual: NOT_MEASURED, kind, unit };
+  return {
+    label,
+    expected,
+    actual: NOT_MEASURED,
+    kind,
+    unit,
+    ...(absTolerance === undefined ? {} : { absTolerance }),
+  };
 }
 
 /** 一个体块的构件数之和（单位：个，不是面积）。 */
@@ -50,7 +63,7 @@ export function planBackcheck(instruction: DeepenInstruction): BackcheckCriterio
   const planned: BackcheckCriterion[] = [];
 
   for (const block of instruction.blocks) {
-    planned.push(criterion(`${block.name} 构件数`, blockQuantity(block), 'abs', '个'));
+    planned.push(criterion(`${block.name} 构件数`, blockQuantity(block), 'abs', '个', 0));
   }
 
   for (const block of instruction.blocks) {
@@ -63,7 +76,7 @@ export function planBackcheck(instruction: DeepenInstruction): BackcheckCriterio
   planned.push(criterion('正负零标高', instruction.datum.elevation, 'abs', 'mm'));
 
   const totalQty = instruction.blocks.reduce((sum, block) => sum + blockQuantity(block), 0);
-  planned.push(criterion('构件总数', totalQty, 'abs', '个'));
+  planned.push(criterion('构件总数', totalQty, 'abs', '个', 0));
 
   return planned;
 }
