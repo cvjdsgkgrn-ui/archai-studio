@@ -170,12 +170,7 @@ describe('成果包 · 深化指令', () => {
     expect(bare.readme).toContain('体块（先在第 5 步生成一版）');
   });
 
-  // 已知实现缺口：README 的「缺深化指令」文案挂在「缺件清单为空」这一支
-  // （package.service.ts: missing.length ? 清单 : deepen ? 九阶段 : 八阶段缺深化）。
-  // 但没有体块时 missing 必然包含「体块（先在第 5 步生成一版）」，
-  // 于是这一支永远走不到 —— 既造不出合规数据，也不该在这里造。
-  // 用 it.fails 把它留成可执行的红灯：产品侧把文案条件改对后，这条会失败，提醒摘掉标记。
-  it.fails('没有体块的项目：README 应写「缺深化指令」（当前不可达，见上注）', async () => {
+  it('没有体块的项目：README 应写「缺深化指令」', async () => {
     const bare = await exportProject(await bareProject());
     expect(bare.readme).toContain('缺深化指令');
   });
