@@ -60,4 +60,5 @@ export * from './schemas/style.js';
 export * from './schemas/records.js';
 export * from './schemas/agent.js';
 export * from './schemas/deepen.js';
+export * from './schemas/deepen-build.js';
 export * from './agent/tools.js';
