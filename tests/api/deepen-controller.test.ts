@@ -1,38 +1,65 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Test } from '@nestjs/testing';
-import { DeepenController } from '../../packages/api/src/modules/deepen/deepen.controller.js';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { DbModule } from '../../packages/api/src/modules/db/db.module.js';
+import { DeepenModule } from '../../packages/api/src/modules/deepen/deepen.module.js';
+import {
+  configureAppAfterInit,
+  configureAppBeforeInit,
+} from '../../packages/api/src/configure-app.js';
+import { inject } from '../helpers/inject.js';
 
 /**
- * DeepenController 的控制器层测试。
+ * DeepenController 的 HTTP 层测试。
  *
- * 控制器目前是占位接线（源码注释自述「尚未接线」）：不读库、不依赖其它
- * provider，路由形状先定死。所以这里不起 HTTP 适配器，直接从测试容器里
- * 取控制器实例调方法 —— 断言的是契约字段，不是 Fastify 的报文封装。
+ * 控制器现在注入 DB_HANDLE（DeepenModule 没有 imports MassingModule），
+ * 直接 new 会报 Nest can't resolve dependencies。这里按 backcheck 的写法挂
+ * 整个 DeepenModule；DB_HANDLE 由 @Global 的 DbModule 提供，一并导入。
  *
- * 注意：`new DeepenController()` 也能跑，但走 DI 容器才能在上线接线之后
- * 仍由容器注入依赖，测试不会因为补了构造参数就整体失效。
+ * 库由 tests/setup.ts 指向每个 worker 的临时库，可能是空的，所以断言只写
+ * 「有数据 / 没数据都成立」的形状：不存在的项目给 404 或 ok:false，
+ * 已有项目给 200 或 404，markdown 恒为 200 text。
  */
 
-describe('DeepenController', () => {
-  let controller: DeepenController;
+describe('DeepenController · GET /projects/:id/deepen', () => {
+  let app: NestFastifyApplication;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ controllers: [DeepenController] }).compile();
-    controller = moduleRef.get(DeepenController);
+    const moduleRef = await Test.createTestingModule({
+      imports: [DbModule, DeepenModule],
+    }).compile();
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    configureAppBeforeInit(app);
+    await app.init();
+    configureAppAfterInit(app, { docs: false, serveStatic: false });
+    await app.getHttpAdapter().getInstance().ready();
   });
 
-  it('read() · GET projects/:id/deepen 返回 ok:true，projectId 与入参一致', () => {
-    const projectId = 42;
-    const res = controller.read(projectId);
-
-    expect(res.ok).toBe(true);
-    expect(res.projectId).toBe(projectId);
+  afterAll(async () => {
+    await app?.close();
   });
 
-  it('markdown() · GET projects/:id/deepen/markdown 返回非空字符串', () => {
-    const text = controller.markdown(42);
+  it('不存在的项目返回 404 或带 ok:false 的结构，不是 500', async () => {
+    const { status, body } = await inject(app, 'GET', '/api/v1/projects/999/deepen');
 
-    expect(typeof text).toBe('string');
-    expect(text.trim().length).toBeGreaterThan(0);
+    expect(status === 404 || (body as { ok?: boolean } | null)?.ok === false).toBe(true);
+  });
+
+  it('项目 3 返回 200 或 404（200 时 ok 取决于体块是否存在）', async () => {
+    const { status } = await inject(app, 'GET', '/api/v1/projects/3/deepen');
+
+    expect([200, 404]).toContain(status);
+  });
+
+  it('markdown 返回 200，Content-Type 为 text', async () => {
+    const { status, headers, payload } = await inject(
+      app,
+      'GET',
+      '/api/v1/projects/3/deepen/markdown',
+    );
+
+    expect(status).toBe(200);
+    expect(String(headers['content-type'] ?? '')).toContain('text');
+    expect(payload.trim().length).toBeGreaterThan(0);
   });
 });
