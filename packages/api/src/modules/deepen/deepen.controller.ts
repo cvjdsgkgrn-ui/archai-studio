@@ -9,7 +9,12 @@
 import { Controller, Get, Header, Inject, Param, ParseIntPipe } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { buildDeepenInstruction, type DeepenInstruction } from '@archai/core';
+import {
+  buildDeepenInstruction,
+  planBackcheck,
+  type BackcheckCriterion,
+  type DeepenInstruction,
+} from '@archai/core';
 import * as schema from '../../db/schema.js';
 import { DB_HANDLE } from '../project/project.tokens.js';
 import { MassingService, type HydratedMassing } from '../massing/massing.service.js';
@@ -20,6 +25,10 @@ const NO_MASSING_NOTE = '项目还没有体块，先做体块阶段';
 
 type DeepenReadResponse =
   | { ok: true; projectId: number; instruction: DeepenInstruction }
+  | { ok: false; projectId: number; note: string };
+
+type DeepenChecklistResponse =
+  | { ok: true; projectId: number; criteria: BackcheckCriterion[] }
   | { ok: false; projectId: number; note: string };
 
 /** 表格单元格转义：体块名可能带竖线，不转义会把列冲散。 */
@@ -92,5 +101,19 @@ export class DeepenController {
     return toMarkdown(
       buildDeepenInstruction({ projectId: id, blocks: massing.blocks, levels: massing.levels }),
     );
+  }
+
+  @Get('projects/:id/deepen/checklist')
+  @ApiOperation({ summary: '深化：按项目取回校清单（计划阶段，未实测）' })
+  checklist(@Param('id', ParseIntPipe) id: number): DeepenChecklistResponse {
+    const massing = this.latestMassing(id);
+    if (!massing) return { ok: false, projectId: id, note: NO_MASSING_NOTE };
+    return {
+      ok: true,
+      projectId: id,
+      criteria: planBackcheck(
+        buildDeepenInstruction({ projectId: id, blocks: massing.blocks, levels: massing.levels }),
+      ),
+    };
   }
 }
