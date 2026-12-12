@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { STAGES } from '@archai/core';
 import { AppModule } from '../../packages/api/src/app.module.js';
 import {
   configureAppAfterInit,
@@ -38,11 +39,11 @@ describe('API 骨架（@nestjs/testing + Fastify adapter）', () => {
     expect(body.ai.provider).toBe('mock');
   });
 
-  it('GET /meta 的八阶段序号与 core 一致', async () => {
+  it('GET /meta 的阶段数与序号和 core 一致', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/meta' });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { stages: { key: string; index: number }[] };
-    expect(body.stages).toHaveLength(8);
-    expect(body.stages.map((s) => s.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(body.stages).toHaveLength(STAGES.length);
+    expect(body.stages.map((s) => s.index)).toEqual(STAGES.map((_, i) => i + 1));
   });
 });

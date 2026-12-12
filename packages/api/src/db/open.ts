@@ -223,6 +223,14 @@ function migrateV2(raw: Database.Database): void {
       created_at TEXT NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
+    -- 回校判定的一次性快照：payload 是整个响应 JSON（rows + summary + unanswered）。
+    -- 不拆列：回校结果是一次性的快照，不参与查询与关联，拆列只会让它和 schema 绑死。
+    CREATE TABLE IF NOT EXISTS backcheck_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_sites_project_unique ON sites(project_id);
     CREATE INDEX IF NOT EXISTS idx_site_layer_assets_project ON site_layer_assets(project_id, layer_id);
     CREATE INDEX IF NOT EXISTS idx_chain_project ON chain_entries(project_id, seq);
@@ -231,6 +239,7 @@ function migrateV2(raw: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_zonings_project ON zonings(project_id, id);
     CREATE INDEX IF NOT EXISTS idx_massings_project ON massings(project_id, id);
     CREATE INDEX IF NOT EXISTS idx_debates_project ON debates(project_id, id);
+    CREATE INDEX IF NOT EXISTS idx_backcheck_runs_project ON backcheck_runs(project_id, created_at DESC);
   `);
 
   ensureColumn(raw, 'projects', 'site_data', "TEXT DEFAULT '{}'");

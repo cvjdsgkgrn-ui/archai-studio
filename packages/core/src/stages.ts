@@ -1,5 +1,7 @@
-// 八阶段定义：全应用唯一来源。
+// 九阶段定义：全应用唯一来源。
 // 前端导航、后端 /meta、进度判定都从这里读，不允许在别处再写一份序号。
+import type { StageStatus } from './stage/status.js';
+
 export interface StageDef {
   key: string;
   index: number;
@@ -7,6 +9,7 @@ export interface StageDef {
   description: string;
   action: string;
   done: string;
+  status?: StageStatus;
 }
 
 export const STAGES: readonly StageDef[] = [
@@ -73,6 +76,14 @@ export const STAGES: readonly StageDef[] = [
     description: '登记建模与出图要复用的模型、图纸和参考，避免下次再找一遍。',
     action: '登记素材',
     done: '至少 1 个素材',
+  },
+  {
+    key: 'deepen',
+    index: 9,
+    label: '深化',
+    description: '把体块变成可交付的深化指令与作业单：构件类型、标高、属性集齐全，可直接按图建模，也可读回模型做回校。',
+    action: '生成深化指令',
+    done: '已生成 deepen.json 与 deepen.md',
   },
 ];
 

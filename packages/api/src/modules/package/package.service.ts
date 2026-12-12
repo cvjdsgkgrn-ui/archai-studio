@@ -11,12 +11,14 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import {
+  buildDeepenInstruction,
   buildProperties,
   buildZip,
   chainToMarkdown,
   csvEscape,
   dxfSummary,
   ifcSummary,
+  type DeepenInstruction,
   type ZipFile,
 } from '@archai/core';
 import * as schema from '../../db/schema.js';
@@ -104,6 +106,36 @@ function collectDirectory(
 function fileExtension(name: string): string {
   const ext = path.extname(String(name ?? '')).toLowerCase();
   return /^\.(png|jpg|jpeg|webp|pdf|gif|dxf)$/.test(ext) ? ext : '.bin';
+}
+
+/** 表格单元格转义：体块名可能带竖线，不转义会把列冲散（同 deepen.controller）。 */
+function cell(text: string): string {
+  return text.replace(/\|/g, '\\|');
+}
+
+/** 深化指令转 Markdown 作业单：一行 = 一个体块的一层，构件挂在该层。 */
+function deepenToMarkdown(instruction: DeepenInstruction): string {
+  const lines = [
+    `# 深化作业单 · 项目 ${instruction.projectId}`,
+    '',
+    `- 版本：${instruction.version}（单位 ${instruction.units}）`,
+    `- 正负零：${instruction.datum.level}，标高 ${instruction.datum.elevation} mm`,
+    `- 容差：面积 ±${instruction.tolerance.areaPct}% / 高度 ±${instruction.tolerance.heightPct}% / 覆盖 ±${instruction.tolerance.coveragePct}% / 标高 ±${instruction.tolerance.elevationMm} mm`,
+    '',
+    '| 体块 | 名称 | 楼层 | 层高(mm) | 构件 |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  for (const block of instruction.blocks) {
+    for (const floor of block.floors) {
+      const components = floor.components.length
+        ? floor.components.map((component) => `${component.id} ×${component.qty}`).join('、')
+        : '—';
+      lines.push(
+        `| ${cell(block.id)} | ${cell(block.name)} | ${cell(floor.level)} | ${floor.heightMm} | ${cell(components)} |`,
+      );
+    }
+  }
+  return `${lines.join('\n')}\n`;
 }
 
 @Injectable()
@@ -324,6 +356,8 @@ export class PackageService {
     }
 
     const massing = this.massing.list(projectId)[0];
+    // 深化件只在「有体块记录且体块数 > 0」时生成；判空口径与 deepen.controller 一致。
+    const deepen = massing && massing.blocks.length > 0 ? massing : null;
     if (massing) {
       const out = this.massing.exports(massing.id);
       files.push({ name: 'model/massing.obj', data: out.obj });
@@ -355,6 +389,19 @@ export class PackageService {
       rows.push(['（未打包）', 'DXF / IFC 面数核对', `DXF ${dxf.faces} 面 · IFC ${ifc.slabs} 板`]);
     } else {
       missing.push('体块（先在第 5 步生成一版）');
+    }
+
+    // 深化指令是体块的派生视图，不复制几何；没有体块就不出件，由清单说缺什么。
+    if (deepen) {
+      const instruction = buildDeepenInstruction({
+        projectId,
+        blocks: deepen.blocks,
+        levels: deepen.levels,
+      });
+      files.push({ name: 'deepen.json', data: JSON.stringify(instruction, null, 2) });
+      files.push({ name: 'deepen.md', data: deepenToMarkdown(instruction) });
+      rows.push(['deepen.json', '深化指令', `archai-deepen/1；项目 #${projectId} 体块与标高派生`]);
+      rows.push(['deepen.md', '深化作业单', '一行 = 一个体块的一层，构件挂在该层']);
     }
 
     const style = this.style.list(projectId)[0];
@@ -437,7 +484,15 @@ export class PackageService {
       '',
       '## 缺失的件',
       '',
-      missing.length ? missing.map((item) => `- ${item}`).join('\n') : '无：本轮八阶段产出齐全。',
+      // 缺件清单与阶段结论解耦：没有体块时 missing 必含「体块」，
+      // 若把阶段结论挂在清单为空这一支，八阶段文案永远走不到。
+      missing.length
+        ? missing.map((item) => `- ${item}`).join('\n')
+        : '无。',
+      '',
+      deepen
+        ? '本包含九阶段产出（含深化指令与作业单）。'
+        : '本包为八阶段产出，缺深化指令（项目还没有体块）。',
       '',
       '## 使用说明',
       '',
