@@ -1,13 +1,25 @@
 // 深化 API：把项目最新一版体块与标高装配成 archai-deepen/1 指令。
 // 装配口径全在 @archai/core 的 buildDeepenInstruction（ADR-0010：派生视图，不复制几何），
-// 本控制器只做「取体块 → 判空 → 交给 core → 包装响应 / 转 Markdown」。
+// 本控制器只做「取体块 → 判空 → 交给 core → 包装响应 / 转 Markdown」，
+// 外加把回校判定结果整份存进 backcheck_runs 留档（存不下只记日志，不影响响应）。
 //
 // 依赖说明：DeepenModule 本轮不允许改，没有 imports: [MassingModule]，
 // 因此不能按 massing.controller 那样 @Inject(MASSING_SVC)。这里注入 @Global 的 DB_HANDLE，
 // 用同一份连接组装同一个 MassingService，读到的仍是同一套 hydrate 逻辑（含旧记录的 levels 补推）。
 // 后续若允许动 module，把这段换成 constructor(@Inject(MASSING_SVC) svc: MassingService) 即可。
-import { Body, Controller, Get, Header, Inject, Param, ParseIntPipe, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Inject,
+  Logger,
+  Param,
+  ParseIntPipe,
+  Post,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import {
   backcheckRows,
@@ -42,15 +54,15 @@ type DeepenCheckSummary = {
   unanswered: number;
 };
 
-type DeepenCheckResponse =
-  | {
-      ok: true;
-      projectId: number;
-      rows: BackcheckRow[];
-      summary: DeepenCheckSummary;
-      unanswered: string[];
-    }
-  | { ok: false; projectId: number; note: string };
+type DeepenCheckOk = {
+  ok: true;
+  projectId: number;
+  rows: BackcheckRow[];
+  summary: DeepenCheckSummary;
+  unanswered: string[];
+};
+
+type DeepenCheckResponse = DeepenCheckOk | { ok: false; projectId: number; note: string };
 
 /** 表格单元格转义：体块名可能带竖线，不转义会把列冲散。 */
 function cell(text: string): string {
@@ -86,9 +98,23 @@ function toMarkdown(instruction: DeepenInstruction): string {
 @Controller()
 export class DeepenController {
   private readonly massing: MassingService;
+  private readonly logger = new Logger(DeepenController.name);
 
-  constructor(@Inject(DB_HANDLE) db: BetterSQLite3Database<typeof schema>) {
+  constructor(@Inject(DB_HANDLE) private readonly db: BetterSQLite3Database<typeof schema>) {
     this.massing = new MassingService(db, new ZoningService(db));
+  }
+
+  /** 把整份判定结果存进 backcheck_runs 留档；存不下只记日志，不能拖累本次响应。 */
+  private archiveBackcheck(payload: DeepenCheckOk): void {
+    try {
+      this.db.run(
+        sql`INSERT INTO backcheck_runs (project_id, payload) VALUES (${payload.projectId}, ${JSON.stringify(payload)})`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `回校判定未落库（project ${payload.projectId}）：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /** 最新一版体块；没有记录或记录里 0 体块都算「还没有体块」。 */
@@ -156,12 +182,14 @@ export class DeepenController {
     const total = rows.length;
     const pass = rows.filter((row) => row.verdict === 'ok').length;
 
-    return {
+    const response: DeepenCheckOk = {
       ok: true,
       projectId: id,
       rows,
       summary: { total, pass, fail: total - pass, unanswered: unanswered.length },
       unanswered,
     };
+    this.archiveBackcheck(response);
+    return response;
   }
 }
