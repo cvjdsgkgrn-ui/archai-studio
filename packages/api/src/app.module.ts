@@ -19,6 +19,7 @@ import { AgentModule } from './modules/agent/agent.module.js';
 import { PackageModule } from './modules/package/package.module.js';
 import { UpdateModule } from './modules/update/update.module.js';
 import { BackcheckModule } from './modules/backcheck/backcheck.module.js';
+import { DeepenModule } from './modules/deepen/deepen.module.js';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { BackcheckModule } from './modules/backcheck/backcheck.module.js';
     PackageModule,
     UpdateModule,
     BackcheckModule,
+    DeepenModule,
   ],
 })
 export class AppModule {}
