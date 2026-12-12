@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
@@ -80,6 +80,16 @@ type CheckRead =
       summary: CheckSummary;
       unanswered: string[];
     };
+
+/** 一条判定历史：summary 与提交判定的汇总同形，createdAt 由后端原样给。 */
+interface HistoryRun {
+  id: string | number;
+  createdAt: string;
+  summary: CheckSummary;
+}
+
+/** GET /projects/:id/deepen/check-history 的响应：本机留档，最多 20 次。 */
+type HistoryRead = { ok: true; projectId: number; runs: HistoryRun[] };
 
 /** pct 是相对百分比，abs 是绝对值，未知值原样显示。 */
 function kindLabel(kind: string) {
@@ -320,12 +330,18 @@ export function DeepenStage({ projectId }: { projectId: number }) {
     (criterion, index) => measured[criterionKey(criterion, index)] !== undefined,
   );
 
+  const queryClient = useQueryClient();
+
   /** 提交实测值换回校结论；判定只发生在后端，前端不算。 */
   const check = useMutation({
     mutationFn: () =>
       api.post<CheckRead>(`/projects/${projectId}/deepen/check`, {
         measured: measuredPayload(criteria, measured),
       }),
+    onSuccess: () => {
+      // 判定落档后历史必然变，取一次新的，别让卡片停在旧列表上。
+      queryClient.invalidateQueries({ queryKey: ['deepen-history', projectId] });
+    },
   });
 
   const checkRead = check.data;
@@ -334,6 +350,13 @@ export function DeepenStage({ projectId }: { projectId: number }) {
       ? checkRead.rows.filter((row) => row.verdict === 'fail').map((row) => row.label)
       : [],
   );
+
+  const historyQuery = useQuery({
+    queryKey: ['deepen-history', projectId],
+    queryFn: () => api.get<HistoryRead>(`/projects/${projectId}/deepen/check-history`),
+  });
+
+  const historyRead = historyQuery.data;
 
   return (
     <div className="grid max-w-3xl gap-4">
@@ -443,6 +466,55 @@ export function DeepenStage({ projectId }: { projectId: number }) {
         </a>
         <span className="text-xs text-faint">Markdown（.md）</span>
       </div>
+
+      <Card>
+        <CardHead title="判定历史" note="本机留档，最多看 20 次" />
+        <div className="grid gap-3 p-4">
+          {historyQuery.isLoading ? <div className="text-[12px] text-faint">读取中…</div> : null}
+          {historyRead ? (
+            historyRead.runs.length === 0 ? (
+              <div className="text-[12px] text-faint">还没有判定记录。</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="text-left text-neutral-500">
+                    <tr className="border-b border-neutral-200">
+                      <th className="py-1.5 pr-2 font-medium">时间</th>
+                      <th className="py-1.5 pr-2 font-medium">共</th>
+                      <th className="py-1.5 pr-2 font-medium">通过</th>
+                      <th className="py-1.5 pr-2 font-medium">未通过</th>
+                      <th className="py-1.5 pr-2 font-medium">答不上来</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyRead.runs.map((run) => (
+                      <tr key={String(run.id)} className="border-b border-neutral-100">
+                        {/* createdAt 原样显示：不在前端格式化，免得和留档时区对不上。 */}
+                        <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                          {run.createdAt}
+                        </td>
+                        <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                          {String(run.summary.total)}
+                        </td>
+                        <td className="py-1 pr-2 tabular-nums text-success">
+                          {String(run.summary.pass)}
+                        </td>
+                        <td className="py-1 pr-2 tabular-nums text-danger">
+                          {String(run.summary.fail)}
+                        </td>
+                        <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                          {String(run.summary.unanswered)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : null}
+          {historyQuery.error ? <ErrorNote error={historyQuery.error} /> : null}
+        </div>
+      </Card>
     </div>
   );
 }
