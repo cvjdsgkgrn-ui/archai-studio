@@ -1,6 +1,20 @@
-import { STAGES } from '@archai/core';
+import { STAGES, countCompleted } from '@archai/core';
+import type { StageStatus } from '@archai/core';
 import { DESIGN_TOOLS } from '../lib/design-tools.js';
 import { projectPath } from '../lib/router.js';
+
+/** 圆点样式与提示语只由阶段状态决定，不参与任何进度判定。 */
+const DOT_CLASS: Record<StageStatus, string> = {
+  done: 'bg-success',
+  pending: 'bg-line',
+  'needs-human': 'bg-warning',
+};
+
+const DOT_TITLE: Record<StageStatus, string> = {
+  done: '已有产物',
+  pending: '还没有产物',
+  'needs-human': '待人工',
+};
 
 /**
  * 项目阶段侧栏。
@@ -20,9 +34,9 @@ export function StageNav({
   projectId: number;
   projectName: string;
   current: string;
-  done: Record<string, boolean> | undefined;
+  done: Record<string, StageStatus | undefined> | undefined;
 }) {
-  const completed = STAGES.filter((s) => done?.[s.key]).length;
+  const completed = countCompleted(STAGES.map((s) => done?.[s.key] ?? 'pending'));
   const percent = Math.round((completed / STAGES.length) * 100);
 
   return (
@@ -54,7 +68,7 @@ export function StageNav({
         <div className="mt-2.5 grid gap-1">
           {STAGES.map((stage) => {
             const active = stage.key === current;
-            const complete = Boolean(done?.[stage.key]);
+            const status: StageStatus = done?.[stage.key] ?? 'pending';
             return (
               <a
                 key={stage.key}
@@ -71,10 +85,8 @@ export function StageNav({
                 </span>
                 <span className="truncate font-medium">{stage.label}</span>
                 <span
-                  className={`h-[7px] w-[7px] justify-self-center rounded-full ${
-                    complete ? 'bg-success' : 'bg-line'
-                  }`}
-                  title={complete ? '已有产物' : '还没有产物'}
+                  className={`h-[7px] w-[7px] justify-self-center rounded-full ${DOT_CLASS[status]}`}
+                  title={DOT_TITLE[status]}
                 />
               </a>
             );

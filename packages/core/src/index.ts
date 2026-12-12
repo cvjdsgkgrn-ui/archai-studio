@@ -6,6 +6,7 @@
 // 分层顺序（自下而上，下层不知道上层）：
 //   schemas（数据契约）→ 算法（几何/分区/导出）→ 上层消费
 
+export * from './stage/status.js';
 export * from './stages.js';
 export * from './version.js';
 export * from './geometry/slice.js';
