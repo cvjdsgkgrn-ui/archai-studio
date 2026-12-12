@@ -1,0 +1,91 @@
+// 深化指令装配：把体块与标高实体压成一条 archai-deepen/1 指令。
+// ADR-0010：这是语义模型的派生视图，几何仍由 massing 算；本文件只回答
+// 「哪个体块、哪一层、要几个什么构件」，不复制任何尺寸。
+// ADR-0004：只出 mass，不造 wall / column。
+import { DeepenInstructionSchema, type DeepenInstruction } from './deepen.js';
+import { normalizeHeights, type MassingBlock } from '../geometry/massing.js';
+
+/** 容差四个字面量与 deepen.ts 一致：模型无权放宽自己的容差。 */
+const TOLERANCE = { areaPct: 5, heightPct: 5, coveragePct: 5, elevationMm: 50 } as const;
+
+/** 米 → 毫米。round 掉浮点尾巴，避免 3.6000000000000005 这种值进契约。 */
+function toMm(metres: number): number {
+  return Math.round(metres * 1000);
+}
+
+/**
+ * 楼面标高的默认写法：与 datum.level 同款（±0.000 / +3.600），数值按毫米拆。
+ * 只在 levels 里找不到匹配标高时才用。
+ */
+function formatLevel(elevationMm: number): string {
+  if (elevationMm === 0) return '±0.000';
+  const sign = elevationMm > 0 ? '+' : '-';
+  const abs = Math.abs(elevationMm);
+  return `${sign}${Math.floor(abs / 1000)}.${String(abs % 1000).padStart(3, '0')}`;
+}
+
+/** 找 elevation 最接近 targetMm 的 level 名；levels 为空返回 null。 */
+function nearestLevelName(
+  levels: readonly { name: string; elevation: number }[],
+  targetMm: number,
+): string | null {
+  let best: { name: string; elevation: number } | null = null;
+  let bestGap = Infinity;
+  for (const level of levels) {
+    const gap = Math.abs(level.elevation - targetMm);
+    if (gap < bestGap) {
+      bestGap = gap;
+      best = level;
+    }
+  }
+  return best ? best.name : null;
+}
+
+/**
+ * 装配一条深化指令。
+ * 层数/层高走 normalizeHeights，与 buildObjPerFloor 遍历体块的口径一致：
+ * heights 长度即层数，缺项按 floorH 补齐。
+ */
+export function buildDeepenInstruction(input: {
+  projectId: number;
+  blocks: readonly MassingBlock[];
+  levels: readonly { name: string; elevation: number }[];
+}): DeepenInstruction {
+  // 正负零：取 elevation 绝对值最小的一层。schema 把 datum.level 锁成 '±0.000'，
+  // 所以那层的 name 不落库，只采用它的 elevation 数值。
+  let datumLevel: { name: string; elevation: number } | null = null;
+  for (const level of input.levels) {
+    if (!datumLevel || Math.abs(level.elevation) < Math.abs(datumLevel.elevation)) datumLevel = level;
+  }
+
+  const blocks = input.blocks.map((block) => {
+    const heights = normalizeHeights(block.heights, Math.max(1, block.layers), block.floorH);
+    // 标高在毫米下累加，避免逐层 +3.6 的二进制误差滚到第 40 层。
+    let cursorMm = toMm(Number(block.baseElev) || 0);
+    const floors = heights.map((height, index) => {
+      const elevationMm = cursorMm;
+      cursorMm += toMm(height);
+      const component = {
+        // 一个体块 = 一个 mass 构件，挂在它的首层（mass 是整块实体，逐层重复会建 N 份）。
+        id: `${block.id}_mass`,
+        type: 'mass',
+        qty: 1,
+      };
+      return {
+        level: nearestLevelName(input.levels, elevationMm) ?? formatLevel(elevationMm),
+        heightMm: toMm(height),
+        components: index === 0 ? [component] : [],
+      };
+    });
+    return { id: block.id, name: block.label, floors };
+  });
+
+  return DeepenInstructionSchema.parse({
+    version: 'archai-deepen/1',
+    projectId: String(input.projectId),
+    units: 'mm',
+    datum: { level: '±0.000', elevation: datumLevel ? datumLevel.elevation : 0 },
+    tolerance: TOLERANCE,
+    blocks,
+  });
+}
