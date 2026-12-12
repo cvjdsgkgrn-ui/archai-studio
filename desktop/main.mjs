@@ -185,7 +185,18 @@ async function createWindow(url) {
     title: 'ArchAI Studio',
     backgroundColor: '#f4f1ea',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    // hiddenInset 把 macOS 的红绿灯浮在内容上（约左上 78×28px）。
+    // 把这个事实告诉前端：它据此给左侧轨道留安全区，否则品牌按钮会被盖住。
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      additionalArguments: [
+        `--archai-desktop=1`,
+        `--archai-platform=${process.platform}`,
+        ...(process.platform === 'darwin' ? ['--archai-titlebar-inset=1'] : []),
+      ],
+    },
   });
   // 外链走系统浏览器：应用内的窗口只装自己的工作台。
   win.webContents.setWindowOpenHandler(({ url: target }) => {

@@ -1,4 +1,7 @@
+import { useEffect, useRef, useState } from 'react';
 import { navigate, type Route } from '../lib/router.js';
+import { hasInsetTitleBar } from '../lib/platform.js';
+import { useHealth } from '../lib/queries.js';
 
 /** 品牌标记：一个「剖面里的房子」，与旧的屋顶图标区分开。 */
 function BrandMark() {
@@ -52,7 +55,12 @@ export function AppRail({ route }: { route: Route }) {
   const activeName = route.name === 'project' ? 'projects' : route.name;
 
   return (
-    <aside className="sticky top-0 flex h-screen w-14 shrink-0 flex-col items-center gap-2 bg-rail px-2 py-4 text-slate-400 sm:w-[72px] sm:px-2.5">
+    <aside
+      className="sticky top-0 flex h-screen w-14 shrink-0 flex-col items-center gap-2 overflow-visible bg-rail px-2 pb-4 text-slate-400 sm:w-[72px] sm:px-2.5"
+      // macOS 的 hiddenInset 窗口把红绿灯浮在左上角（约 78×28）。
+      // 轨道顶部的品牌按钮正好落在那块，必须让开；浏览器与其它平台没有这层。
+      style={{ paddingTop: hasInsetTitleBar ? 44 : 16 }}
+    >
       <button
         type="button"
         aria-label="回到项目列表"
@@ -93,9 +101,106 @@ export function AppRail({ route }: { route: Route }) {
       })}
 
       <div className="flex-1" />
-      <div className="grid h-8 w-8 place-items-center rounded-full bg-rail-line text-[11px] font-bold text-slate-300" title="本地用户">
-        GA
-      </div>
+      <AccountButton />
     </aside>
+  );
+}
+
+/**
+ * 左下角的本地账户入口。
+ *
+ * 这个应用没有登录：数据全在本机，标题里写的就是"本地用户"。
+ * 但按钮必须能点——点开给三个真实可做的事：看激活状态、去设置里配 key、看版本。
+ * 上一版把它做成一个纯 div，看起来像按钮却什么也不响应。
+ */
+function AccountButton() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement | null>(null);
+  const health = useHealth();
+
+  // 点外面关掉。用 pointerdown 而不是 click：要赶在别的 click 处理之前收起来。
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const offline = Boolean(health.data?.ai?.offline);
+
+  return (
+    <div ref={box} className="relative">
+      <button
+        type="button"
+        aria-label="本地账户"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        title="本地账户"
+        onClick={() => setOpen((value) => !value)}
+        className={`grid h-8 w-8 place-items-center rounded-full bg-rail-line text-[11px] font-bold text-slate-300 transition-colors hover:bg-white/[0.14] hover:text-white ${
+          open ? 'ring-2 ring-accent/60' : ''
+        }`}
+      >
+        GA
+      </button>
+
+      {open ? (
+        <div
+          role="menu"
+          aria-label="本地账户菜单"
+          className="absolute bottom-11 left-1 z-30 w-60 rounded-xl border border-line bg-surface p-3 text-ink shadow-float"
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-full bg-accent-soft text-[12px] font-bold text-accent-strong">
+              GA
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-[12.5px] font-semibold">本地用户</div>
+              <div className="text-[10.5px] text-muted">
+                数据只在这台机器 · {health.data ? `v${health.data.version}` : '版本未知'}
+              </div>
+            </div>
+          </div>
+
+          <div className="my-2.5 h-px bg-line" />
+
+          <div className="grid gap-1">
+            <div className="flex items-center justify-between px-1 py-1 text-[11.5px]">
+              <span className="text-muted">本地服务</span>
+              <span className={health.error ? 'text-danger' : 'text-success'}>
+                {health.isPending ? '连接中…' : health.error ? '未连接' : '已连接'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between px-1 py-1 text-[11.5px]">
+              <span className="text-muted">AI 提供方</span>
+              <span className={offline ? 'text-warning' : 'text-ink'}>{offline ? '离线模式' : '已配置'}</span>
+            </div>
+          </div>
+
+          <div className="my-2.5 h-px bg-line" />
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              navigate({ name: 'settings' });
+            }}
+            className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] hover:bg-surface-2"
+          >
+            账户与 AI 设置 →
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }

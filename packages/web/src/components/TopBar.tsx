@@ -1,6 +1,7 @@
 import { STAGES } from '@archai/core';
 import { useHealth, useProject } from '../lib/queries.js';
 import { navigate, type Route } from '../lib/router.js';
+import { hasInsetTitleBar } from '../lib/platform.js';
 
 /**
  * 顶栏：面包屑 + 服务状态。
@@ -37,8 +38,20 @@ export function TopBar({ route }: { route: Route }) {
         : { text: '本地服务已连接', dot: 'bg-success', tone: 'text-muted' };
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-surface/92 px-4 backdrop-blur sm:h-[60px] sm:px-6">
-      <nav aria-label="面包屑" className="flex min-w-0 items-center gap-2 text-[11.5px] text-muted">
+    <header
+      // 桌面壳把标题栏隐藏了：顶栏自己当拖拽区，否则窗口挪不动。
+      // 子元素（面包屑按钮、状态胶囊）需要 app-region: no-drag 才能点。
+      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+      className={`sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-surface/92 px-4 backdrop-blur sm:px-6 ${
+        // hiddenInset 下红绿灯占住左上角，顶栏要整体下移，不然面包屑会被压住。
+        hasInsetTitleBar ? 'h-[52px] pt-4' : 'h-14 sm:h-[60px]'
+      }`}
+    >
+      <nav
+        aria-label="面包屑"
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        className="flex min-w-0 items-center gap-2 text-[11.5px] text-muted"
+      >
         {crumbs.map((c, i) => (
           <span key={`${c.label}-${i}`} className="flex min-w-0 items-center gap-2">
             {i > 0 ? <span className="text-line-strong">/</span> : null}
@@ -53,7 +66,10 @@ export function TopBar({ route }: { route: Route }) {
         ))}
       </nav>
 
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        className="ml-auto flex shrink-0 items-center gap-2"
+      >
         <span
           className={`inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[10.5px] ${status.tone}`}
           title={health.error ? String(health.error instanceof Error ? health.error.message : health.error) : status.text}
