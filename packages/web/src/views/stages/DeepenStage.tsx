@@ -37,6 +37,27 @@ type DeepenRead =
   | { ok: false; projectId: number; note: string }
   | { ok: true; projectId: number; note?: string; instruction?: DeepenInstruction };
 
+/** 回校清单的一条判据：kind 决定这份数怎么读，actual 留给读回模型后填。 */
+interface DeepenCriterion {
+  label: string;
+  expected: number;
+  actual?: number | null;
+  kind: 'pct' | 'abs';
+  unit: string;
+}
+
+/** GET /projects/:id/deepen/checklist 的响应：成功带判据，失败带 note。契约字段固定。 */
+type ChecklistRead =
+  | { ok: false; projectId: number; note: string }
+  | { ok: true; projectId: number; criteria: DeepenCriterion[] };
+
+/** pct 是相对百分比，abs 是绝对值，未知值原样显示。 */
+function kindLabel(kind: string) {
+  if (kind === 'pct') return '相对 %';
+  if (kind === 'abs') return '绝对';
+  return String(kind);
+}
+
 /** 体块 × 楼层展开成表格行；首行带 rowSpan 显示体块名。 */
 function tableRows(blocks: DeepenBlock[]) {
   return blocks.flatMap((block) => {
@@ -126,6 +147,52 @@ function InstructionView({ instruction }: { instruction?: DeepenInstruction }) {
   );
 }
 
+function ChecklistView({ criteria }: { criteria?: DeepenCriterion[] }) {
+  if (!criteria) {
+    return <div className="text-[12px] text-faint">接口返回 ok，但没有带 criteria。</div>;
+  }
+
+  return (
+    <div className="grid gap-2">
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead className="text-left text-neutral-500">
+            <tr className="border-b border-neutral-200">
+              <th className="py-1.5 pr-2 font-medium">项目</th>
+              <th className="py-1.5 pr-2 font-medium">判据类型</th>
+              <th className="py-1.5 pr-2 font-medium">单位</th>
+              <th className="py-1.5 pr-2 font-medium">期望值</th>
+            </tr>
+          </thead>
+          <tbody>
+            {criteria.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="py-2 text-[12px] text-faint">
+                  清单里没有判据。
+                </td>
+              </tr>
+            ) : (
+              criteria.map((criterion, index) => (
+                <tr key={`${criterion.label}-${index}`} className="border-b border-neutral-100">
+                  <td className="py-1 pr-2 text-neutral-600">{criterion.label}</td>
+                  <td className="py-1 pr-2 text-neutral-600">{kindLabel(criterion.kind)}</td>
+                  <td className="py-1 pr-2 text-neutral-600">{String(criterion.unit)}</td>
+                  <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                    {String(criterion.expected)}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="text-[11px] text-faint">
+        共 {criteria.length} 条。actual 一列留给读回模型后填。
+      </div>
+    </div>
+  );
+}
+
 /** 深化：说明、接口状态与作业单下载。 */
 export function DeepenStage({ projectId }: { projectId: number }) {
   const deepen = useQuery({
@@ -135,6 +202,13 @@ export function DeepenStage({ projectId }: { projectId: number }) {
 
   const read = deepen.data;
   const instruction = read && read.ok ? read.instruction : undefined;
+
+  const checklistQuery = useQuery({
+    queryKey: ['deepen-checklist', projectId],
+    queryFn: () => api.get<ChecklistRead>(`/projects/${projectId}/deepen/checklist`),
+  });
+
+  const checklistRead = checklistQuery.data;
 
   return (
     <div className="grid max-w-3xl gap-4">
@@ -162,6 +236,24 @@ export function DeepenStage({ projectId }: { projectId: number }) {
               </div>
             )
           ) : null}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHead title="回校清单" note="照这张表量，量完填回 actual 就能判" />
+        <div className="grid gap-3 p-4">
+          {checklistQuery.isLoading ? <div className="text-[12px] text-faint">读取中…</div> : null}
+          {checklistRead ? (
+            checklistRead.ok ? (
+              <ChecklistView criteria={checklistRead.criteria} />
+            ) : (
+              <div className="grid gap-1">
+                <div className="text-[11px] text-muted">note</div>
+                <div className="text-xs leading-relaxed text-ink">{checklistRead.note}</div>
+              </div>
+            )
+          ) : null}
+          {checklistQuery.error ? <ErrorNote error={checklistQuery.error} /> : null}
         </div>
       </Card>
 
