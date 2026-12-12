@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
@@ -147,7 +148,27 @@ function InstructionView({ instruction }: { instruction?: DeepenInstruction }) {
   );
 }
 
-function ChecklistView({ criteria }: { criteria?: DeepenCriterion[] }) {
+/**
+ * 与 components/Field.tsx 中 Input 的 INPUT_BASE 同一套类，只去掉 w-full 并压矮高度：
+ * 表格行内放不下 h-9 的整行输入框。Field.tsx 里的 INPUT_BASE 未导出，故在此镜像一份。
+ */
+const MEASURED_INPUT =
+  'rounded-[8px] border border-line-strong bg-surface px-2.5 text-[13px] text-ink outline-none transition-colors placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/10 disabled:bg-surface-2 disabled:text-muted';
+
+/** 每条判据在表格里的稳定 key：label 可能重名，拼上序号区分。 */
+function criterionKey(criterion: DeepenCriterion, index: number) {
+  return `${criterion.label}-${index}`;
+}
+
+function ChecklistView({
+  criteria,
+  measured,
+  onMeasuredChange,
+}: {
+  criteria?: DeepenCriterion[];
+  measured: Record<string, number | undefined>;
+  onMeasuredChange: (key: string, value: number | undefined) => void;
+}) {
   if (!criteria) {
     return <div className="text-[12px] text-faint">接口返回 ok，但没有带 criteria。</div>;
   }
@@ -162,32 +183,52 @@ function ChecklistView({ criteria }: { criteria?: DeepenCriterion[] }) {
               <th className="py-1.5 pr-2 font-medium">判据类型</th>
               <th className="py-1.5 pr-2 font-medium">单位</th>
               <th className="py-1.5 pr-2 font-medium">期望值</th>
+              <th className="py-1.5 pr-2 font-medium">实测</th>
             </tr>
           </thead>
           <tbody>
             {criteria.length === 0 ? (
               <tr>
-                <td colSpan={4} className="py-2 text-[12px] text-faint">
+                <td colSpan={5} className="py-2 text-[12px] text-faint">
                   清单里没有判据。
                 </td>
               </tr>
             ) : (
-              criteria.map((criterion, index) => (
-                <tr key={`${criterion.label}-${index}`} className="border-b border-neutral-100">
-                  <td className="py-1 pr-2 text-neutral-600">{criterion.label}</td>
-                  <td className="py-1 pr-2 text-neutral-600">{kindLabel(criterion.kind)}</td>
-                  <td className="py-1 pr-2 text-neutral-600">{String(criterion.unit)}</td>
-                  <td className="py-1 pr-2 tabular-nums text-neutral-600">
-                    {String(criterion.expected)}
-                  </td>
-                </tr>
-              ))
+              criteria.map((criterion, index) => {
+                const key = criterionKey(criterion, index);
+                return (
+                  <tr key={key} className="border-b border-neutral-100">
+                    <td className="py-1 pr-2 text-neutral-600">{criterion.label}</td>
+                    <td className="py-1 pr-2 text-neutral-600">{kindLabel(criterion.kind)}</td>
+                    <td className="py-1 pr-2 text-neutral-600">{String(criterion.unit)}</td>
+                    <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                      {String(criterion.expected)}
+                    </td>
+                    <td className="py-1 pr-2">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        aria-label={`${criterion.label} 实测`}
+                        value={measured[key] ?? ''}
+                        onChange={(event) => {
+                          const next = parseFloat(event.target.value);
+                          onMeasuredChange(key, Number.isFinite(next) ? next : undefined);
+                        }}
+                        className={`${MEASURED_INPUT} h-8 w-24 tabular-nums`}
+                      />
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
       <div className="text-[11px] text-faint">
         共 {criteria.length} 条。actual 一列留给读回模型后填。
+      </div>
+      <div className="text-[11px] text-faint">
+        填多少算多少；没填的项提交后会计入「答不上来」。
       </div>
     </div>
   );
@@ -209,6 +250,9 @@ export function DeepenStage({ projectId }: { projectId: number }) {
   });
 
   const checklistRead = checklistQuery.data;
+
+  /** 实测值按判据 key 存，值为 undefined 表示没量/没填。提交留给下一张卡片。 */
+  const [measured, setMeasured] = useState<Record<string, number | undefined>>({});
 
   return (
     <div className="grid max-w-3xl gap-4">
@@ -245,7 +289,13 @@ export function DeepenStage({ projectId }: { projectId: number }) {
           {checklistQuery.isLoading ? <div className="text-[12px] text-faint">读取中…</div> : null}
           {checklistRead ? (
             checklistRead.ok ? (
-              <ChecklistView criteria={checklistRead.criteria} />
+              <ChecklistView
+                criteria={checklistRead.criteria}
+                measured={measured}
+                onMeasuredChange={(key, value) =>
+                  setMeasured((prev) => ({ ...prev, [key]: value }))
+                }
+              />
             ) : (
               <div className="grid gap-1">
                 <div className="text-[11px] text-muted">note</div>
