@@ -11,8 +11,8 @@ import type { BackcheckCriterion } from '../geometry/backcheck.js';
  * 把实测值按 label 配到计划项上。
  *
  * 规则：
- *   · planned 里的 label 在 measured 中有有限数字 → 产出一条 { label, expected, actual, kind, unit }，
- *     actual 取自 measured，不复用计划里的空串占位。
+ *   · planned 里的 label 在 measured 中有有限数字 → 产出一条 { label, expected, actual, kind, unit, absTolerance? }，
+ *     actual 取自 measured，不复用计划里的空串占位；absTolerance 仅当计划项设了值时才带上。
  *   · 没有对应数字（缺失、非 number、NaN / Infinity）→ 不进 filled，label 记入 unanswered，
  *     由调用方决定补量还是判「量不出来」。
  *
@@ -38,12 +38,16 @@ export function fillActuals(
     }
 
     // 重建对象而不是展开 item：计划里的 actual 是空串占位，展开会把占位一起带进来。
+    // 代价是字段必须逐个列出，新增字段时容易漏——这是已知的脆点（absTolerance 就漏过一次，
+    // 导致设了 0 的项回落成默认 50mm 容差）。加字段时记得同步这里。
+    // absTolerance 用带条件展开，保持「没设就不出现」的语义，与计划侧一致。
     filled.push({
       label: item.label,
       expected: item.expected,
       actual: value,
       kind: item.kind,
       unit: item.unit,
+      ...(item.absTolerance === undefined ? {} : { absTolerance: item.absTolerance }),
     });
   }
 
