@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Button } from '../../components/Button.js';
 import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { api } from '../../lib/api.js';
@@ -51,6 +52,34 @@ interface DeepenCriterion {
 type ChecklistRead =
   | { ok: false; projectId: number; note: string }
   | { ok: true; projectId: number; criteria: DeepenCriterion[] };
+
+/** 复核结论的一行：delta 是后端算好的带单位文案，verdict 只有 ok / fail。 */
+interface CheckRow {
+  label: string;
+  expected: number;
+  actual: number;
+  delta: string;
+  verdict: 'ok' | 'fail';
+}
+
+/** 复核汇总：total 是参与比较的条数（已填项），unanswered 单列。 */
+interface CheckSummary {
+  total: number;
+  pass: number;
+  fail: number;
+  unanswered: number;
+}
+
+/** POST /projects/:id/deepen/check 的响应：成功带逐行结论，取不到体块时带 note。 */
+type CheckRead =
+  | { ok: false; projectId: number; note: string }
+  | {
+      ok: true;
+      projectId: number;
+      rows: CheckRow[];
+      summary: CheckSummary;
+      unanswered: string[];
+    };
 
 /** pct 是相对百分比，abs 是绝对值，未知值原样显示。 */
 function kindLabel(kind: string) {
@@ -160,14 +189,44 @@ function criterionKey(criterion: DeepenCriterion, index: number) {
   return `${criterion.label}-${index}`;
 }
 
+/**
+ * 判负行的输入框也跟整行走危险色。
+ * 直接再追加一个 text-danger 会和 MEASURED_INPUT 里的 text-ink 抢同一属性（生成顺序决定谁赢），
+ * 所以把那段里唯一的 text-ink 换掉，保证只剩一个颜色类。
+ */
+function measuredInputClass(fail: boolean) {
+  const tone = fail ? 'text-danger' : 'text-ink';
+  return `${MEASURED_INPUT.replace('text-ink', tone)} h-8 w-24 tabular-nums`;
+}
+
+/**
+ * 提交用的实测值：后端 fillActuals 只认 label，表格却按「label-序号」存值，这里翻回去。
+ * 只带填了的项——没填的留给后端计入「答不上来」，不能凑 0 参与比较。
+ * label 重名时后一项覆盖前一项，与后端按 label 取值的口径一致。
+ */
+function measuredPayload(
+  criteria: DeepenCriterion[],
+  measured: Record<string, number | undefined>,
+): Record<string, number> {
+  const payload: Record<string, number> = {};
+  criteria.forEach((criterion, index) => {
+    const value = measured[criterionKey(criterion, index)];
+    if (value !== undefined) payload[criterion.label] = value;
+  });
+  return payload;
+}
+
 function ChecklistView({
   criteria,
   measured,
   onMeasuredChange,
+  failedLabels,
 }: {
   criteria?: DeepenCriterion[];
   measured: Record<string, number | undefined>;
   onMeasuredChange: (key: string, value: number | undefined) => void;
+  /** 上次判定 verdict 为 fail 的 label；命中就整行文字转危险色。 */
+  failedLabels?: ReadonlySet<string>;
 }) {
   if (!criteria) {
     return <div className="text-[12px] text-faint">接口返回 ok，但没有带 criteria。</div>;
@@ -196,12 +255,14 @@ function ChecklistView({
             ) : (
               criteria.map((criterion, index) => {
                 const key = criterionKey(criterion, index);
+                const isFail = failedLabels?.has(criterion.label) ?? false;
+                const tone = isFail ? 'text-danger' : 'text-neutral-600';
                 return (
                   <tr key={key} className="border-b border-neutral-100">
-                    <td className="py-1 pr-2 text-neutral-600">{criterion.label}</td>
-                    <td className="py-1 pr-2 text-neutral-600">{kindLabel(criterion.kind)}</td>
-                    <td className="py-1 pr-2 text-neutral-600">{String(criterion.unit)}</td>
-                    <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                    <td className={`py-1 pr-2 ${tone}`}>{criterion.label}</td>
+                    <td className={`py-1 pr-2 ${tone}`}>{kindLabel(criterion.kind)}</td>
+                    <td className={`py-1 pr-2 ${tone}`}>{String(criterion.unit)}</td>
+                    <td className={`py-1 pr-2 tabular-nums ${tone}`}>
                       {String(criterion.expected)}
                     </td>
                     <td className="py-1 pr-2">
@@ -214,7 +275,7 @@ function ChecklistView({
                           const next = parseFloat(event.target.value);
                           onMeasuredChange(key, Number.isFinite(next) ? next : undefined);
                         }}
-                        className={`${MEASURED_INPUT} h-8 w-24 tabular-nums`}
+                        className={measuredInputClass(isFail)}
                       />
                     </td>
                   </tr>
@@ -251,8 +312,28 @@ export function DeepenStage({ projectId }: { projectId: number }) {
 
   const checklistRead = checklistQuery.data;
 
-  /** 实测值按判据 key 存，值为 undefined 表示没量/没填。提交留给下一张卡片。 */
+  /** 实测值按判据 key 存，值为 undefined 表示没量/没填。 */
   const [measured, setMeasured] = useState<Record<string, number | undefined>>({});
+
+  const criteria = checklistRead && checklistRead.ok ? checklistRead.criteria : [];
+  const hasMeasured = criteria.some(
+    (criterion, index) => measured[criterionKey(criterion, index)] !== undefined,
+  );
+
+  /** 提交实测值换回校结论；判定只发生在后端，前端不算。 */
+  const check = useMutation({
+    mutationFn: () =>
+      api.post<CheckRead>(`/projects/${projectId}/deepen/check`, {
+        measured: measuredPayload(criteria, measured),
+      }),
+  });
+
+  const checkRead = check.data;
+  const failedLabels = new Set(
+    checkRead && checkRead.ok
+      ? checkRead.rows.filter((row) => row.verdict === 'fail').map((row) => row.label)
+      : [],
+  );
 
   return (
     <div className="grid max-w-3xl gap-4">
@@ -289,13 +370,56 @@ export function DeepenStage({ projectId }: { projectId: number }) {
           {checklistQuery.isLoading ? <div className="text-[12px] text-faint">读取中…</div> : null}
           {checklistRead ? (
             checklistRead.ok ? (
-              <ChecklistView
-                criteria={checklistRead.criteria}
-                measured={measured}
-                onMeasuredChange={(key, value) =>
-                  setMeasured((prev) => ({ ...prev, [key]: value }))
-                }
-              />
+              <>
+                <ChecklistView
+                  criteria={checklistRead.criteria}
+                  measured={measured}
+                  failedLabels={failedLabels}
+                  onMeasuredChange={(key, value) =>
+                    setMeasured((prev) => ({ ...prev, [key]: value }))
+                  }
+                />
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="primary"
+                    disabled={!hasMeasured || check.isPending}
+                    onClick={() => check.mutate()}
+                  >
+                    {check.isPending ? '判定中…' : '提交判定'}
+                  </Button>
+                </div>
+
+                {checkRead ? (
+                  checkRead.ok ? (
+                    <div className="grid gap-1">
+                      <div className="text-[12px] text-muted">
+                        共 <span className="tabular-nums text-ink">{checkRead.summary.total}</span>{' '}
+                        条 · 通过{' '}
+                        <span className="tabular-nums text-success">{checkRead.summary.pass}</span>{' '}
+                        · 未通过{' '}
+                        <span className="tabular-nums text-danger">{checkRead.summary.fail}</span> ·
+                        答不上来{' '}
+                        <span className="tabular-nums text-ink">
+                          {checkRead.summary.unanswered}
+                        </span>
+                      </div>
+                      {checkRead.unanswered.length > 0 ? (
+                        <div className="text-[11px] leading-relaxed text-faint">
+                          答不上来：{checkRead.unanswered.join('、')}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="grid gap-1">
+                      <div className="text-[11px] text-muted">note</div>
+                      <div className="text-xs leading-relaxed text-ink">{checkRead.note}</div>
+                    </div>
+                  )
+                ) : null}
+
+                {check.error ? <ErrorNote error={check.error} /> : null}
+              </>
             ) : (
               <div className="grid gap-1">
                 <div className="text-[11px] text-muted">note</div>
