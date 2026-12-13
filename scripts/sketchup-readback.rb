@@ -39,10 +39,11 @@
 #   · 只遍历 model.entities 顶层的 Group / ComponentInstance；嵌套实体不单独展开，
 #     因为父级体积已包含子级，展开会重复计算。
 #   · SketchUp 内部长度单位是英寸。entity.volume 返回 in³，
-#     1 m³ = 1e9 in³，故除以 1e9 得 m³。
-#   · 底面面积用 entity.bounds 的宽 × 深。bounds 返回 Length（数值单位英寸），
-#     先 to_mm 换成毫米，再相乘并除以 1e6 得 m²（1 m² = 1e6 mm²）；
-#     直接拿英寸值除以 1e6 会把面积放大约 645 倍。
+#     1 in³ = 16387.064 mm³，1 m³ = 1e9 in³；故 in³ 除以 1e9 得 m³（近似即可）。
+#   · 底面面积用 entity.bounds 的宽 × 深。bounds.width / depth 的返回类型
+#     在不同版本可能是 Float（英寸数值）或 Length（Numeric 子类，to_f 给英寸），
+#     不保证有 .to_mm；统一先 to_f 再 ×25.4 换成毫米，相乘后除以 1e6 得 m²
+#     （1 m² = 1e6 mm²）；直接拿英寸值除以 1e6 会把面积放大约 645 倍。
 #   · 非 manifold solid 的 Group 调 volume 会抛异常，该实体体积记 null，
 #     不让一条坏数据中断整份导出。
 #   · 只读：不调用 start_operation / commit_operation，也不调用 Sketchup.quit。
@@ -73,10 +74,11 @@ begin
       end
 
     bounds = entity.bounds
-    # bounds.width / depth 是 Length（数值单位英寸）；先转 mm，
-    # 宽(mm) × 深(mm) / 1e6 = m²。
-    width_mm = bounds.width.to_mm
-    depth_mm = bounds.depth.to_mm
+    # SketchUp 内部长度单位是英寸。bounds.width 返回值的「数值」就是英寸数，
+    # 无论它是 Float 还是 Length（Length 是 Numeric 子类，to_f 给英寸），
+    # 都先 to_f 再 ×25.4 换成毫米 —— 这样两种返回类型都对，不依赖 to_mm 是否存在。
+    width_mm = bounds.width.to_f * 25.4
+    depth_mm = bounds.depth.to_f * 25.4
     footprint_m2 = (width_mm * depth_mm / 1_000_000.0).round(6)
 
     entities << {
