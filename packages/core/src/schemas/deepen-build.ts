@@ -1,7 +1,7 @@
 // 深化指令装配：把体块与标高实体压成一条 archai-deepen/1 指令。
 // ADR-0010：这是语义模型的派生视图，几何仍由 massing 算；本文件只回答
 // 「哪个体块、哪一层、要几个什么构件」，不复制任何尺寸。
-// ADR-0004：只出 mass，不造 wall / column。
+// ADR-0004：出 mass 与逐层 slab；不造 wall / column（那需要柱网，属新增几何）。
 import { DeepenInstructionSchema, type DeepenInstruction } from './deepen.js';
 import { normalizeHeights, type MassingBlock } from '../geometry/massing.js';
 
@@ -71,10 +71,15 @@ export function buildDeepenInstruction(input: {
         type: 'mass',
         qty: 1,
       };
+      // 楼板逐层可推导：ADR-0004 写明 slab 能从每层 footprint 直接推出，不需要新增任何输入，
+      // 所以每层都挂一块，id 带层序号（L1/L2…）避免同一体块内重名。
+      // 只写 type 与 qty：schema 的构件只有 id/type/qty 三个字段，板厚属于类型参数（默认 0.2m），
+      // 当前 schema 不承载它，不要硬塞进 id 或 qty。
+      const slab = { id: `${block.id}_slab_L${index + 1}`, type: 'slab', qty: 1 };
       return {
         level: nearestLevelName(input.levels, elevationMm) ?? formatLevel(elevationMm),
         heightMm: toMm(height),
-        components: index === 0 ? [component] : [],
+        components: [...(index === 0 ? [component] : []), slab],
       };
     });
     return { id: block.id, name: block.label, floors };
