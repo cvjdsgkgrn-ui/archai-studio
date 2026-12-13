@@ -8,7 +8,11 @@ import { normalizeHeights, type MassingBlock } from '../geometry/massing.js';
 /** 容差四个字面量与 deepen.ts 一致：模型无权放宽自己的容差。 */
 const TOLERANCE = { areaPct: 5, heightPct: 5, coveragePct: 5, elevationMm: 50 } as const;
 
-/** 柱网默认值（米）：ADR-0004 的默认柱距 8m × 8m。 */
+/**
+ * 柱网默认值（米）：ADR-0004 的默认柱距 8m × 8m。
+ * 8m × 8m 是产品约定（用户指定），不是几何推导出来的经验值；
+ * 前端深化页可传 columnGrid 覆盖它，覆盖值不改变下面的排布算法。
+ */
 const DEFAULT_COLUMN_GRID = { x: 8, y: 8 } as const;
 
 /** 米 → 毫米。round 掉浮点尾巴，避免 3.6000000000000005 这种值进契约。 */
@@ -66,9 +70,9 @@ export function buildDeepenInstruction(input: {
 
   const blocks = input.blocks.map((block) => {
     const heights = normalizeHeights(block.heights, Math.max(1, block.layers), block.floorH);
-    // 柱数按柱网排布算：x 方向柱数 × y 方向柱数。
-    // ceil 是为了 8m 边界恰好落柱（8m/8m = 1 根，而不是 0 根起排）；
-    // max(1, ...) 是为了极小体块（跨度不足一个柱距、甚至为 0）至少有一根柱。
+    // 柱数按柱网排布算：ceil(max(1, mW) / gridX) × ceil(max(1, mD) / gridY)。
+    // - ceil：让 8m 边界恰好落柱，16m 出 2 根而不是 1.99 截断成 1 根；
+    // - max(1, ..)：保证极小体块（跨度不足一个柱距、甚至为 0）至少有一根柱。
     const columnsX = Math.ceil(Math.max(1, block.mW) / grid.x);
     const columnsY = Math.ceil(Math.max(1, block.mD) / grid.y);
     const columnCount = columnsX * columnsY;
