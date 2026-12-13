@@ -36,7 +36,7 @@
 ```bash
 npm start     # http://127.0.0.1:4399（Node ≥ 22）
 npm run dev   # 改动自动重启
-npm test      # 483 项
+npm test      # 488 项
 ```
 
 ---
@@ -248,14 +248,14 @@ AI 有四种来源：
 | 桌面     | Electron 壳内置本地服务，dmg / exe（后端打成单文件 bundle 再 fork）   |
 | 桥接     | Python 3.13+ / `bridge/`，独立环境，不进主包依赖                    |
 
-core 11,939 行、api 9,311 行、web 7,597 行、74 个 Node 测试文件、13 个 web 测试文件。
+core 11,939 行、api 9,311 行、web 7,597 行、75 个 Node 测试文件、13 个 web 测试文件。
 
 ---
 
 ## 测试
 
 ```bash
-npm test          # Node 侧：483 项，74 个文件
+npm test          # Node 侧：488 项，75 个文件
 npm run test:web  # web 侧：45 项，13 个文件
 ```
 
