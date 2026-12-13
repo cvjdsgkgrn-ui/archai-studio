@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
+import { Textarea } from '../../components/Field.js';
 import { api } from '../../lib/api.js';
 
 /** 深化指令里的一个构件条目：type 为构件类型，qty 为该类型的数量。 */
@@ -41,6 +42,8 @@ type DeepenRead =
 
 /** 回校清单的一条判据：kind 决定这份数怎么读，actual 留给读回模型后填。 */
 interface DeepenCriterion {
+  /** 机器可读的稳定标识（如 z2_qty），planBackcheck 必带且全表唯一；批量回填按它配。 */
+  code: string;
   label: string;
   expected: number;
   actual?: number | null;
@@ -200,6 +203,26 @@ function criterionKey(criterion: DeepenCriterion, index: number) {
 }
 
 /**
+ * 把粘贴对象摊成「判据 key → 实测值」的补丁：按 code 配，不认中文 label。
+ * 清单里没有的 key 一律忽略；值不是有限数字（含数字字符串之外的脏值）就跳过，
+ * 不往 measured 里塞 NaN——那会让输入框显示空、提交时又被当成已填。
+ */
+function pastedMeasured(
+  criteria: DeepenCriterion[],
+  source: Record<string, unknown>,
+): Record<string, number> {
+  const patch: Record<string, number> = {};
+  criteria.forEach((criterion, index) => {
+    const raw = source[criterion.code];
+    const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      patch[criterionKey(criterion, index)] = value;
+    }
+  });
+  return patch;
+}
+
+/**
  * 判负行的输入框也跟整行走危险色。
  * 直接再追加一个 text-danger 会和 MEASURED_INPUT 里的 text-ink 抢同一属性（生成顺序决定谁赢），
  * 所以把那段里唯一的 text-ink 换掉，保证只剩一个颜色类。
@@ -325,10 +348,36 @@ export function DeepenStage({ projectId }: { projectId: number }) {
   /** 实测值按判据 key 存，值为 undefined 表示没量/没填。 */
   const [measured, setMeasured] = useState<Record<string, number | undefined>>({});
 
+  /** 批量回填：粘贴的 JSON 原文；解析错误只留在本卡片里，不打断页面。 */
+  const [pastedJson, setPastedJson] = useState('');
+  const [pasteError, setPasteError] = useState<string | null>(null);
+
   const criteria = checklistRead && checklistRead.ok ? checklistRead.criteria : [];
   const hasMeasured = criteria.some(
     (criterion, index) => measured[criterionKey(criterion, index)] !== undefined,
   );
+
+  /**
+   * 解析粘贴的 JSON 并按 code 填进实测列；解析失败只置错误提示，不抛。
+   * 成功后清空 textarea，已填的实测值留着让用户核对，再走原有的「提交判定」。
+   */
+  function applyPastedJson() {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(pastedJson);
+    } catch {
+      setPasteError('JSON 格式有错');
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setPasteError('JSON 格式有错');
+      return;
+    }
+    const patch = pastedMeasured(criteria, parsed as Record<string, unknown>);
+    setMeasured((prev) => ({ ...prev, ...patch }));
+    setPasteError(null);
+    setPastedJson('');
+  }
 
   const queryClient = useQueryClient();
 
@@ -394,6 +443,28 @@ export function DeepenStage({ projectId }: { projectId: number }) {
           {checklistRead ? (
             checklistRead.ok ? (
               <>
+                <div className="grid gap-2">
+                  <Textarea
+                    rows={3}
+                    aria-label="实测 JSON"
+                    placeholder={'粘贴实测 JSON，形如 {"z2_qty": 2, "z3_L1_h": 3600}'}
+                    value={pastedJson}
+                    onChange={(event) => {
+                      setPastedJson(event.target.value);
+                      setPasteError(null);
+                    }}
+                  />
+                  <div className="flex items-center gap-2">
+                    <Button onClick={applyPastedJson}>应用到实测列</Button>
+                  </div>
+                  <div className="text-[11px] text-faint">
+                    key 用回校清单里的 code（如 z2_qty），不是中文 label。
+                  </div>
+                  {pasteError ? (
+                    <div className="text-[11px] text-danger">{pasteError}</div>
+                  ) : null}
+                </div>
+
                 <ChecklistView
                   criteria={checklistRead.criteria}
                   measured={measured}
