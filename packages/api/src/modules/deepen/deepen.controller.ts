@@ -17,6 +17,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { sql } from 'drizzle-orm';
@@ -81,6 +82,22 @@ type DeepenCheckHistoryResponse = {
 /** 表格单元格转义：体块名可能带竖线，不转义会把列冲散。 */
 function cell(text: string): string {
   return text.replace(/\|/g, '\\|');
+}
+
+/**
+ * "6,6"（x,y 米）或 "6"（x=y=6）→ { x, y }；空值、多于两段、非正数一律返回 undefined，
+ * 交给 core 的默认 8×8。
+ */
+function parseColumnGrid(grid?: string | null): { x: number; y: number } | undefined {
+  // 重复查询串（?columnGrid=6&columnGrid=8）或 JSON 里传了数字时拿到的不是 string，
+  // 按「非法」处理直接回落，别让后面的 .split 抛 500。
+  if (typeof grid !== 'string') return undefined;
+  const parts = grid.split(',');
+  if (parts.length > 2) return undefined;
+  const x = Number(parts[0]?.trim() ?? '');
+  const y = parts.length === 2 ? Number(parts[1]?.trim() ?? '') : x;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x <= 0 || y <= 0) return undefined;
+  return { x, y };
 }
 
 /** 指令转 Markdown 表格：一行 = 一个体块的一层，构件挂在该层上。 */
@@ -150,45 +167,61 @@ export class DeepenController {
     return latest && latest.blocks.length > 0 ? latest : null;
   }
 
-  @Get('projects/:id/deepen')
-  @ApiOperation({ summary: '深化：按项目取深化指令' })
-  read(@Param('id', ParseIntPipe) id: number): DeepenReadResponse {
+  /**
+   * 取体块 + 装配指令，四个路由共用这一处。
+   *
+   * 以前 read / markdown / checklist / check 各自 latestMassing + buildDeepenInstruction，
+   * 同一份逻辑抄四遍：改一处漏一处，同一项目在不同入口就会拿到不一致的指令（柱网只有部分
+   * 入口生效正是这么来的）。
+   *
+   * grid 形如 "6,6" 或 "6"（后者表示 x=y=6）。解析失败静默回落到 core 的默认 8×8：
+   * 柱网是配置偏好，不是契约，传错不该把整次判定拦成 400。
+   */
+  private instructionOf(
+    id: number,
+    grid?: string | null,
+  ): { instruction: DeepenInstruction } | { note: string } {
     const massing = this.latestMassing(id);
-    if (!massing) return { ok: false, projectId: id, note: NO_MASSING_NOTE };
+    if (!massing) return { note: NO_MASSING_NOTE };
     return {
-      ok: true,
-      projectId: id,
       instruction: buildDeepenInstruction({
         projectId: id,
         blocks: massing.blocks,
         levels: massing.levels,
+        columnGrid: parseColumnGrid(grid),
       }),
     };
+  }
+
+  @Get('projects/:id/deepen')
+  @ApiOperation({ summary: '深化：按项目取深化指令' })
+  read(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('columnGrid') grid?: string,
+  ): DeepenReadResponse {
+    const source = this.instructionOf(id, grid);
+    if ('note' in source) return { ok: false, projectId: id, note: source.note };
+    return { ok: true, projectId: id, instruction: source.instruction };
   }
 
   @Get('projects/:id/deepen/markdown')
   @Header('Content-Type', 'text/markdown; charset=utf-8')
   @ApiOperation({ summary: '深化：按项目取深化作业单 Markdown' })
-  markdown(@Param('id', ParseIntPipe) id: number): string {
-    const massing = this.latestMassing(id);
-    if (!massing) return `${NO_MASSING_NOTE}\n`;
-    return toMarkdown(
-      buildDeepenInstruction({ projectId: id, blocks: massing.blocks, levels: massing.levels }),
-    );
+  markdown(@Param('id', ParseIntPipe) id: number, @Query('columnGrid') grid?: string): string {
+    const source = this.instructionOf(id, grid);
+    if ('note' in source) return `${source.note}\n`;
+    return toMarkdown(source.instruction);
   }
 
   @Get('projects/:id/deepen/checklist')
   @ApiOperation({ summary: '深化：按项目取回校清单（计划阶段，未实测）' })
-  checklist(@Param('id', ParseIntPipe) id: number): DeepenChecklistResponse {
-    const massing = this.latestMassing(id);
-    if (!massing) return { ok: false, projectId: id, note: NO_MASSING_NOTE };
-    return {
-      ok: true,
-      projectId: id,
-      criteria: planBackcheck(
-        buildDeepenInstruction({ projectId: id, blocks: massing.blocks, levels: massing.levels }),
-      ),
-    };
+  checklist(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('columnGrid') grid?: string,
+  ): DeepenChecklistResponse {
+    const source = this.instructionOf(id, grid);
+    if ('note' in source) return { ok: false, projectId: id, note: source.note };
+    return { ok: true, projectId: id, criteria: planBackcheck(source.instruction) };
   }
 
   /** 回校历史：最近 20 次判定，坏掉的 payload 单条跳过，不让一条脏数据拖垮整个列表。 */
@@ -231,14 +264,12 @@ export class DeepenController {
   @ApiOperation({ summary: '深化：按项目提交实测值，取回校复核结论' })
   check(
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { measured: Record<string, number> },
+    @Body() body: { measured: Record<string, number>; columnGrid?: string },
   ): DeepenCheckResponse {
-    const massing = this.latestMassing(id);
-    if (!massing) return { ok: false, projectId: id, note: NO_MASSING_NOTE };
+    const source = this.instructionOf(id, body?.columnGrid);
+    if ('note' in source) return { ok: false, projectId: id, note: source.note };
 
-    const planned = planBackcheck(
-      buildDeepenInstruction({ projectId: id, blocks: massing.blocks, levels: massing.levels }),
-    );
+    const planned = planBackcheck(source.instruction);
     const { filled, unanswered } = fillActuals(planned, body?.measured ?? {});
     const rows = backcheckRows({ criteria: filled });
     const total = rows.length;
