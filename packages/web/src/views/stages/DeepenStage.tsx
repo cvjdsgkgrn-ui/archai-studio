@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
+import { Textarea } from '../../components/Field.js';
 import { api } from '../../lib/api.js';
 
 /** 深化指令里的一个构件条目：type 为构件类型，qty 为该类型的数量。 */
@@ -41,6 +42,8 @@ type DeepenRead =
 
 /** 回校清单的一条判据：kind 决定这份数怎么读，actual 留给读回模型后填。 */
 interface DeepenCriterion {
+  /** 机器可读的稳定标识（如 z2_qty），planBackcheck 必带且全表唯一；批量回填按它配。 */
+  code: string;
   label: string;
   expected: number;
   actual?: number | null;
@@ -200,6 +203,38 @@ function criterionKey(criterion: DeepenCriterion, index: number) {
 }
 
 /**
+ * 柱网跨度（米）：两个输入框都存字符串，空串也能留在框里。
+ * 只有两端都是有限正数才算数；空、负数、NaN 一律返回 null，
+ * 请求里就不拼 columnGrid，交给后端回落默认 8×8。
+ */
+function parseColumnGrid(x: string, y: string): { x: number; y: number } | null {
+  const gx = Number(x);
+  const gy = Number(y);
+  if (!Number.isFinite(gx) || !Number.isFinite(gy) || gx <= 0 || gy <= 0) return null;
+  return { x: gx, y: gy };
+}
+
+/**
+ * 把粘贴对象摊成「判据 key → 实测值」的补丁：按 code 配，不认中文 label。
+ * 清单里没有的 key 一律忽略；值不是有限数字（含数字字符串之外的脏值）就跳过，
+ * 不往 measured 里塞 NaN——那会让输入框显示空、提交时又被当成已填。
+ */
+function pastedMeasured(
+  criteria: DeepenCriterion[],
+  source: Record<string, unknown>,
+): Record<string, number> {
+  const patch: Record<string, number> = {};
+  criteria.forEach((criterion, index) => {
+    const raw = source[criterion.code];
+    const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      patch[criterionKey(criterion, index)] = value;
+    }
+  });
+  return patch;
+}
+
+/**
  * 判负行的输入框也跟整行走危险色。
  * 直接再追加一个 text-danger 会和 MEASURED_INPUT 里的 text-ink 抢同一属性（生成顺序决定谁赢），
  * 所以把那段里唯一的 text-ink 换掉，保证只剩一个颜色类。
@@ -307,17 +342,25 @@ function ChecklistView({
 
 /** 深化：说明、接口状态与作业单下载。 */
 export function DeepenStage({ projectId }: { projectId: number }) {
+  /** 柱网跨度（米），默认 8×8，与后端 core 的默认值一致。 */
+  const [gridX, setGridX] = useState('8');
+  const [gridY, setGridY] = useState('8');
+  const grid = parseColumnGrid(gridX, gridY);
+  // 合法才拼查询串；缓存键也带上柱网，改了柱网必须重新取，不能吃旧缓存。
+  const gridKey = grid ? `${grid.x},${grid.y}` : 'default';
+  const gridQuery = grid ? `?columnGrid=${gridKey}` : '';
+
   const deepen = useQuery({
-    queryKey: ['deepen', projectId],
-    queryFn: () => api.get<DeepenRead>(`/projects/${projectId}/deepen`),
+    queryKey: ['deepen', projectId, gridKey],
+    queryFn: () => api.get<DeepenRead>(`/projects/${projectId}/deepen${gridQuery}`),
   });
 
   const read = deepen.data;
   const instruction = read && read.ok ? read.instruction : undefined;
 
   const checklistQuery = useQuery({
-    queryKey: ['deepen-checklist', projectId],
-    queryFn: () => api.get<ChecklistRead>(`/projects/${projectId}/deepen/checklist`),
+    queryKey: ['deepen-checklist', projectId, gridKey],
+    queryFn: () => api.get<ChecklistRead>(`/projects/${projectId}/deepen/checklist${gridQuery}`),
   });
 
   const checklistRead = checklistQuery.data;
@@ -325,10 +368,36 @@ export function DeepenStage({ projectId }: { projectId: number }) {
   /** 实测值按判据 key 存，值为 undefined 表示没量/没填。 */
   const [measured, setMeasured] = useState<Record<string, number | undefined>>({});
 
+  /** 批量回填：粘贴的 JSON 原文；解析错误只留在本卡片里，不打断页面。 */
+  const [pastedJson, setPastedJson] = useState('');
+  const [pasteError, setPasteError] = useState<string | null>(null);
+
   const criteria = checklistRead && checklistRead.ok ? checklistRead.criteria : [];
   const hasMeasured = criteria.some(
     (criterion, index) => measured[criterionKey(criterion, index)] !== undefined,
   );
+
+  /**
+   * 解析粘贴的 JSON 并按 code 填进实测列；解析失败只置错误提示，不抛。
+   * 成功后清空 textarea，已填的实测值留着让用户核对，再走原有的「提交判定」。
+   */
+  function applyPastedJson() {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(pastedJson);
+    } catch {
+      setPasteError('JSON 格式有错');
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setPasteError('JSON 格式有错');
+      return;
+    }
+    const patch = pastedMeasured(criteria, parsed as Record<string, unknown>);
+    setMeasured((prev) => ({ ...prev, ...patch }));
+    setPasteError(null);
+    setPastedJson('');
+  }
 
   const queryClient = useQueryClient();
 
@@ -337,6 +406,8 @@ export function DeepenStage({ projectId }: { projectId: number }) {
     mutationFn: () =>
       api.post<CheckRead>(`/projects/${projectId}/deepen/check`, {
         measured: measuredPayload(criteria, measured),
+        // 判定必须和清单用同一套柱网，否则期望值对不上，整表会假性不通过。
+        columnGrid: grid ? gridKey : undefined,
       }),
     onSuccess: () => {
       // 判定落档后历史必然变，取一次新的，别让卡片停在旧列表上。
@@ -367,6 +438,42 @@ export function DeepenStage({ projectId }: { projectId: number }) {
             深化这一步读上游的分区与体块，产出深化指令：标高、公差、每层楼板与构件尺寸。指令按
             archai-deepen/1 契约逐条写进作业单，方便带到 CAD / Rhino 里照着建。
           </p>
+          <p>柱网只影响导出与回校清单的构件数，不改上一步的体块几何。</p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-neutral-200 pt-2">
+            <label className="flex items-center gap-1 text-[11px] text-muted">
+              X
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                aria-label="柱网 X 跨度"
+                value={gridX}
+                onChange={(event) => setGridX(event.target.value)}
+                className={`${MEASURED_INPUT} h-8 w-20 tabular-nums`}
+              />
+              米
+            </label>
+            <span className="text-[11px] text-faint">×</span>
+            <label className="flex items-center gap-1 text-[11px] text-muted">
+              Y
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                aria-label="柱网 Y 跨度"
+                value={gridY}
+                onChange={(event) => setGridY(event.target.value)}
+                className={`${MEASURED_INPUT} h-8 w-20 tabular-nums`}
+              />
+              米
+            </label>
+            <span className="text-[11px] text-faint">柱网跨度（米），默认 8×8</span>
+          </div>
+          {grid ? null : (
+            <div className="text-[11px] text-faint">
+              X、Y 都要填正数；不合法时这次请求按默认 8×8 走。
+            </div>
+          )}
         </div>
       </Card>
 
@@ -394,6 +501,28 @@ export function DeepenStage({ projectId }: { projectId: number }) {
           {checklistRead ? (
             checklistRead.ok ? (
               <>
+                <div className="grid gap-2">
+                  <Textarea
+                    rows={3}
+                    aria-label="实测 JSON"
+                    placeholder={'粘贴实测 JSON，形如 {"z2_qty": 2, "z3_L1_h": 3600}'}
+                    value={pastedJson}
+                    onChange={(event) => {
+                      setPastedJson(event.target.value);
+                      setPasteError(null);
+                    }}
+                  />
+                  <div className="flex items-center gap-2">
+                    <Button onClick={applyPastedJson}>应用到实测列</Button>
+                  </div>
+                  <div className="text-[11px] text-faint">
+                    key 用回校清单里的 code（如 z2_qty），不是中文 label。
+                  </div>
+                  {pasteError ? (
+                    <div className="text-[11px] text-danger">{pasteError}</div>
+                  ) : null}
+                </div>
+
                 <ChecklistView
                   criteria={checklistRead.criteria}
                   measured={measured}
@@ -458,7 +587,7 @@ export function DeepenStage({ projectId }: { projectId: number }) {
 
       <div className="flex items-center gap-2">
         <a
-          href={`/api/v1/projects/${projectId}/deepen/markdown`}
+          href={`/api/v1/projects/${projectId}/deepen/markdown${gridQuery}`}
           download
           className="inline-flex h-9 shrink-0 items-center justify-center rounded-[9px] border border-accent bg-accent px-3.5 text-[12px] font-semibold text-white shadow-[0_4px_10px_rgba(37,99,235,0.16)] transition-colors duration-150 hover:border-accent-strong hover:bg-accent-strong"
         >

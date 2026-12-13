@@ -1,0 +1,82 @@
+import '@testing-library/jest-dom/vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import type { Project } from '../lib/types.js';
+import { ProjectView } from './ProjectView.js';
+
+// 视图只读 queries 的两个钩子；打桩后不需要 QueryClientProvider。
+const mocks = vi.hoisted(() => ({
+  useProject: vi.fn(),
+  useOverview: vi.fn(),
+}));
+
+vi.mock('../lib/queries.js', () => ({
+  useProject: mocks.useProject,
+  useOverview: mocks.useOverview,
+}));
+
+// Stage 组件各自带真实查询与画布，全部换成占位；本测试只关心 STAGE_VIEWS 选中了哪一个。
+vi.mock('./stages/BriefStage.js', () => ({ BriefStage: () => <div>stage-brief</div> }));
+vi.mock('./stages/CasesStage.js', () => ({ CasesStage: () => <div>stage-cases</div> }));
+vi.mock('./stages/DebateStage.js', () => ({ DebateStage: () => <div>stage-debate</div> }));
+vi.mock('./stages/ZoningStage.js', () => ({ ZoningStage: () => <div>stage-zoning</div> }));
+vi.mock('./stages/MassingStage.js', () => ({ MassingStage: () => <div>stage-massing</div> }));
+vi.mock('./stages/StyleStage.js', () => ({ StyleStage: () => <div>stage-style</div> }));
+vi.mock('./stages/ChainStage.js', () => ({ ChainStage: () => <div>stage-chain</div> }));
+vi.mock('./stages/AssetsStage.js', () => ({ AssetsStage: () => <div>stage-assets</div> }));
+vi.mock('./stages/DeepenStage.js', () => ({ DeepenStage: () => <div>stage-deepen</div> }));
+vi.mock('./stages/SiteStage.js', () => ({ SiteStage: () => <div>stage-site</div> }));
+
+function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'name'>): Project {
+  return {
+    brief: null,
+    site: null,
+    site_data: {},
+    archived: null,
+    created_at: '2026-12-01T02:00:00.000Z',
+    updated_at: '2026-12-10T02:00:00.000Z',
+    case_count: 0,
+    zoning_count: 0,
+    image_count: 0,
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.useProject.mockReturnValue({
+    data: makeProject({ id: 1, name: '苏州独墅湖美术馆' }),
+    isPending: false,
+    error: null,
+  });
+  mocks.useOverview.mockReturnValue({
+    data: { project_id: 1, stages: {} },
+    isPending: false,
+    error: null,
+  });
+});
+
+describe('ProjectView 的阶段选择', () => {
+  it('stage 为 brief 时渲染 BriefStage', () => {
+    render(<ProjectView projectId={1} stage="brief" />);
+
+    expect(screen.getByText('stage-brief')).toBeInTheDocument();
+    expect(screen.queryByText('stage-deepen')).not.toBeInTheDocument();
+  });
+
+  it('stage 为 deepen 时渲染 DeepenStage', () => {
+    render(<ProjectView projectId={1} stage="deepen" />);
+
+    expect(screen.getByText('stage-deepen')).toBeInTheDocument();
+    expect(screen.queryByText('stage-brief')).not.toBeInTheDocument();
+  });
+
+  it('未知 stage 走兜底：显示「未知阶段」错误，不渲染任何 Stage 组件', () => {
+    render(<ProjectView projectId={1} stage="nope" />);
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('未知阶段「nope」');
+    expect(alert).toHaveTextContent('可用：brief');
+    expect(screen.queryByText(/^stage-/)).not.toBeInTheDocument();
+  });
+});

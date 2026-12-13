@@ -12,6 +12,12 @@ import { formatDelta, withinAbs, withinPct } from './tolerance.js';
 
 /** 复核项：kind 决定用哪把尺子；abs 行的 expected/actual 默认按毫米传入。 */
 export interface BackcheckCriterion {
+  /**
+   * 机器可读的稳定标识：外部读回脚本（SketchUp / Rhino）按它匹配，不依赖 label 文案
+   * ——体块改名、空格变动都不影响匹配。计划阶段每条都必带（见 deepen-backcheck-plan.ts）；
+   * 历史调用方手写 criterion 时没有这个字段，故声明为可选，backcheckRows 也不参与比较。
+   */
+  code?: string;
   label: string;
   expected: number;
   actual: number;
