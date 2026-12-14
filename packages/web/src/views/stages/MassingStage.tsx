@@ -88,8 +88,30 @@ function adjustmentText(list: NonNullable<Massing['adjustments']>): string {
     .join('；');
 }
 
-function BlockEditor({ massing, projectId }: { massing: Massing; projectId: number }) {
+function BlockEditor({
+  massing,
+  projectId,
+  site,
+}: {
+  massing: Massing;
+  projectId: number;
+  site: { boundary?: { x: number; y: number }[]; holes?: { x: number; y: number }[][] } | null;
+}) {
   const update = useUpdateMassing(projectId);
+
+  // 与 g46 同一口径：四个角点全部落在场地内（含洞口扣减）才算不越界。
+  const outside = (b: Massing['blocks'][number]) => {
+    const boundary = site?.boundary;
+    if (!boundary || boundary.length < 3) return false;
+    const corners = [
+      { x: b.ox, y: b.oy },
+      { x: b.ox + b.mW, y: b.oy },
+      { x: b.ox + b.mW, y: b.oy + b.mD },
+      { x: b.ox, y: b.oy + b.mD },
+    ];
+    return !corners.every((c) => pointInSite(c, boundary, site?.holes ?? []));
+  };
+
   const [layers, setLayers] = useState<Record<string, number>>(() =>
     Object.fromEntries(massing.blocks.map((b) => [b.id, b.layers])),
   );
@@ -123,7 +145,14 @@ function BlockEditor({ massing, projectId }: { massing: Massing; projectId: numb
           <tbody>
             {massing.blocks.map((b) => (
               <tr key={b.id} className="border-b border-neutral-100">
-                <td className="py-1 pr-2 font-medium text-neutral-800">{b.label}</td>
+                <td className="py-1 pr-2 font-medium text-neutral-800">
+                  {b.label}
+                  {outside(b) ? (
+                    <span className="ml-1 text-[10px] text-warning" title="角点落在场地边界外">
+                      ⚠
+                    </span>
+                  ) : null}
+                </td>
                 <td className="py-1 pr-2 tabular-nums text-neutral-600">
                   {b.mW}×{b.mD}
                 </td>
@@ -313,7 +342,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
                 <div>占地面积：{m.rules.summary?.footprint ?? '?'} ㎡</div>
               </div>
               {m.rules.tip ? <Callout tone="warn">{m.rules.tip}</Callout> : null}
-              {openId === m.id ? <BlockEditor massing={m} projectId={projectId} /> : null}
+              {openId === m.id ? <BlockEditor massing={m} projectId={projectId} site={site.data ?? null} /> : null}
               <Exports massing={m} />
             </div>
           </Card>
