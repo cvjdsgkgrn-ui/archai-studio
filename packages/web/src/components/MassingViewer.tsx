@@ -2,12 +2,19 @@
 //
 // 为什么单独一个组件：three.js 只在这个阶段加载，首屏不背 150 KB。
 // 几何全部来自后端 blocks，这里只负责画，不重算高度与面积。
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { MassingBlock } from '../lib/types.js';
 
 type ViewPreset = 'axo' | 'top' | 'south';
+
+/** 数字键到视角的映射：1 轴测 / 2 顶视 / 3 南立面。 */
+const KEY_TO_PRESET: Record<string, ViewPreset> = {
+  '1': 'axo',
+  '2': 'top',
+  '3': 'south',
+};
 
 const VOLUME_COLOR = 0xa3b9dc;
 const SUPPORT_COLOR = 0xc4b2df;
@@ -77,6 +84,28 @@ export function MassingViewer({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [preset, setPreset] = useState<ViewPreset>('axo');
   const cameraRef = useRef<((kind: ViewPreset) => void) | null>(null);
+
+  // 按钮、快捷键、重置共用同一条路径：先改高亮态，再驱动相机。
+  const applyPreset = useCallback((kind: ViewPreset) => {
+    setPreset(kind);
+    cameraRef.current?.(kind);
+  }, []);
+
+  // 1/2/3 切视角。只挂一次 window 监听，卸载时摘掉。
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      // 组合键留给浏览器/系统，不抢。
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // 焦点在输入控件里时数字是文本，不是快捷键。
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const kind = KEY_TO_PRESET[e.key];
+      if (!kind) return;
+      applyPreset(kind);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [applyPreset]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -327,10 +356,7 @@ export function MassingViewer({
               <button
                 key={key}
                 type="button"
-                onClick={() => {
-                  setPreset(key);
-                  cameraRef.current?.(key);
-                }}
+                onClick={() => applyPreset(key)}
                 className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                   preset === key ? 'bg-accent text-white' : 'text-muted hover:bg-surface-2'
                 }`}
@@ -338,6 +364,14 @@ export function MassingViewer({
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => applyPreset('axo')}
+              title="回到轴测（快捷键 1）"
+              className="ml-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface-2"
+            >
+              重置
+            </button>
           </div>
 
           {selected ? (
