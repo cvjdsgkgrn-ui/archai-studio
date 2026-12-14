@@ -71,12 +71,20 @@ describe('ProjectView 的阶段选择', () => {
     expect(screen.queryByText('stage-brief')).not.toBeInTheDocument();
   });
 
+  it('stage 为 site 时渲染 SiteStage', () => {
+    render(<ProjectView projectId={1} stage="site" />);
+
+    expect(screen.getByText('stage-site')).toBeInTheDocument();
+  });
+
   it('未知 stage 走兜底：显示「未知阶段」错误，不渲染任何 Stage 组件', () => {
     render(<ProjectView projectId={1} stage="nope" />);
 
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('未知阶段「nope」');
-    expect(alert).toHaveTextContent('可用：brief');
+    // STAGE_KEYS 第一位是 site，兜底提示的可用列表必须以它开头。
+    const availability = (alert.textContent ?? '').split('可用：')[1] ?? '';
+    expect(availability.startsWith('site')).toBe(true);
     expect(screen.queryByText(/^stage-/)).not.toBeInTheDocument();
   });
 });
