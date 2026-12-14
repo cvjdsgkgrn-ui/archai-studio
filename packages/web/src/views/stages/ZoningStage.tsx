@@ -46,6 +46,14 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   const [name, setName] = useState('');
   const [openId, setOpenId] = useState<number | null>(null);
 
+  // 列表按最新一版在前，故第一项即最新版；只做只读比对，不触发额外请求。
+  const latestZoning = zonings.data?.[0] ?? null;
+  const siteAreaRounded = site.data ? Math.round(site.data.area) : null;
+  const zoningAreaRounded = latestZoning ? Math.round(latestZoning.site_area) : null;
+  const areaKnown = siteAreaRounded !== null && zoningAreaRounded !== null;
+  const areaMatch = areaKnown && siteAreaRounded === zoningAreaRounded;
+  const areaMismatch = areaKnown && siteAreaRounded !== zoningAreaRounded;
+
   const generate = () => {
     create.mutate({
       brief: project.data?.brief ?? '',
@@ -69,8 +77,15 @@ export function ZoningStage({ projectId }: { projectId: number }) {
       </Card>
 
       {site.data ? (
-        <div className="text-[11px] text-muted">
-          第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点
+        <div>
+          <div className="text-[11px] text-muted">
+            第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点{areaMatch ? ' · 与分区基地面积一致' : ''}
+          </div>
+          {areaMismatch ? (
+            <div className="text-[11px] text-warning">
+              场地面积 {siteAreaRounded} ㎡ 与分区基地 {zoningAreaRounded} ㎡ 不一致
+            </div>
+          ) : null}
         </div>
       ) : null}
 
