@@ -23,6 +23,17 @@ const VOLUME_COLOR = 0xa3b9dc;
 const SUPPORT_COLOR = 0xc4b2df;
 const EDGE_COLOR = 0x5f7899;
 
+/**
+ * 读主题 token，给 3D 场景用。
+ *
+ * three 不吃 CSS 变量，必须在建场景时把值取成字符串再喂给 Color；
+ * 拿不到（SSR、样式还没挂、token 改过名）就退回 light 的观感值，不至于画成黑底。
+ */
+const cssVar = (name: string, fallback: string): string => {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+};
+
 function blockHeight(b: MassingBlock): number {
   const sum = (b.heights ?? []).slice(0, b.layers).reduce((s, h) => s + (Number(h) || 0), 0);
   return sum > 0 ? sum : Math.max(b.mH, b.layers * b.floorH);
@@ -138,8 +149,9 @@ export function MassingViewer({
 
     const maxH = Math.max(6, ...blocks.map(blockHeight));
     const scene = new THREE.Scene();
-    // 与纸面同色系：3D 视口的底不该是冷灰蓝，否则嵌在米黄页面里像开了个洞。
-    scene.background = new THREE.Color('#f0ece1');
+    // 与纸面同色系，但跟着主题走：暗色下 --color-canvas 是 #05080c，视口才不会在暗页面里发白。
+    // 只在建场景时取一次；运行中切主题不重挂（可接受，刷新即对）。
+    scene.background = new THREE.Color(cssVar('--color-canvas', '#f0ece1'));
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 2000);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -171,7 +183,13 @@ export function MassingViewer({
     for (let z = 0; z <= siteD + 0.01; z += step) grid.push(0, 0.02, z, siteW, 0.02, z);
     const gridGeo = new THREE.BufferGeometry();
     gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(grid, 3));
-    scene.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0xd5dce7 })));
+    // 网格同理吃 token，随主题换线色。
+    scene.add(
+      new THREE.LineSegments(
+        gridGeo,
+        new THREE.LineBasicMaterial({ color: new THREE.Color(cssVar('--color-grid', '#d5dce7')) }),
+      ),
+    );
 
     const boundary = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints([
