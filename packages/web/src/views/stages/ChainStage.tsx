@@ -3,12 +3,14 @@ import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Select, Textarea } from '../../components/Field.js';
-import { useAppendChain, useChain, useDeleteChain, useMeta } from '../../lib/queries.js';
+import { download } from '../../lib/api.js';
+import { useAppendChain, useChain, useDeleteChain, useMeta, useProject } from '../../lib/queries.js';
 
 /** 思维链：追加式记录。哪一步有依据、哪一步是拍脑袋，全在这里。 */
 export function ChainStage({ projectId }: { projectId: number }) {
   const chain = useChain(projectId);
   const meta = useMeta();
+  const project = useProject(projectId);
   const append = useAppendChain(projectId);
   const remove = useDeleteChain(projectId);
 
@@ -30,6 +32,22 @@ export function ChainStage({ projectId }: { projectId: number }) {
         },
       },
     );
+  };
+
+  /** 导出整条思维链为 Markdown：一条记录一个二级标题，标题下是正文与本地时间。 */
+  const exportMarkdown = async () => {
+    const lines: string[] = [`# ${project.data?.name ?? `项目 ${projectId}`} 思维链`];
+    for (const e of chain.data ?? []) {
+      lines.push('', `## ${kindLabel.get(e.kind) ?? e.kind} · #${e.seq} ${e.title}`);
+      if (e.body) lines.push('', e.body);
+      lines.push('', `· ${new Date(e.created_at).toLocaleString('zh-CN')}`);
+    }
+    const md = `${lines.join('\n')}\n`;
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    // 与成果包下载同款：同一个 download()，<a download> 点一下。
+    download(url, `chain-${projectId}.md`);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -74,7 +92,15 @@ export function ChainStage({ projectId }: { projectId: number }) {
         </Card>
       ) : (
         <Card>
-          <CardHead title="全部记录" note={`${chain.data.length} 条，按时间正序`} />
+          <CardHead
+            title="全部记录"
+            note={`${chain.data.length} 条，按时间正序`}
+            actions={
+              <Button size="sm" variant="ghost" onClick={exportMarkdown} title="导出为 Markdown 文件">
+                导出 Markdown
+              </Button>
+            }
+          />
           <ol className="divide-y divide-neutral-100">
             {chain.data.map((e) => (
               <li key={e.id} className="flex items-start gap-3 px-4 py-2.5">
