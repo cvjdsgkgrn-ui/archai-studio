@@ -162,59 +162,82 @@ export function ZoningStage({ projectId }: { projectId: number }) {
           <Empty>还没有分区。点上面的「生成一版」。</Empty>
         </Card>
       ) : (
-        zonings.data.map((z) => (
-          <Card key={z.id}>
-            <CardHead
-              title={z.name}
-              note={`${z.zone_count} 个分区 · 基地 ${z.site_w}×${z.site_d} m · ${z.site_area} ㎡ · revision ${z.revision}`}
-              actions={
-                <>
-                  <Button size="sm" onClick={() => download(fileUrl.zoningSvg(z.id), `zoning-${z.id}.svg`)}>
-                    导出 SVG
-                  </Button>
-                  <Button size="sm" onClick={() => duplicate.mutate(z.id)} disabled={duplicate.isPending}>
-                    复制
-                  </Button>
-                  <Button size="sm" onClick={() => setOpenId(openId === z.id ? null : z.id)}>
-                    {openId === z.id ? '收起' : '编辑'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => {
-                      if (confirm(`删除分区「${z.name}」？`)) remove.mutate(z.id);
-                    }}
-                  >
-                    删除
-                  </Button>
-                </>
-              }
-            />
-            <div className="grid gap-3 p-4">
-              <ZoneTally zones={z.zones} />
-              {openId === z.id ? (
-                <ZoneEditor zoning={z} projectId={projectId} kindOptions={meta.data?.zoneKinds ?? []} />
-              ) : (
-                <ZoneCanvas
-                  zones={z.zones}
-                  siteW={z.site_w}
-                  siteD={z.site_d}
-                  siteArea={z.site_area}
-                  siteBoundary={site.data ? site.data.boundary : undefined}
-                  siteHoles={site.data ? site.data.holes : undefined}
-                  readOnly
-                />
-              )}
-              {z.legacy_note ? <Callout tone="warn">{z.legacy_note}</Callout> : null}
-              {z.analysis ? (
-                <div>
-                  <Label>分析</Label>
-                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-neutral-600">{z.analysis}</p>
-                </div>
-              ) : null}
-            </div>
-          </Card>
-        ))
+        zonings.data.map((z) => {
+          // 本版逐区判定：四角点是否都落在场地边界内（含洞），口径与上方 zonesOutsidePoly 一致。
+          const boundary = site.data?.boundary;
+          const holes = site.data?.holes ?? [];
+          const siteD = z.site_d;
+          const polyOut = (zone: { x: number; y: number; w: number; h: number }) => {
+            if (!boundary || boundary.length < 3) return false;
+            const r = zoneRect(zone, z.site_w, siteD);
+            const corners = [
+              { x: r.x, y: siteD - (r.y + r.h) },
+              { x: r.x + r.w, y: siteD - (r.y + r.h) },
+              { x: r.x + r.w, y: siteD - r.y },
+              { x: r.x, y: siteD - r.y },
+            ];
+            return !corners.every((c) => pointInSite(c, boundary, holes));
+          };
+          const outCount = z.zones.filter(polyOut).length;
+          return (
+            <Card key={z.id}>
+              <CardHead
+                title={
+                  <>
+                    {z.name}
+                    {outCount > 0 ? <span className="ml-2 text-[11px] text-warning">⚠ {outCount} 越界</span> : null}
+                  </>
+                }
+                note={`${z.zone_count} 个分区 · 基地 ${z.site_w}×${z.site_d} m · ${z.site_area} ㎡ · revision ${z.revision}`}
+                actions={
+                  <>
+                    <Button size="sm" onClick={() => download(fileUrl.zoningSvg(z.id), `zoning-${z.id}.svg`)}>
+                      导出 SVG
+                    </Button>
+                    <Button size="sm" onClick={() => duplicate.mutate(z.id)} disabled={duplicate.isPending}>
+                      复制
+                    </Button>
+                    <Button size="sm" onClick={() => setOpenId(openId === z.id ? null : z.id)}>
+                      {openId === z.id ? '收起' : '编辑'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => {
+                        if (confirm(`删除分区「${z.name}」？`)) remove.mutate(z.id);
+                      }}
+                    >
+                      删除
+                    </Button>
+                  </>
+                }
+              />
+              <div className="grid gap-3 p-4">
+                <ZoneTally zones={z.zones} />
+                {openId === z.id ? (
+                  <ZoneEditor zoning={z} projectId={projectId} kindOptions={meta.data?.zoneKinds ?? []} />
+                ) : (
+                  <ZoneCanvas
+                    zones={z.zones}
+                    siteW={z.site_w}
+                    siteD={z.site_d}
+                    siteArea={z.site_area}
+                    siteBoundary={site.data ? site.data.boundary : undefined}
+                    siteHoles={site.data ? site.data.holes : undefined}
+                    readOnly
+                  />
+                )}
+                {z.legacy_note ? <Callout tone="warn">{z.legacy_note}</Callout> : null}
+                {z.analysis ? (
+                  <div>
+                    <Label>分析</Label>
+                    <p className="whitespace-pre-wrap text-xs leading-relaxed text-neutral-600">{z.analysis}</p>
+                  </div>
+                ) : null}
+              </div>
+            </Card>
+          );
+        })
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
       {duplicate.error ? <ErrorNote error={duplicate.error} /> : null}
