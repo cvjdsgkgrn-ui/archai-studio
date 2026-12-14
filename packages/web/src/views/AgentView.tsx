@@ -70,6 +70,29 @@ function summarize(result: unknown): string {
   return Object.keys(obj).slice(0, 4).join('、');
 }
 
+/** 复制轨迹用的纯文本：回复 + 每一步的工具调用；单条参数/结果太长按 300 字截断。 */
+function traceText(result: AgentResult): string {
+  const clip = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…` : text);
+  const asJson = (value: unknown) => {
+    try {
+      return clip(JSON.stringify(value) ?? 'null');
+    } catch {
+      return String(value);
+    }
+  };
+  const lines = [`回复：${result.reply}`, '', '工具调用轨迹：'];
+  if (!result.steps.length) lines.push('（这次没有调用任何工具）');
+  for (const step of result.steps) {
+    lines.push(
+      '',
+      `[第 ${step.round} 轮] ${step.tool}（${step.ok ? '成功' : '失败'}）`,
+      `args: ${asJson(step.args)}`,
+      `result: ${summarize(step.result) || asJson(step.result)}`,
+    );
+  }
+  return lines.join('\n');
+}
+
 export function AgentView({ projectId }: { projectId: number | null }) {
   const projects = useProjects();
   const tools = useAgentTools();
@@ -171,6 +194,22 @@ export function AgentView({ projectId }: { projectId: number | null }) {
             <CardHead
               title="结果"
               note={`${result.rounds} 轮 · ${result.steps.length} 次工具调用 · 模型 ${result.model}`}
+              actions={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="复制轨迹"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(traceText(result));
+                    } catch {
+                      /* clipboard 不可用时静默失败，与全站复制按钮一致 */
+                    }
+                  }}
+                >
+                  复制轨迹
+                </Button>
+              }
             />
             <div className="grid gap-3 p-4">
               {result.offline ? (
