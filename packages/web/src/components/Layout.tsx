@@ -33,7 +33,7 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
         {meta.error ? (
           <div
             role="alert"
-            className="mx-4 mt-4 rounded-[9px] border border-[#fecaca] bg-danger-soft px-3 py-2.5 text-[11.5px] leading-relaxed text-[#991b1b]"
+            className="mx-4 mt-4 rounded-[9px] border border-danger-soft bg-danger-soft px-3 py-2.5 text-[11.5px] leading-relaxed text-danger"
           >
             读不到 /meta：{meta.error instanceof Error ? meta.error.message : String(meta.error)}
             <div className="mt-1 opacity-70">阶段与下拉选项都来自它，缺了界面会整片空白。</div>

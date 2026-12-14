@@ -34,7 +34,7 @@ export function TopBar({ route }: { route: Route }) {
     : health.error
       ? { text: '未连接', dot: 'bg-danger', tone: 'text-danger' }
       : health.data?.ai.offline
-        ? { text: '离线模式', dot: 'bg-warning', tone: 'text-[#92400e]' }
+        ? { text: '离线模式', dot: 'bg-warning', tone: 'text-warning' }
         : { text: '本地服务已连接', dot: 'bg-success', tone: 'text-muted' };
 
   return (
