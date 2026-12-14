@@ -72,11 +72,14 @@ export function MassingViewer({
   blocks,
   siteW,
   siteD,
+  siteBoundary = undefined,
   fallbackSrc,
 }: {
   blocks: MassingBlock[];
   siteW: number;
   siteD: number;
+  /** 可选的场地边界折线（米制，y 向上 = 世界 Z 轴）。不给就只画矩形场地。 */
+  siteBoundary?: { x: number; y: number }[];
   fallbackSrc: string;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -170,6 +173,30 @@ export function MassingViewer({
       new THREE.LineBasicMaterial({ color: 0xe11d48, transparent: true, opacity: 0.55 }),
     );
     scene.add(boundary);
+    // 可选的场地边界：真正的地块轮廓往往不是矩形，用虚线叠在矩形场地上区分两者。
+    if (siteBoundary && siteBoundary.length >= 3) {
+      const pts = new Float32Array(siteBoundary.length * 3);
+      siteBoundary.forEach((p, i) => {
+        pts[i * 3] = p.x;
+        pts[i * 3 + 1] = 0.04;
+        pts[i * 3 + 2] = p.y;
+      });
+      const bGeo = new THREE.BufferGeometry();
+      bGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+      const lineLoop = new THREE.LineLoop(
+        bGeo,
+        new THREE.LineDashedMaterial({
+          color: 0x8a6a2f,
+          dashSize: 0.8,
+          gapSize: 0.5,
+          linewidth: 1,
+        }),
+      );
+      // 虚线必须算过一次累计距离（写进 geometry 的 lineDistance 属性），否则整条渲染成实线。
+      // 注意 computeLineDistances 在 Line/LineLoop 上，不在 BufferGeometry 上。
+      lineLoop.computeLineDistances();
+      scene.add(lineLoop);
+    }
 
     const blockGroup = new THREE.Group();
     scene.add(blockGroup);
@@ -312,6 +339,7 @@ export function MassingViewer({
       renderer.domElement.removeEventListener('pointerdown', handleDown);
       renderer.domElement.removeEventListener('pointerup', handleUp);
       controls.dispose();
+      // 场地边界虚线也在这个 scene 里，geometry / LineDashedMaterial 一并回收。
       scene.traverse((obj) => {
         const anyObj = obj as THREE.Mesh;
         anyObj.geometry?.dispose?.();
@@ -323,7 +351,7 @@ export function MassingViewer({
       renderer.domElement.remove();
       cameraRef.current = null;
     };
-  }, [blocks, siteW, siteD]);
+  }, [blocks, siteW, siteD, siteBoundary]);
 
   // 选中态在 React 侧也保留一份，用来渲染 HUD；场景轮廓通过事件直接重建。
   const selected = blocks.find((b) => b.id === selectedId) ?? null;
