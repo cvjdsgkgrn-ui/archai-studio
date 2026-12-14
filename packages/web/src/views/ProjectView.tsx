@@ -6,7 +6,6 @@ import { StageNav } from '../components/StageNav.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { useOverview, useProject } from '../lib/queries.js';
 import { navigate, rememberStage } from '../lib/router.js';
-import { DESIGN_TOOLS, designToolByKey } from '../lib/design-tools.js';
 import { BriefStage } from './stages/BriefStage.js';
 import { CasesStage } from './stages/CasesStage.js';
 import { DebateStage } from './stages/DebateStage.js';
@@ -28,6 +27,7 @@ const STAGE_VIEWS: Record<string, (props: { projectId: number }) => ReactNode> =
   chain: ChainStage,
   assets: AssetsStage,
   deepen: DeepenStage,
+  site: SiteStage,
 };
 
 /** 小屏没有侧栏，用一个原生下拉承接阶段切换；大屏不渲染它。 */
@@ -48,13 +48,6 @@ function MobileStagePicker({ projectId, stage }: { projectId: number; stage: str
             {s.index}. {s.label}
           </option>
         ))}
-        <optgroup label="设计工具">
-          {DESIGN_TOOLS.map((tool) => (
-            <option key={tool.key} value={tool.key}>
-              {tool.label}
-            </option>
-          ))}
-        </optgroup>
       </select>
     </div>
   );
@@ -69,10 +62,8 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
     rememberStage(projectId, stage);
   }, [projectId, stage]);
 
-  const stageDef = STAGES.find((s) => s.key === stage);
-  const toolDef = designToolByKey(stage);
-  const known = stageDef ?? toolDef;
-  const StageBody = STAGE_VIEWS[stage] ?? (toolDef ? SiteStage : undefined);
+  const known = STAGES.find((s) => s.key === stage);
+  const StageBody = STAGE_VIEWS[stage];
 
   if (project.error) {
     return (
@@ -95,11 +86,9 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
 
         <PageHead
           eyebrow={
-            stageDef
-              ? `STAGE ${String(stageDef.index).padStart(2, '0')} · ${stageDef.key.toUpperCase()}`
-              : toolDef
-                ? `TOOL · ${toolDef.key.toUpperCase()}`
-                : 'UNKNOWN STAGE'
+            known
+              ? `STAGE ${String(known.index).padStart(2, '0')} · ${known.key.toUpperCase()}`
+              : 'UNKNOWN STAGE'
           }
           title={known?.label ?? stage}
           description={known?.description}
