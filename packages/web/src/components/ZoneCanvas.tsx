@@ -485,6 +485,38 @@ export function ZoneCanvas({
             ))}
           </g>
 
+          {/* 轴刻度：每 2 根网格线取一根读数，按 viewBox 比例换算回米。 */}
+          <g pointerEvents="none">
+            {verticals
+              .filter((_, i) => i % 2 === 0)
+              .map((v) => (
+                <text
+                  key={`xtick-${v}`}
+                  x={v}
+                  y={vbH - 2}
+                  textAnchor="middle"
+                  fontSize={1.1}
+                  fill="var(--color-faint)"
+                >
+                  {Math.round((v / 100) * siteW)}
+                </text>
+              ))}
+            {horizontals
+              .filter((_, i) => i % 2 === 0)
+              .map((h) => (
+                <text
+                  key={`ytick-${h}`}
+                  x={2.5}
+                  y={h + 1}
+                  textAnchor="end"
+                  fontSize={1.1}
+                  fill="var(--color-faint)"
+                >
+                  {Math.round((h / vbH) * siteD)}
+                </text>
+              ))}
+          </g>
+
           {/* 场地边界：米制 Y 向上 → 画布 y 向下（先减后乘），首尾自动闭合。 */}
           {siteBoundary && siteBoundary.length >= 3 ? (
             <g pointerEvents="none">
