@@ -574,7 +574,7 @@ export function SiteCanvas({
           // SVG 属性不认 CSS 变量，这里写死与 --color-ink 同值的墨色。
           // 填充压到 6%，只是让边界区域比纸面略深一点，不做成蓝色蒙版。
           fill="rgba(28, 27, 24, 0.06)"
-          stroke="#1c1b18"
+          stroke="var(--color-ink)"
           strokeWidth={1.5 / view.scale}
           vectorEffect="non-scaling-stroke"
           className={readOnly ? 'cursor-grab' : 'cursor-crosshair'}
@@ -593,8 +593,8 @@ export function SiteCanvas({
                   cy={point.y}
                   r={(selected ? 6 : 4.5) / view.scale}
                   // 选中的顶点实心墨色，未选中是纸白 —— 黑白对比，不靠颜色区分。
-                  fill={selected ? '#1c1b18' : '#faf8f2'}
-                  stroke="#1c1b18"
+                  fill={selected ? 'var(--color-ink)' : 'var(--color-surface)'}
+                  stroke="var(--color-ink)"
                   strokeWidth={1.2 / view.scale}
                   className="cursor-move"
                   onPointerDown={handleVertexDown(index)}
@@ -606,10 +606,10 @@ export function SiteCanvas({
 
       <g transform={`translate(${Math.max(32, size.width - 44)} 38)`} pointerEvents="none">
         <g transform={`rotate(${northAngle})`}>
-          <line x1={0} y1={20} x2={0} y2={-18} stroke="#111827" strokeWidth={1.4} />
-          <path d="M0 -22 L-4.5 -12 L0 -15 L4.5 -12 Z" fill="#111827" />
+          <line x1={0} y1={20} x2={0} y2={-18} stroke="var(--color-ink)" strokeWidth={1.4} />
+          <path d="M0 -22 L-4.5 -12 L0 -15 L4.5 -12 Z" fill="var(--color-ink)" />
         </g>
-        <text x={0} y={34} textAnchor="middle" fontSize={10} fill="#667085">
+        <text x={0} y={34} textAnchor="middle" fontSize={10} fill="var(--color-faint)">
           N
         </text>
       </g>
@@ -624,7 +624,7 @@ export function SiteCanvas({
             y={Math.max(32, size.height - 6)}
             textAnchor="middle"
             fontSize={9}
-            fill="#667085"
+            fill="var(--color-faint)"
           >
             {Math.round(m)}
           </text>
@@ -637,7 +637,7 @@ export function SiteCanvas({
             y={view.y - m * view.scale}
             textAnchor="end"
             fontSize={9}
-            fill="#667085"
+            fill="var(--color-faint)"
           >
             {Math.round(m)}
           </text>
@@ -645,23 +645,23 @@ export function SiteCanvas({
       </g>
 
       <g transform={`translate(18 ${Math.max(32, size.height - 28)})`} pointerEvents="none">
-        <line x1={0} y1={0} x2={scaleBar.pixels} y2={0} stroke="#667085" strokeWidth={1.2} />
-        <line x1={0} y1={-3} x2={0} y2={3} stroke="#667085" strokeWidth={1.2} />
+        <line x1={0} y1={0} x2={scaleBar.pixels} y2={0} stroke="var(--color-faint)" strokeWidth={1.2} />
+        <line x1={0} y1={-3} x2={0} y2={3} stroke="var(--color-faint)" strokeWidth={1.2} />
         <line
           x1={scaleBar.pixels}
           y1={-3}
           x2={scaleBar.pixels}
           y2={3}
-          stroke="#667085"
+          stroke="var(--color-faint)"
           strokeWidth={1.2}
         />
-        <text x={0} y={-8} fontSize={10} fill="#667085">
+        <text x={0} y={-8} fontSize={10} fill="var(--color-faint)">
           {scaleBar.meters} m
         </text>
       </g>
 
       <g transform={`translate(18 24)`} pointerEvents="none">
-        <text fontSize={10} fill="#667085">
+        <text fontSize={10} fill="var(--color-faint)">
           面积 {Math.round(polygonArea(boundary) * 10) / 10} ㎡ · 周长{' '}
           {Math.round(polygonPerimeter(boundary) * 10) / 10} m
           {gridLines.step ? ` · 网格 ${gridLines.step} m · Y↑` : ''}
