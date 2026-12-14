@@ -16,7 +16,25 @@ import {
 } from '../../lib/queries.js';
 import { download, fileUrl } from '../../lib/api.js';
 import type { Zone } from '../../lib/types.js';
+import { zoneRect } from '../../lib/zone-geometry.js';
 import { ZoneEditor } from './ZoneEditor.js';
+
+/** 分区矩形越出场地外接框的容差（米）。 */
+const BOX_TOL_M = 0.01;
+
+/** 场地边界的外接框；没有顶点时返回 null。只比范围，不判合规。 */
+function boundaryBox(boundary: { x: number; y: number }[]) {
+  if (!boundary.length) return null;
+  return boundary.reduce(
+    (box, p) => ({
+      minX: Math.min(box.minX, p.x),
+      maxX: Math.max(box.maxX, p.x),
+      minY: Math.min(box.minY, p.y),
+      maxY: Math.max(box.maxY, p.y),
+    }),
+    { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity },
+  );
+}
 
 /** 一版分区的面积汇总：合计与最大区。 */
 function ZoneTally({ zones }: { zones: Zone[] }) {
@@ -54,6 +72,21 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   const areaMatch = areaKnown && siteAreaRounded === zoningAreaRounded;
   const areaMismatch = areaKnown && siteAreaRounded !== zoningAreaRounded;
 
+  // 粗粒度只读提示：分区矩形是否越出场地外接框；只比外接框范围，不判合规。
+  const siteBox = site.data ? boundaryBox(site.data.boundary) : null;
+  const zonesOutsideBox =
+    siteBox && latestZoning
+      ? latestZoning.zones.filter((z) => {
+          const r = zoneRect(z, latestZoning.site_w, latestZoning.site_d);
+          return (
+            r.x < siteBox.minX - BOX_TOL_M ||
+            r.x + r.w > siteBox.maxX + BOX_TOL_M ||
+            r.y < siteBox.minY - BOX_TOL_M ||
+            r.y + r.h > siteBox.maxY + BOX_TOL_M
+          );
+        }).length
+      : 0;
+
   const generate = () => {
     create.mutate({
       brief: project.data?.brief ?? '',
@@ -85,6 +118,9 @@ export function ZoningStage({ projectId }: { projectId: number }) {
             <div className="text-[11px] text-warning">
               场地面积 {siteAreaRounded} ㎡ 与分区基地 {zoningAreaRounded} ㎡ 不一致
             </div>
+          ) : null}
+          {zonesOutsideBox > 0 ? (
+            <div className="text-[11px] text-warning">{zonesOutsideBox} 个分区超出场地外接框</div>
           ) : null}
         </div>
       ) : null}
