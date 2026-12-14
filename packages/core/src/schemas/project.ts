@@ -84,6 +84,7 @@ export type Project = z.infer<typeof ProjectSchema>;
 /** 各阶段产物计数：驱动流程条与完成口径。 */
 export const ProjectCountsSchema = z.object({
   cases: z.number().int().nonnegative(),
+  sites_with_boundary: z.number().int().nonnegative(),
   images: z.number().int().nonnegative(),
   debates: z.number().int().nonnegative(),
   zonings: z.number().int().nonnegative(),
@@ -124,6 +125,7 @@ export function computeStageDone(
   counts: ProjectCounts,
 ): Record<string, boolean> {
   return {
+    site: counts.sites_with_boundary > 0,
     brief: Boolean(String(project.brief ?? '').trim()),
     cases: counts.cases > 0,
     debate: counts.debates_resolved > 0,
