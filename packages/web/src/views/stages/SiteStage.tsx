@@ -725,11 +725,15 @@ export function SiteStage({ projectId }: { projectId: number }) {
                 顶点坐标（{draft.length}）
               </summary>
               <ol className="mt-1.5 grid gap-y-0.5 pl-4 text-[11px] text-muted">
-                {draft.map((point, index) => (
-                  <li key={index} className="num list-decimal">
-                    P{index + 1} ({num(point.x)}, {num(point.y)})
-                  </li>
-                ))}
+                {draft.map((point, index) => {
+                  const next = draft[(index + 1) % draft.length]!;
+                  const edge = Math.hypot(next.x - point.x, next.y - point.y);
+                  return (
+                    <li key={index} className="num list-decimal">
+                      P{index + 1} ({num(point.x)}, {num(point.y)}) · 边长 {num(edge)} m
+                    </li>
+                  );
+                })}
               </ol>
             </details>
           </div>
