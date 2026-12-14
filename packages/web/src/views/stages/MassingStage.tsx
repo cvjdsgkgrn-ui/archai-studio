@@ -115,12 +115,21 @@ function BlockEditor({
   const [layers, setLayers] = useState<Record<string, number>>(() =>
     Object.fromEntries(massing.blocks.map((b) => [b.id, b.layers])),
   );
+  const [heights, setHeights] = useState<Record<string, number>>(() =>
+    Object.fromEntries(massing.blocks.map((b) => [b.id, b.floorH])),
+  );
 
-  const changed = massing.blocks.filter((b) => layers[b.id] !== b.layers);
+  const changed = massing.blocks.filter(
+    (b) => layers[b.id] !== b.layers || heights[b.id] !== b.floorH,
+  );
 
   const save = () => {
     const blocks = massing.blocks.map((b) =>
-      layers[b.id] !== b.layers ? { ...b, layers: layers[b.id] } : b,
+      layers[b.id] !== b.layers
+        ? { ...b, layers: layers[b.id], floorH: heights[b.id] }
+        : heights[b.id] !== b.floorH
+          ? { ...b, floorH: heights[b.id] }
+          : b,
     );
     update.mutate({ id: massing.id, patch: { blocks } });
   };
@@ -169,10 +178,20 @@ function BlockEditor({
                     className="w-14 rounded border border-neutral-200 px-1 py-0.5 tabular-nums"
                   />
                 </td>
-                <td className="py-1 pr-2 tabular-nums text-neutral-600">{b.floorH}</td>
+                <td className="py-1 pr-2">
+                  <input
+                    type="number"
+                    min={2}
+                    max={8}
+                    step={0.1}
+                    value={heights[b.id] ?? b.floorH}
+                    onChange={(e) => setHeights((prev) => ({ ...prev, [b.id]: Number(e.target.value) }))}
+                    className="w-14 rounded border border-neutral-200 px-1 py-0.5 tabular-nums"
+                  />
+                </td>
                 <td className="py-1 pr-2 tabular-nums text-neutral-600">
-                  {(layers[b.id] ?? b.layers) * b.floorH > 0
-                    ? Math.round((layers[b.id] ?? b.layers) * b.floorH * 100) / 100
+                  {(layers[b.id] ?? b.layers) * (heights[b.id] ?? b.floorH) > 0
+                    ? Math.round((layers[b.id] ?? b.layers) * (heights[b.id] ?? b.floorH) * 100) / 100
                     : b.mH}
                 </td>
                 <td className="py-1 pr-2 whitespace-nowrap tabular-nums text-neutral-600">
