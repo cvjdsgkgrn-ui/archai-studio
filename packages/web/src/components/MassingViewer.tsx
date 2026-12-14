@@ -441,6 +441,10 @@ export function MassingViewer({
                 })}{' '}
                 m³
               </div>
+              <div className="num mt-0.5 text-[10.5px] text-faint">
+                基点 ({selected.ox}, {selected.oy}) m · 顶{' '}
+                {selected.baseElev + blockHeight(selected)} m
+              </div>
             </div>
           ) : (
             <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-surface/85 px-2 py-1 text-[10.5px] text-faint backdrop-blur">
