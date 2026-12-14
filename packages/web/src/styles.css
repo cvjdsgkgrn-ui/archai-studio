@@ -122,3 +122,68 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* 暗色 HUD：深空底 + 青粉强调。跟随 html[data-theme='dark']（由应用层按设置/系统写入）。
+   尽量只覆盖语义 token，不碰尺寸/结构。 */
+html[data-theme='dark'] {
+  /* 轨与纸面（HUD 深空底） */
+  --color-rail: #05080c;
+  --color-rail-line: #0e1a24;
+  --color-canvas: #05080c;
+  --color-surface: #0a1620;   /* 面板：不用纯黑 */
+  --color-surface-2: #0e1a24;
+
+  /* 墨字反转：正文亮、次要暗蓝 */
+  --color-ink: #e8f1ff;
+  --color-muted: #5e84a8;
+  --color-faint: #43688a;
+
+  /* 线：HUD 深蓝描边 */
+  --color-line: rgba(90,170,255,0.22);
+  --color-line-strong: rgba(90,170,255,0.4);
+
+  /* 网格/校准：偏蓝 */
+  --color-grid: rgba(100,180,255,0.08);
+  --color-cali: #5ce1ff;
+
+  /* accent：青为主按钮，粉为悬停强调 */
+  --color-accent: #39f0ff;
+  --color-accent-strong: #ff3cd0;
+  --color-accent-soft: rgba(92,225,255,0.16);
+
+  /* 状态色：深底上调亮 */
+  --color-success: #b9f4c5;
+  --color-success-soft: rgba(92,225,255,0.1);
+  --color-warning: #ffd76a;
+  --color-warning-soft: rgba(255,215,106,0.12);
+  --color-danger: #ff8b7d;
+  --color-danger-soft: rgba(255,139,125,0.14);
+
+  /* 阴影：暗底用发光 */
+  --shadow-card: 0 1px 2px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.35);
+  --shadow-float: 0 12px 32px rgba(0,0,0,0.55);
+
+  /* neutral 色阶：反转（50=最深 900=最亮），正文/边框类工具类跟着走 */
+  --color-neutral-50: #0a1620;
+  --color-neutral-100: #0e1a24;
+  --color-neutral-200: #132433;
+  --color-neutral-300: #1d3a4f;
+  --color-neutral-400: #2b516e;
+  --color-neutral-500: #43688a;
+  --color-neutral-600: #5e84a8;
+  --color-neutral-700: #8fb0c9;
+  --color-neutral-800: #c3d8e8;
+  --color-neutral-900: #e8f1ff;
+
+  --color-slate-100: #0e1a24;
+  --color-slate-300: #43688a;
+  --color-slate-400: #5e84a8;
+  --color-slate-500: #8fb0c9;
+
+  /* 分区色板：HUD 用青蓝系 */
+  --zone-volume-fill: rgba(57,240,255,0.14);  --zone-volume-line: #39f0ff;
+  --zone-support-fill: rgba(255,60,208,0.12);  --zone-support-line: #ff3cd0;
+  --zone-plaza-fill: rgba(92,225,255,0.12);   --zone-plaza-line: #5ce1ff;
+  --zone-landscape-fill: rgba(185,244,197,0.1); --zone-landscape-line: #b9f4c5;
+  --zone-circulation-fill: rgba(142,150,255,0.14); --zone-circulation-line: #8e96ff;
+}
