@@ -1,3 +1,4 @@
+import { pointInSite } from '@archai/core';
 import { lazy, Suspense, useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
@@ -190,6 +191,21 @@ export function MassingStage({ projectId }: { projectId: number }) {
   const areaMatch = areaKnown && siteAreaRounded === massingAreaRounded;
   const areaMismatch = areaKnown && siteAreaRounded !== massingAreaRounded;
 
+  // ox/oy 已经是米制、Y 向上、西南角原点，和场地边界同一坐标系，不用再翻 Y。
+  const siteBoundary = site.data?.boundary ?? null;
+  const blocksOutside =
+    siteBoundary && siteBoundary.length >= 3 && massings.data?.[0]
+      ? massings.data[0].blocks.filter((b) => {
+          const corners = [
+            { x: b.ox, y: b.oy },
+            { x: b.ox + b.mW, y: b.oy },
+            { x: b.ox + b.mW, y: b.oy + b.mD },
+            { x: b.ox, y: b.oy + b.mD },
+          ];
+          return !corners.every((c) => pointInSite(c, siteBoundary, site.data?.holes ?? []));
+        }).length
+      : 0;
+
   const generate = () => {
     create.mutate({ zoning_id: zoningId ? Number(zoningId) : null });
   };
@@ -201,6 +217,9 @@ export function MassingStage({ projectId }: { projectId: number }) {
           <div className="text-[11px] text-muted">
             第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点{areaMatch ? ' · 与体块基地面积一致' : ''}
           </div>
+          {blocksOutside ? (
+            <div className="text-[11px] text-warning">{blocksOutside} 个体块有角点落在场地边界外</div>
+          ) : null}
           {areaMismatch ? (
             <div className="text-[11px] text-warning">
               场地面积 {siteAreaRounded} ㎡ 与体块基地 {massingAreaRounded} ㎡ 不一致
