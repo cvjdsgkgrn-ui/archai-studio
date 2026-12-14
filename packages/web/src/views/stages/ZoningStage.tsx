@@ -1,3 +1,4 @@
+import { pointInSite } from '@archai/core';
 import { useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
@@ -87,6 +88,25 @@ export function ZoningStage({ projectId }: { projectId: number }) {
         }).length
       : 0;
 
+  // 精确判定：分区的四个角点是否都落在场地边界内（含洞）。与外接框提示互补，不替代它。
+  const siteBoundary = site.data?.boundary ?? null;
+  const siteHoles = site.data?.holes ?? [];
+  const zonesOutsidePoly =
+    siteBoundary && latestZoning && siteBoundary.length >= 3
+      ? latestZoning.zones.filter((z) => {
+          const siteD = latestZoning.site_d;
+          const r = zoneRect(z, latestZoning.site_w, siteD);
+          // zoneRect 的 y 是画布向下；世界 Y 向上 = siteD - (r.y + r.h)。
+          const corners = [
+            { x: r.x, y: siteD - (r.y + r.h) },
+            { x: r.x + r.w, y: siteD - (r.y + r.h) },
+            { x: r.x + r.w, y: siteD - r.y },
+            { x: r.x, y: siteD - r.y },
+          ];
+          return !corners.every((c) => pointInSite(c, siteBoundary, siteHoles));
+        }).length
+      : 0;
+
   const generate = () => {
     create.mutate({
       brief: project.data?.brief ?? '',
@@ -121,6 +141,9 @@ export function ZoningStage({ projectId }: { projectId: number }) {
           ) : null}
           {zonesOutsideBox > 0 ? (
             <div className="text-[11px] text-warning">{zonesOutsideBox} 个分区超出场地外接框</div>
+          ) : null}
+          {zonesOutsidePoly ? (
+            <div className="text-[11px] text-warning">{zonesOutsidePoly} 个分区有角点落在场地边界外</div>
           ) : null}
         </div>
       ) : null}
