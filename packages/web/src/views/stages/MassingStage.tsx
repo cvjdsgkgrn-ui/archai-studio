@@ -282,6 +282,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
                   blocks={m.blocks}
                   siteW={Number(m.rules.site?.width) || 80}
                   siteD={Number(m.rules.site?.depth) || 60}
+                  siteBoundary={site.data ? site.data.boundary : undefined}
                   fallbackSrc={fileUrl.massingAxo(m.id)}
                 />
               </Suspense>
