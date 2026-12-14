@@ -181,6 +181,15 @@ export function MassingStage({ projectId }: { projectId: number }) {
   const [zoningId, setZoningId] = useState<string>('');
   const [openId, setOpenId] = useState<number | null>(null);
 
+  // 列表按最新一版在前，故第一项即最新版；只做只读比对，不触发额外请求。
+  const latestMassing = massings.data?.[0] ?? null;
+  const siteAreaRounded = site.data ? Math.round(site.data.area) : null;
+  const massingSiteArea = latestMassing ? Number(latestMassing.rules.site?.area) : Number.NaN;
+  const massingAreaRounded = Number.isFinite(massingSiteArea) ? Math.round(massingSiteArea) : null;
+  const areaKnown = siteAreaRounded !== null && massingAreaRounded !== null;
+  const areaMatch = areaKnown && siteAreaRounded === massingAreaRounded;
+  const areaMismatch = areaKnown && siteAreaRounded !== massingAreaRounded;
+
   const generate = () => {
     create.mutate({ zoning_id: zoningId ? Number(zoningId) : null });
   };
@@ -188,8 +197,15 @@ export function MassingStage({ projectId }: { projectId: number }) {
   return (
     <div className="grid max-w-5xl gap-4">
       {site.data ? (
-        <div className="text-[11px] text-muted">
-          第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点
+        <div>
+          <div className="text-[11px] text-muted">
+            第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点{areaMatch ? ' · 与体块基地面积一致' : ''}
+          </div>
+          {areaMismatch ? (
+            <div className="text-[11px] text-warning">
+              场地面积 {siteAreaRounded} ㎡ 与体块基地 {massingAreaRounded} ㎡ 不一致
+            </div>
+          ) : null}
         </div>
       ) : null}
       <Card>
