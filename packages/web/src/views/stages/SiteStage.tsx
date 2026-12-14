@@ -763,6 +763,21 @@ export function SiteStage({ projectId }: { projectId: number }) {
               <dd className="num text-right font-medium">{num(polygonPerimeter(draft))} m</dd>
               <dt className="text-muted">内洞</dt>
               <dd className="num text-right font-medium">{holes.length}</dd>
+              {holes.length > 0 ? (
+                <div className="col-span-2 mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] text-muted">
+                  {holes.map((ring, i) => {
+                    const xs = ring.map((p) => p.x);
+                    const ys = ring.map((p) => p.y);
+                    const w = Math.max(...xs) - Math.min(...xs);
+                    const h = Math.max(...ys) - Math.min(...ys);
+                    return (
+                      <span key={i} className="num">
+                        洞{i + 1} · {ring.length} 点 · {num(w)}×{num(h)} m
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : null}
               <dt className="text-muted">底图图层</dt>
               <dd className="num text-right font-medium">
                 {layers.filter((layer) => layer.visible).length}
