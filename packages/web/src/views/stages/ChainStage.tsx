@@ -96,6 +96,21 @@ export function ChainStage({ projectId }: { projectId: number }) {
                 <Button
                   size="sm"
                   variant="ghost"
+                  onClick={async () => {
+                    const text = [e.title, e.body].filter(Boolean).join('\n');
+                    try {
+                      await navigator.clipboard.writeText(text);
+                    } catch {
+                      // 剪贴板不可用（无权限或非安全上下文）时静默失败
+                    }
+                  }}
+                  title="复制记录"
+                >
+                  复制
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
                   onClick={() => remove.mutate(e.id)}
                   disabled={remove.isPending}
                   title="删除这条记录"
