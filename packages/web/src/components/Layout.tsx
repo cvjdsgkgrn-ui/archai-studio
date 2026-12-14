@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { AppRail } from './AppRail.js';
+import { MemoDrawer } from './MemoDrawer.js';
 import { TopBar } from './TopBar.js';
 import { useMeta } from '../lib/queries.js';
 import type { Route } from '../lib/router.js';
@@ -15,6 +16,11 @@ import type { Route } from '../lib/router.js';
 export function Layout({ route, children }: { route: Route; children: ReactNode }) {
   // 阶段定义只从 /meta 来：前端不内置一份，后端改了这里立刻跟着变。
   const meta = useMeta();
+
+  // 备忘录跟着项目走：项目页与带项目的 Agent 页共用同一份，其他路由不渲染。
+  // Layout 已经从 App 拿到当前 route，直接取 projectId，不必再订阅一次 hashchange。
+  const projectId =
+    route.name === 'project' || route.name === 'agent' ? route.projectId : null;
 
   return (
     // 网格画在这一层而不是 body：Layout 的 bg-canvas 会盖住 body 的背景图。
@@ -40,6 +46,8 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
           </div>
         ) : null}
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        {/* key 按项目重建：切项目时连草稿和在途请求的回写一起丢掉，避免串项目。 */}
+        <MemoDrawer key={projectId ?? 'none'} projectId={projectId} />
       </div>
     </div>
   );
