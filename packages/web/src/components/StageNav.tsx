@@ -1,6 +1,5 @@
 import { STAGES, countCompleted } from '@archai/core';
 import type { StageStatus } from '@archai/core';
-import { DESIGN_TOOLS } from '../lib/design-tools.js';
 import { projectPath } from '../lib/router.js';
 
 /** 圆点样式与提示语只由阶段状态决定，不参与任何进度判定。 */
@@ -87,43 +86,6 @@ export function StageNav({
                 <span
                   className={`h-[7px] w-[7px] justify-self-center rounded-full ${DOT_CLASS[status]}`}
                   title={DOT_TITLE[status]}
-                />
-              </a>
-            );
-          })}
-        </div>
-
-        <div className="eyebrow mt-5 px-2">设计工具</div>
-        <div className="mt-2.5 grid gap-1">
-          {DESIGN_TOOLS.map((tool) => {
-            const active = tool.key === current;
-            return (
-              <a
-                key={tool.key}
-                href={projectPath(projectId, tool.key)}
-                aria-current={active ? 'page' : undefined}
-                className={`grid grid-cols-[24px_minmax(0,1fr)_16px] items-center gap-2 rounded-[8px] px-2 py-2 text-[12.5px] transition-colors ${
-                  active
-                    ? 'bg-accent-soft font-semibold text-accent-strong'
-                    : 'text-muted hover:bg-surface-2 hover:text-ink'
-                }`}
-              >
-                <span
-                  className={`grid h-4 w-4 place-items-center ${active ? 'text-accent' : 'text-faint'}`}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path
-                      d="M4 9l8-5 8 5-8 5-8-5Zm0 6l8 5 8-5M4 9v6m16-6v6"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </span>
-                <span className="truncate font-medium">{tool.label}</span>
-                <span
-                  className="h-[7px] w-[7px] justify-self-center rounded-full bg-line"
-                  title="项目级画布"
                 />
               </a>
             );
