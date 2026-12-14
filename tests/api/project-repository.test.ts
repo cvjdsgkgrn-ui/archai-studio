@@ -209,9 +209,10 @@ describe('P4 仓储 · 写入路径（临时库，不碰真实数据）', () => 
     ).toBe(0);
   });
 
-  it('stageDone 八个口径 + deepen 与 legacy 一致（done/pending）', () => {
+  it('stageDone 十个口径 + deepen 与 legacy 一致（done/pending）', () => {
     const project = repo.create({ name: 's', brief: '有任务书' });
     const stages = repo.stageDone(project, {
+      sites_with_boundary: 0,
       cases: 1,
       debates_resolved: 0,
       zonings_filled: 2,
@@ -221,6 +222,7 @@ describe('P4 仓储 · 写入路径（临时库，不碰真实数据）', () => 
       assets: 0,
     });
     expect(normalize(stages)).toEqual({
+      site: 'pending',
       brief: 'done',
       cases: 'done',
       debate: 'pending',
@@ -233,7 +235,19 @@ describe('P4 仓储 · 写入路径（临时库，不碰真实数据）', () => 
     });
     // 有体块就能生成深化指令：deepen 随 massing 完成。
     const withMassing = repo.stageDone(project, { massings_filled: 1 });
-    expect(withMassing.massing).toBe('done');
-    expect(withMassing.deepen).toBe('done');
+    expect(normalize(withMassing)).toEqual({
+      site: 'pending',
+      brief: 'done',
+      cases: 'pending',
+      debate: 'pending',
+      zoning: 'pending',
+      massing: 'done',
+      style: 'pending',
+      chain: 'pending',
+      assets: 'pending',
+      deepen: 'done',
+    });
+    // 只要有基地边界，site 口径即完成。
+    expect(repo.stageDone(project, { sites_with_boundary: 1 }).site).toBe('done');
   });
 });
