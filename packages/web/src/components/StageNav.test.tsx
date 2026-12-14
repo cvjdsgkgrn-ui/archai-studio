@@ -15,7 +15,7 @@ const allDone = (): Record<string, StageStatus> =>
   Object.fromEntries(STAGES.map((stage) => [stage.key, 'done' as StageStatus]));
 
 describe('StageNav', () => {
-  it('全部 done 时进度显示 9 / 9', () => {
+  it('全部 done 时进度显示 10 / 10', () => {
     render(
       <StageNav
         projectId={PROJECT_ID}
@@ -25,10 +25,10 @@ describe('StageNav', () => {
       />,
     );
 
-    expect(progress('9\\s*/\\s*9')).toBeInTheDocument();
+    expect(progress('10\\s*/\\s*10')).toBeInTheDocument();
   });
 
-  it('needs-human 不计入完成数：8 个 done + 1 个 needs-human → 8 / 9', () => {
+  it('needs-human 不计入完成数：9 个 done + 1 个 needs-human → 9 / 10', () => {
     const done: Record<string, StageStatus> = { ...allDone(), deepen: 'needs-human' };
     render(
       <StageNav
@@ -39,13 +39,13 @@ describe('StageNav', () => {
       />,
     );
 
-    expect(progress('8\\s*/\\s*9')).toBeInTheDocument();
+    expect(progress('9\\s*/\\s*10')).toBeInTheDocument();
     // 圆点提示语跟着状态走：只有一个「待人工」，其余都是「已有产物」。
     expect(screen.getAllByTitle('待人工')).toHaveLength(1);
     expect(screen.getAllByTitle('已有产物')).toHaveLength(STAGES.length - 1);
   });
 
-  it('done 为 undefined 时全部按 pending，显示 0 / 9', () => {
+  it('done 为 undefined 时全部按 pending，显示 0 / 10', () => {
     render(
       <StageNav
         projectId={PROJECT_ID}
@@ -55,11 +55,11 @@ describe('StageNav', () => {
       />,
     );
 
-    expect(progress('0\\s*/\\s*9')).toBeInTheDocument();
+    expect(progress('0\\s*/\\s*10')).toBeInTheDocument();
     expect(screen.getAllByTitle('还没有产物')).toHaveLength(STAGES.length);
   });
 
-  it('阶段项渲染出 STAGES.length（9）个', () => {
+  it('阶段项渲染出 STAGES.length（10）个', () => {
     render(
       <StageNav
         projectId={PROJECT_ID}
@@ -76,7 +76,7 @@ describe('StageNav', () => {
       .getAllByRole('link')
       .filter((link) => stageKeys.has((link.getAttribute('href') ?? '').split('/').pop() ?? ''));
 
-    expect(STAGES.length).toBe(9);
+    expect(STAGES.length).toBe(10);
     expect(stageLinks).toHaveLength(STAGES.length);
   });
 });
