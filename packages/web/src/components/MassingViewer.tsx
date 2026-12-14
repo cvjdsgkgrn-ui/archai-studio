@@ -2,6 +2,9 @@
 //
 // 为什么单独一个组件：three.js 只在这个阶段加载，首屏不背 150 KB。
 // 几何全部来自后端 blocks，这里只负责画，不重算高度与面积。
+// 每层实际轮廓（逐层退台 insets + 平面偏移 ox/oy）只在 core 里算一处：
+// 这里直接复用，才能和剖面 / 逐层 OBJ 是同一套几何，不在视图层重写一遍。
+import { footprintOf } from '@archai/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -25,42 +28,46 @@ function blockHeight(b: MassingBlock): number {
   return sum > 0 ? sum : Math.max(b.mH, b.layers * b.floorH);
 }
 
-/** 每层一条水平轮廓线，体块才看得出楼层，而不是一块实心色。 */
+/**
+ * 每层一条水平轮廓线，体块才看得出楼层，而不是一块实心色。
+ *
+ * 轮廓按「该层实际轮廓」画：首层全尺寸，退台层内缩、悬挑层外扩，和剖面 / 逐层 OBJ 一致。
+ * 坐标基准换算：实体 mesh 摆在 (ox + mW/2, baseElev + h/2, oy + mD/2)
+ * （见下方 mesh.position.set），即场景原点是场地西南角，X 沿场地宽、Z 沿场地进深。
+ * 楼层线是 mesh 的子对象，所以局部坐标 = 场地米制坐标 − mesh 锚点：
+ *   x0 = fp.ox − (ox + mW/2) = insets.w − mW/2，x1 = fp.ox + fp.w − (ox + mW/2) = mW/2 − insets.e
+ *   z0 = fp.oy − (oy + mD/2) = insets.n − mD/2，z1 = mD/2 − insets.s
+ * 下面统一用 fp 写，不手抄 insets，免得和 core 的裁剪/取整口径分叉。
+ */
 function floorLines(b: MassingBlock, height: number): THREE.BufferGeometry {
-  const w = b.mW;
-  const d = b.mD;
   const positions: number[] = [];
   let y = -height / 2;
   const heights =
     b.heights?.length === b.layers ? b.heights : Array.from({ length: b.layers }, () => b.floorH);
+  // mesh 锚点：场地坐标减去它，就是 mesh 的局部坐标。
+  const anchorX = b.ox + b.mW / 2;
+  const anchorZ = b.oy + b.mD / 2;
   for (let i = 0; i <= b.layers; i += 1) {
+    // 第 i 圈线画在第 i 层楼面（= 层底）上，跟着这一层的轮廓走。
+    // 顶圈（i === layers）没有「上一层」，沿用最后一层的轮廓，屋顶线才落在真屋顶上，
+    // 而不是退回到首层的全尺寸包络。
+    const fp = footprintOf(b, Math.max(0, Math.min(i, b.layers - 1)));
+    const x0 = fp.ox - anchorX;
+    const x1 = fp.ox + fp.w - anchorX;
+    const z0 = fp.oy - anchorZ;
+    const z1 = fp.oy + fp.d - anchorZ;
     const y0 = y + 0.01;
-    positions.push(
-      -w / 2,
-      y0,
-      -d / 2,
-      w / 2,
-      y0,
-      -d / 2,
-      w / 2,
-      y0,
-      -d / 2,
-      w / 2,
-      y0,
-      d / 2,
-      w / 2,
-      y0,
-      d / 2,
-      -w / 2,
-      y0,
-      d / 2,
-      -w / 2,
-      y0,
-      d / 2,
-      -w / 2,
-      y0,
-      -d / 2,
-    );
+    // 四条边首尾相接：LineSegments 不吃闭合回路，得自己把最后一段接回起点。
+    const corners: [number, number][] = [
+      [x0, z0],
+      [x1, z0],
+      [x1, z1],
+      [x0, z1],
+    ];
+    corners.forEach(([px, pz], k) => {
+      const next = corners[(k + 1) % corners.length] ?? corners[0]!;
+      positions.push(px, y0, pz, next[0], y0, next[1]);
+    });
     y += heights[i] ?? b.floorH;
   }
   const geo = new THREE.BufferGeometry();
