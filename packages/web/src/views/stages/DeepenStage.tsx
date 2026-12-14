@@ -5,6 +5,7 @@ import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Textarea } from '../../components/Field.js';
 import { api } from '../../lib/api.js';
+import { useSite } from '../../lib/queries.js';
 
 /** 深化指令里的一个构件条目：type 为构件类型，qty 为该类型的数量。 */
 interface DeepenComponent {
@@ -342,6 +343,9 @@ function ChecklistView({
 
 /** 深化：说明、接口状态与作业单下载。 */
 export function DeepenStage({ projectId }: { projectId: number }) {
+  /** 上游场地：只在有数据时显示一行上下文，读不到就整行不渲染。 */
+  const site = useSite(projectId);
+
   /** 柱网跨度（米），默认 8×8，与后端 core 的默认值一致。 */
   const [gridX, setGridX] = useState('8');
   const [gridY, setGridY] = useState('8');
@@ -431,6 +435,7 @@ export function DeepenStage({ projectId }: { projectId: number }) {
 
   return (
     <div className="grid max-w-3xl gap-4">
+      {site.data ? <div className="text-[11px] text-muted">第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点</div> : null}
       <Card>
         <CardHead title="深化" note="把分区与体块落成逐层可施工的构件尺寸" />
         <div className="grid gap-2 p-4 text-[12px] leading-relaxed text-muted">
