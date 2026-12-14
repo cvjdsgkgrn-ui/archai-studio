@@ -19,10 +19,6 @@ const KEY_TO_PRESET: Record<string, ViewPreset> = {
   '3': 'south',
 };
 
-const VOLUME_COLOR = 0xa3b9dc;
-const SUPPORT_COLOR = 0xc4b2df;
-const EDGE_COLOR = 0x5f7899;
-
 /**
  * 读主题 token，给 3D 场景用。
  *
@@ -33,6 +29,12 @@ const cssVar = (name: string, fallback: string): string => {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return v || fallback;
 };
+
+// 体块材质色：模块加载时读一次 token（本组件是 lazy 引入，挂载时主题已写入 html[data-theme]）。
+// 代价是运行中切主题不会重染，需要重建查看器；换来的是不用把颜色在几处建材质的地方各传一遍。
+const VOLUME_COLOR = new THREE.Color(cssVar('--mass-volume', '#a3b9dc'));
+const SUPPORT_COLOR = new THREE.Color(cssVar('--mass-support', '#c4b2df'));
+const EDGE_COLOR = new THREE.Color(cssVar('--mass-edge', '#5f7899'));
 
 function blockHeight(b: MassingBlock): number {
   const sum = (b.heights ?? []).slice(0, b.layers).reduce((s, h) => s + (Number(h) || 0), 0);
@@ -198,7 +200,11 @@ export function MassingViewer({
         new THREE.Vector3(siteW, 0.03, siteD),
         new THREE.Vector3(0, 0.03, siteD),
       ]),
-      new THREE.LineBasicMaterial({ color: 0xe11d48, transparent: true, opacity: 0.55 }),
+      new THREE.LineBasicMaterial({
+        color: new THREE.Color(cssVar('--color-danger', '#e11d48')),
+        transparent: true,
+        opacity: 0.55,
+      }),
     );
     scene.add(boundary);
     // 可选的场地边界：真正的地块轮廓往往不是矩形，用虚线叠在矩形场地上区分两者。
@@ -214,7 +220,7 @@ export function MassingViewer({
       const lineLoop = new THREE.LineLoop(
         bGeo,
         new THREE.LineDashedMaterial({
-          color: 0x8a6a2f,
+          color: new THREE.Color(cssVar('--mass-setback', '#8a6a2f')),
           dashSize: 0.8,
           gapSize: 0.5,
           linewidth: 1,
@@ -240,7 +246,7 @@ export function MassingViewer({
         const holeLoop = new THREE.LineLoop(
           hGeo,
           new THREE.LineDashedMaterial({
-            color: 0x8a6a2f,
+            color: new THREE.Color(cssVar('--mass-setback', '#8a6a2f')),
             dashSize: 0.5,
             gapSize: 0.35,
             linewidth: 1,
@@ -293,7 +299,11 @@ export function MassingViewer({
       // 楼层线仍是整块一条几何（局部坐标以块锚点为原点），挂到同一个锚点上继续用。
       const floors = new THREE.LineSegments(
         floorLines(b, h),
-        new THREE.LineBasicMaterial({ color: 0x8196b3, transparent: true, opacity: 0.4 }),
+        new THREE.LineBasicMaterial({
+          color: new THREE.Color(cssVar('--mass-edge', '#8196b3')),
+          transparent: true,
+          opacity: 0.4,
+        }),
       );
       floors.position.set(b.ox + b.mW / 2, b.baseElev + h / 2, b.oy + b.mD / 2);
       group.add(floors);
@@ -336,7 +346,7 @@ export function MassingViewer({
     // 逐层各包一圈略大于该层 footprint 的线框，选中框才是台阶形，和退台实体对得上。
     let selection: THREE.Group | null = null;
     const outlineMaterial = new THREE.LineBasicMaterial({
-      color: 0x2563eb,
+      color: new THREE.Color(cssVar('--mass-select', '#2563eb')),
       transparent: true,
       opacity: 0.95,
     });

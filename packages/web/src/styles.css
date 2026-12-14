@@ -82,6 +82,14 @@
   --zone-landscape-line: #8fb29a;
   --zone-circulation-fill: #dbe1ea;
   --zone-circulation-line: #9aa8bc;
+
+  /* 体块三维材质色：MassingViewer 在模块加载时用 cssVar() 读一次喂给 three。
+     浅色保持原有观感值；暗色在下面 HUD 块里改成青粉系。 */
+  --mass-volume: #a3b9dc;
+  --mass-support: #c4b2df;
+  --mass-edge: #5f7899;
+  --mass-setback: #8a6a2f;
+  --mass-select: #2563eb;
 }
 
 @layer base {
@@ -186,4 +194,12 @@ html[data-theme='dark'] {
   --zone-plaza-fill: rgba(92,225,255,0.12);   --zone-plaza-line: #5ce1ff;
   --zone-landscape-fill: rgba(185,244,197,0.1); --zone-landscape-line: #b9f4c5;
   --zone-circulation-fill: rgba(142,150,255,0.14); --zone-circulation-line: #8e96ff;
+
+  /* 体块材质色：暗色下体积青 / 支撑粉、棱线亮青、退台亮黄、选中青，跟 HUD 同一套。
+     rgba 的 alpha three 会忽略（只取 RGB），浓度靠材质自身 opacity。 */
+  --mass-volume: rgba(57,240,255,0.5);
+  --mass-support: rgba(255,60,208,0.5);
+  --mass-edge: rgba(92,225,255,0.65);
+  --mass-setback: #ffd76a;
+  --mass-select: #39f0ff;
 }
