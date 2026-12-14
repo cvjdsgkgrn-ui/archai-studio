@@ -141,6 +141,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [fitRequest, setFitRequest] = useState(0);
   const [undoStack, setUndoStack] = useState<XY[][]>([]);
+  const [holes, setHoles] = useState<XY[][]>(() => site.data?.holes ?? []);
   const loadedRevision = useRef<number | null>(null);
   const layerAssets = useSiteLayerAssets(projectId, layers);
   const renderLayers = useMemo(
@@ -176,6 +177,13 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setSelected(null);
     setUndoStack([]);
   }, [site.data]);
+
+  // 服务端 holes 换了引用（首次载入 / 保存后重新拉取）才同步，避免覆盖本地正在编辑的洞。
+  const savedHoles = site.data?.holes;
+  useEffect(() => {
+    if (!savedHoles) return;
+    setHoles((current) => (current === savedHoles ? current : savedHoles));
+  }, [savedHoles]);
 
   const beginEdit = () => {
     setUndoStack((stack) => [...stack.slice(-29), draft]);
@@ -215,9 +223,29 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setSelected(Math.min(selected, next.length - 1));
   };
 
+  /** 在边界包围盒中心挖一个 4×4 m 的矩形洞，4 个点按多边形顺序排列。 */
+  const addHole = () => {
+    const bounds = layerBounds(draft);
+    const centerX = (bounds.minX + bounds.maxX) / 2;
+    const centerY = (bounds.minY + bounds.maxY) / 2;
+    const half = 2;
+    const hole: XY[] = [
+      { x: centerX - half, y: centerY - half },
+      { x: centerX + half, y: centerY - half },
+      { x: centerX + half, y: centerY + half },
+      { x: centerX - half, y: centerY + half },
+    ];
+    setHoles((current) => [...current, hole]);
+  };
+
+  const clearHoles = () => {
+    setHoles([]);
+  };
+
   const selfIntersects = draft.length >= 3 && polygonSelfIntersects(draft);
+  const holesDirty = JSON.stringify(holes) !== JSON.stringify(site.data?.holes ?? []);
   const canSave =
-    dirty &&
+    (dirty || holesDirty) &&
     !selfIntersects &&
     draft.length >= 3 &&
     !update.isPending &&
@@ -232,6 +260,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
     update.mutate(
       {
         boundary: draft,
+        holes,
         name: name.trim(),
         north_angle: northAngle,
         layers,
@@ -543,13 +572,21 @@ export function SiteStage({ projectId }: { projectId: number }) {
           >
             删除顶点
           </Button>
+          <Button size="sm" onClick={addHole}>
+            加内洞
+          </Button>
+          <Button size="sm" variant="ghost" onClick={clearHoles}>
+            清洞
+          </Button>
           <Button size="sm" onClick={exportSvg}>
             导出 SVG
           </Button>
           <span className="ml-1 text-[11px] text-muted">
             拖空白平移 · 滚轮缩放 · 拖点改边界 · 双击边线插点 · 选中后 Delete
           </span>          <span className="flex-1" />
-          {dirty ? <span className="text-[11px] font-medium text-warning">未保存</span> : null}
+          {dirty || holesDirty ? (
+            <span className="text-[11px] font-medium text-warning">未保存</span>
+          ) : null}
           <Button size="sm" variant="primary" onClick={save} disabled={!canSave}>
             {update.isPending ? '保存中…' : '保存场地'}
           </Button>
@@ -572,7 +609,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
           <div className="h-[62vh] min-h-[380px]">
             <SiteCanvas
               boundary={draft}
-              holes={site.data.holes}
+              holes={holes}
               extent={site.data.extent}
               layers={renderLayers}
               activeLayerId={activeLayerId}
@@ -646,7 +683,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
               <dt className="text-muted">周长（预览）</dt>
               <dd className="num text-right font-medium">{num(polygonPerimeter(draft))} m</dd>
               <dt className="text-muted">内洞</dt>
-              <dd className="num text-right font-medium">{site.data.holes.length}</dd>
+              <dd className="num text-right font-medium">{holes.length}</dd>
               <dt className="text-muted">底图图层</dt>
               <dd className="num text-right font-medium">
                 {layers.filter((layer) => layer.visible).length}
