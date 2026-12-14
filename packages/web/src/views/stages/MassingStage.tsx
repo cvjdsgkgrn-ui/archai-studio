@@ -109,9 +109,11 @@ function BlockEditor({ massing, projectId }: { massing: Massing; projectId: numb
             <tr className="border-b border-neutral-200">
               <th className="py-1.5 pr-2 font-medium">体块</th>
               <th className="py-1.5 pr-2 font-medium">宽×深</th>
+              <th className="whitespace-nowrap py-1.5 pr-2 font-medium">占地</th>
               <th className="py-1.5 pr-2 font-medium">层数</th>
               <th className="py-1.5 pr-2 font-medium">层高</th>
               <th className="py-1.5 pr-2 font-medium">总高</th>
+              <th className="whitespace-nowrap py-1.5 pr-2 font-medium">楼面</th>
               <th className="py-1.5 pr-2 font-medium">底标高</th>
               <th className="py-1.5 pr-2 font-medium">Level</th>
             </tr>
@@ -122,6 +124,9 @@ function BlockEditor({ massing, projectId }: { massing: Massing; projectId: numb
                 <td className="py-1 pr-2 font-medium text-neutral-800">{b.label}</td>
                 <td className="py-1 pr-2 tabular-nums text-neutral-600">
                   {b.mW}×{b.mD}
+                </td>
+                <td className="py-1 pr-2 whitespace-nowrap tabular-nums text-neutral-600">
+                  {Math.round(b.mW * b.mD)} ㎡
                 </td>
                 <td className="py-1 pr-2">
                   <input
@@ -138,6 +143,9 @@ function BlockEditor({ massing, projectId }: { massing: Massing; projectId: numb
                   {(layers[b.id] ?? b.layers) * b.floorH > 0
                     ? Math.round((layers[b.id] ?? b.layers) * b.floorH * 100) / 100
                     : b.mH}
+                </td>
+                <td className="py-1 pr-2 whitespace-nowrap tabular-nums text-neutral-600">
+                  {Math.round(b.mW * b.mD * (layers[b.id] ?? b.layers))} ㎡
                 </td>
                 <td className="py-1 pr-2 tabular-nums text-neutral-600">{b.baseElev}</td>
                 <td className="py-1 pr-2 text-neutral-500">{b.levelName ?? b.levelId ?? '—'}</td>
