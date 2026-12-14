@@ -17,8 +17,13 @@ export function ChainStage({ projectId }: { projectId: number }) {
   const [kind, setKind] = useState('note');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [kindFilter, setKindFilter] = useState('all');
 
   const kindLabel = new Map((meta.data?.chainKinds ?? []).map((k) => [k.key, k.label]));
+
+  /** 本地筛选：只看某一类记录，不改变后端查询与导出范围。 */
+  const entries = chain.data ?? [];
+  const visible = kindFilter === 'all' ? entries : entries.filter((e) => e.kind === kindFilter);
 
   const submit = () => {
     const clean = title.trim();
@@ -94,15 +99,30 @@ export function ChainStage({ projectId }: { projectId: number }) {
         <Card>
           <CardHead
             title="全部记录"
-            note={`${chain.data.length} 条，按时间正序`}
+            note={
+              kindFilter === 'all'
+                ? `${chain.data.length} 条，按时间正序`
+                : `${visible.length}/${chain.data.length} 条`
+            }
             actions={
-              <Button size="sm" variant="ghost" onClick={exportMarkdown} title="导出为 Markdown 文件">
-                导出 Markdown
-              </Button>
+              <>
+                <Select
+                  className="w-28"
+                  value={kindFilter}
+                  onChange={(e) => setKindFilter((e.target as HTMLSelectElement).value)}
+                  options={[
+                    { value: 'all', label: '全部' },
+                    ...(meta.data?.chainKinds ?? []).map((k) => ({ value: k.key, label: k.label })),
+                  ]}
+                />
+                <Button size="sm" variant="ghost" onClick={exportMarkdown} title="导出为 Markdown 文件">
+                  导出 Markdown
+                </Button>
+              </>
             }
           />
           <ol className="divide-y divide-neutral-100">
-            {chain.data.map((e) => (
+            {visible.map((e) => (
               <li key={e.id} className="flex items-start gap-3 px-4 py-2.5">
                 <span className="w-6 shrink-0 text-right text-[10px] tabular-nums text-neutral-400">{e.seq}</span>
                 <div className="min-w-0 flex-1">
