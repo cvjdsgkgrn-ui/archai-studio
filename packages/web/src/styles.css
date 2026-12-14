@@ -29,6 +29,11 @@
   --color-line: #dad5c7;
   --color-line-strong: #c4beae;
 
+  /* 场地画布的两种功能色：网格是背景秩序，校准是操作提示。
+     升成 token 是为了让 SiteCanvas 不再写死色值。 */
+  --color-grid: #e8edf4;
+  --color-cali: #d97706;
+
   /* accent 是「墨」不是「蓝」：选中态黑底白字，链接与按钮同色 */
   --color-accent: #1c1b18;
   --color-accent-strong: #000000;

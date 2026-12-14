@@ -401,7 +401,7 @@ export function SiteCanvas({
             y1={view.y / view.scale}
             x2={x}
             y2={(view.y - size.height) / view.scale}
-            stroke="#e8edf4"
+            stroke="var(--color-grid)"
             strokeWidth={1 / view.scale}
           />
         ))}
@@ -412,7 +412,7 @@ export function SiteCanvas({
             y1={y}
             x2={(size.width - view.x) / view.scale}
             y2={y}
-            stroke="#e8edf4"
+            stroke="var(--color-grid)"
             strokeWidth={1 / view.scale}
           />
         ))}
@@ -444,7 +444,7 @@ export function SiteCanvas({
                       width={layer.width}
                       height={layer.height}
                       fill="none"
-                      stroke="#d97706"
+                      stroke="var(--color-cali)"
                       strokeWidth={1.5}
                       vectorEffect="non-scaling-stroke"
                       strokeDasharray="5 4"
@@ -498,7 +498,7 @@ export function SiteCanvas({
                       width={Math.max(bounds.width, 0.01)}
                       height={Math.max(bounds.height, 0.01)}
                       fill="none"
-                      stroke="#d97706"
+                      stroke="var(--color-cali)"
                       strokeWidth={1.5 / view.scale}
                       strokeDasharray={`${5 / view.scale} ${4 / view.scale}`}
                       pointerEvents="none"
@@ -523,7 +523,7 @@ export function SiteCanvas({
                       y1={points[0]!.y}
                       x2={points[1]!.x}
                       y2={points[1]!.y}
-                      stroke="#d97706"
+                      stroke="var(--color-cali)"
                       strokeDasharray={`${5 / view.scale} ${4 / view.scale}`}
                       strokeWidth={1.2 / view.scale}
                       pointerEvents="none"
@@ -535,8 +535,8 @@ export function SiteCanvas({
                       cx={world.x}
                       cy={world.y}
                       r={6 / view.scale}
-                      fill="#d97706"
-                      stroke="#ffffff"
+                      fill="var(--color-cali)"
+                      stroke="var(--color-surface)"
                       strokeWidth={1.2 / view.scale}
                       pointerEvents="none"
                     />
@@ -550,7 +550,7 @@ export function SiteCanvas({
           <polygon
             points={pointsAttr(displayExtent)}
             fill="none"
-            stroke="#98a2b3"
+            stroke="var(--color-faint)"
             strokeDasharray={`${6 / view.scale} ${4 / view.scale}`}
             strokeWidth={1 / view.scale}
             pointerEvents="none"
@@ -561,8 +561,8 @@ export function SiteCanvas({
           <polygon
             key={`hole-${index}`}
             points={pointsAttr(hole)}
-            fill="#ffffff"
-            stroke="#98a2b3"
+            fill="var(--color-surface)"
+            stroke="var(--color-faint)"
             strokeDasharray={`${5 / view.scale} ${4 / view.scale}`}
             strokeWidth={1.2 / view.scale}
             pointerEvents="none"
