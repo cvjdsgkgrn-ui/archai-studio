@@ -4,17 +4,19 @@ import { render, screen } from '@testing-library/react';
 import type { Project } from '../lib/types.js';
 import { ProjectsView } from './ProjectsView.js';
 
-// 视图只读 queries 的三个钩子；打桩后不需要 QueryClientProvider。
+// 视图只读 queries 的四个钩子；打桩后不需要 QueryClientProvider。
 const mocks = vi.hoisted(() => ({
   useProjects: vi.fn(),
   useCreateProject: vi.fn(),
   useDeleteProject: vi.fn(),
+  useUpdateProject: vi.fn(),
 }));
 
 vi.mock('../lib/queries.js', () => ({
   useProjects: mocks.useProjects,
   useCreateProject: mocks.useCreateProject,
   useDeleteProject: mocks.useDeleteProject,
+  useUpdateProject: mocks.useUpdateProject,
 }));
 
 function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'name'>): Project {
@@ -37,6 +39,7 @@ beforeEach(() => {
   mocks.useProjects.mockReturnValue({ data: [], isPending: false, error: null });
   mocks.useCreateProject.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
   mocks.useDeleteProject.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
+  mocks.useUpdateProject.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
 });
 
 describe('ProjectsView', () => {

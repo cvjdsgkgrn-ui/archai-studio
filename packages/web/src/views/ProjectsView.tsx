@@ -4,7 +4,7 @@ import { Card, Empty } from '../components/Card.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { Input } from '../components/Field.js';
 import { PageHead } from '../components/PageHead.js';
-import { useCreateProject, useDeleteProject, useProjects } from '../lib/queries.js';
+import { useCreateProject, useDeleteProject, useProjects, useUpdateProject } from '../lib/queries.js';
 import { navigate } from '../lib/router.js';
 
 function timeAgo(iso: string | null): string {
@@ -23,9 +23,18 @@ function timeAgo(iso: string | null): string {
 export function ProjectsView() {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [name, setName] = useState('');
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const [renameText, setRenameText] = useState('');
   const projects = useProjects(includeArchived);
   const create = useCreateProject();
   const remove = useDeleteProject();
+  const update = useUpdateProject();
+
+  const submitRename = (id: number) => {
+    const clean = renameText.trim();
+    if (!clean) return;
+    update.mutate({ id, patch: { name: clean } }, { onSuccess: () => setRenaming(null) });
+  };
 
   const submit = () => {
     const clean = name.trim();
@@ -97,36 +106,96 @@ export function ProjectsView() {
           {projects.data.map((p) => (
             <div
               key={p.id}
-              className="group rounded-xl border border-line bg-surface shadow-card transition-colors hover:border-line-strong"
+              className={`group rounded-xl border border-line bg-surface shadow-card transition-colors hover:border-line-strong ${
+                p.archived ? 'opacity-55 hover:opacity-80' : ''
+              }`}
             >
               <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
-                <button
-                  type="button"
-                  onClick={() => navigate({ name: 'project', projectId: p.id, stage: 'brief' })}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <div className="flex items-baseline gap-2">
-                    <span className="truncate text-[13px] font-semibold tracking-tight">{p.name}</span>
-                    {p.brief && p.brief.trim() ? null : (
-                      <span className="shrink-0 rounded-[5px] bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-[#92400e]">
-                        缺任务书
-                      </span>
-                    )}
+                {renaming === p.id ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <Input
+                      autoFocus
+                      value={renameText}
+                      onChange={(e) => setRenameText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') submitRename(p.id);
+                        if (e.key === 'Escape') setRenaming(null);
+                      }}
+                      maxLength={80}
+                      aria-label={`重命名项目 ${p.name}`}
+                      className="h-8 text-[12px]"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => submitRename(p.id)}
+                      disabled={!renameText.trim() || update.isPending}
+                    >
+                      确认
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setRenaming(null)} disabled={update.isPending}>
+                      取消
+                    </Button>
                   </div>
-                  <div className="mt-1 line-clamp-1 text-[11.5px] leading-relaxed text-muted">
-                    {p.brief?.trim() ? p.brief.trim() : '（还没有写任务书）'}
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-faint">
-                    <span className="num">案例 {p.case_count ?? 0}</span>
-                    <span className="num">分区 {p.zoning_count ?? 0}</span>
-                    <span className="num">图 {p.image_count ?? 0}</span>
-                    <span className="text-line-strong">·</span>
-                    <span>P–{String(p.id).padStart(2, '0')}</span>
-                  </div>
-                </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => navigate({ name: 'project', projectId: p.id, stage: 'brief' })}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-baseline gap-2">
+                      <span className="truncate text-[13px] font-semibold tracking-tight">{p.name}</span>
+                      {p.archived ? (
+                        <span className="shrink-0 rounded-[5px] bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-faint">
+                          已归档
+                        </span>
+                      ) : null}
+                      {p.brief && p.brief.trim() ? null : (
+                        <span className="shrink-0 rounded-[5px] bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-[#92400e]">
+                          缺任务书
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 line-clamp-1 text-[11.5px] leading-relaxed text-muted">
+                      {p.brief?.trim() ? p.brief.trim() : '（还没有写任务书）'}
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-faint">
+                      <span className="num">案例 {p.case_count ?? 0}</span>
+                      <span className="num">分区 {p.zoning_count ?? 0}</span>
+                      <span className="num">图 {p.image_count ?? 0}</span>
+                      <span className="text-line-strong">·</span>
+                      <span>P–{String(p.id).padStart(2, '0')}</span>
+                    </div>
+                  </button>
+                )}
 
                 <div className="flex shrink-0 items-center gap-3 sm:flex-col sm:items-end sm:gap-1.5">
                   <span className="num text-[10.5px] text-faint">{timeAgo(p.updated_at ?? p.created_at)}</span>
+                  {renaming === p.id ? null : (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`重命名项目 ${p.name}`}
+                        onClick={() => {
+                          setRenaming(p.id);
+                          setRenameText(p.name);
+                        }}
+                        disabled={update.isPending}
+                      >
+                        重命名
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`${p.archived ? '取消归档' : '归档'}项目 ${p.name}`}
+                        onClick={() => update.mutate({ id: p.id, patch: { archived: !p.archived } })}
+                        disabled={update.isPending}
+                      >
+                        {p.archived ? '取消归档' : '归档'}
+                      </Button>
+                    </div>
+                  )}
                   <Button
                     size="sm"
                     variant="danger"
@@ -148,6 +217,12 @@ export function ProjectsView() {
       {remove.error ? (
         <div className="mt-4">
           <ErrorNote error={remove.error} />
+        </div>
+      ) : null}
+
+      {update.error ? (
+        <div className="mt-4">
+          <ErrorNote error={update.error} />
         </div>
       ) : null}
 
