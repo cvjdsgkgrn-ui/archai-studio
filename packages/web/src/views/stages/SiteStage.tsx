@@ -1258,32 +1258,45 @@ export function SiteStage({ projectId }: { projectId: number }) {
         <Card>
           <CardHead title="选中顶点" note={selected !== null ? `P${selected + 1}` : '未选中'} />
           {selectedPoint ? (
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label htmlFor="vertex-x">X（m）</Label>
-                <Input
-                  id="vertex-x"
-                  type="number"
-                  step="0.1"
-                  value={num(selectedPoint.x)}
-                  disabled={update.isPending}
-                  onFocus={beginEdit}
-                  onChange={(event) => changePoint(selected!, 'x', event.target.value)}
-                />
-              </div>
-              <div>
-                <Label htmlFor="vertex-y">Y（m）</Label>
-                <Input
-                  id="vertex-y"
-                  type="number"
-                  step="0.1"
-                  value={num(selectedPoint.y)}
-                  disabled={update.isPending}
-                  onFocus={beginEdit}
-                  onChange={(event) => changePoint(selected!, 'y', event.target.value)}
-                />
-              </div>
-            </div>
+            (() => {
+              const index = selected!;
+              const prevPoint = draft[(index - 1 + draft.length) % draft.length]!;
+              const nextPoint = draft[(index + 1) % draft.length]!;
+              const prevEdge = Math.hypot(selectedPoint.x - prevPoint.x, selectedPoint.y - prevPoint.y);
+              const nextEdge = Math.hypot(nextPoint.x - selectedPoint.x, nextPoint.y - selectedPoint.y);
+              return (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label htmlFor="vertex-x">X（m）</Label>
+                    <Input
+                      id="vertex-x"
+                      type="number"
+                      step="0.1"
+                      value={num(selectedPoint.x)}
+                      disabled={update.isPending}
+                      onFocus={beginEdit}
+                      onChange={(event) => changePoint(selected!, 'x', event.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="vertex-y">Y（m）</Label>
+                    <Input
+                      id="vertex-y"
+                      type="number"
+                      step="0.1"
+                      value={num(selectedPoint.y)}
+                      disabled={update.isPending}
+                      onFocus={beginEdit}
+                      onChange={(event) => changePoint(selected!, 'y', event.target.value)}
+                    />
+                  </div>
+                  <div className="col-span-2 flex flex-wrap gap-x-3 text-[11px] text-muted">
+                    <span className="num">← 边长 {num(prevEdge)} m</span>
+                    <span className="num">→ 边长 {num(nextEdge)} m</span>
+                  </div>
+                </div>
+              );
+            })()
           ) : (
             <p className="text-[11.5px] leading-relaxed text-muted">
               点一个蓝色顶点，就能在这里输入精确坐标。坐标单位是米，Y
