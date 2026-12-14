@@ -8,6 +8,7 @@ import {
   useCreateMassing,
   useDeleteMassing,
   useMassings,
+  useSite,
   useUpdateMassing,
   useZonings,
 } from '../../lib/queries.js';
@@ -174,6 +175,7 @@ function BlockEditor({ massing, projectId }: { massing: Massing; projectId: numb
 export function MassingStage({ projectId }: { projectId: number }) {
   const massings = useMassings(projectId);
   const zonings = useZonings(projectId);
+  const site = useSite(projectId);
   const create = useCreateMassing(projectId);
   const remove = useDeleteMassing(projectId);
   const [zoningId, setZoningId] = useState<string>('');
@@ -185,6 +187,11 @@ export function MassingStage({ projectId }: { projectId: number }) {
 
   return (
     <div className="grid max-w-5xl gap-4">
+      {site.data ? (
+        <div className="text-[11px] text-muted">
+          第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点
+        </div>
+      ) : null}
       <Card>
         <CardHead title="生成体块" note="把分区抬成米制体块；不选分区就用最新一版" />
         <div className="flex items-end gap-2 p-4">
