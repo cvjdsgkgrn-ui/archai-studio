@@ -278,7 +278,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
   };
 
   // 纯前端导出：世界坐标 Y 向上，SVG Y 向下，用 translate(0, minY+maxY) scale(1,-1) 翻转，
-  // 这样 viewBox 仍保持世界坐标，形状上下不翻。
+  // 这样 viewBox 仍保持世界坐标，形状上下不翻；文字不进 flip 组，按翻转后的 Y 单独定位。
   const exportSvg = () => {
     if (draft.length < 3) return;
     const bounds = layerBounds(draft);
@@ -286,12 +286,91 @@ export function SiteStage({ projectId }: { projectId: number }) {
     const width = bounds.width + pad * 2;
     const height = bounds.height + pad * 2;
     const points = draft.map((point) => `${format(point.x)} ${format(point.y)}`).join(' ');
+    const ringPoints = (ring: XY[]) =>
+      ring.map((point) => `${format(point.x)} ${format(point.y)}`).join(' ');
     const flip = `translate(0,${format(bounds.minY + bounds.maxY)}) scale(1,-1)`;
+    // 世界 Y 翻到 SVG 后的屏幕 Y（文字不进 flip 组，直接用这个值落位）。
+    const screenY = (worldY: number) => bounds.minY + bounds.maxY - worldY;
+
+    // 10 m 网格：从包围盒左下角起铺满边界范围，竖横线都套同一个 flip。
+    const grid: string[] = [];
+    const cols = Math.floor((bounds.maxX - bounds.minX) / 10);
+    const rows = Math.floor((bounds.maxY - bounds.minY) / 10);
+    for (let i = 0; i <= cols; i += 1) {
+      const x = bounds.minX + i * 10;
+      grid.push(
+        `<line x1="${format(x)}" y1="${format(bounds.minY)}" x2="${format(x)}" y2="${format(
+          bounds.maxY,
+        )}" />`,
+      );
+    }
+    for (let j = 0; j <= rows; j += 1) {
+      const y = bounds.minY + j * 10;
+      grid.push(
+        `<line x1="${format(bounds.minX)}" y1="${format(y)}" x2="${format(
+          bounds.maxX,
+        )}" y2="${format(y)}" />`,
+      );
+    }
+
+    // 内洞：和边界同一套 flip，细一号的描边。
+    const holesSvg = holes
+      .filter((ring) => ring.length >= 3)
+      .map(
+        (ring) =>
+          `<polygon points="${ringPoints(ring)}" transform="${flip}" fill="none" stroke="#111" stroke-width="0.25" />`,
+      )
+      .join('');
+
+    // 比例尺：世界坐标左下角内缩 10 m 起画 20 m，米制下 20 单位就是 20 m。
+    const barX = bounds.minX + 10;
+    const barY = bounds.minY + 10;
+    const scaleBar =
+      `<g transform="${flip}" stroke="#111" stroke-width="0.3">` +
+      `<line x1="${format(barX)}" y1="${format(barY)}" x2="${format(barX + 20)}" y2="${format(
+        barY,
+      )}" />` +
+      `<line x1="${format(barX)}" y1="${format(barY - 2)}" x2="${format(barX)}" y2="${format(
+        barY + 2,
+      )}" />` +
+      `<line x1="${format(barX + 20)}" y1="${format(barY - 2)}" x2="${format(
+        barX + 20,
+      )}" y2="${format(barY + 2)}" />` +
+      `</g>` +
+      `<text x="${format(barX + 10)}" y="${format(
+        screenY(barY) + 5,
+      )}" text-anchor="middle" font-family="sans-serif" font-size="4" fill="#111">20 m</text>`;
+
+    // 指北针：右上角内缩 12 m，箭头整组套 flip（翻转后 rotate 视觉上顺时针为正）。
+    const northX = bounds.maxX - 12;
+    const northY = bounds.maxY - 12;
+    const northRad = (northAngle * Math.PI) / 180;
+    const northLabelX = northX + 12 * Math.sin(northRad);
+    const northLabelY = screenY(northY + 12 * Math.cos(northRad));
+    const northArrow =
+      `<g transform="${flip}"><g transform="rotate(${format(-northAngle)} ${format(
+        northX,
+      )} ${format(northY)})">` +
+      `<line x1="${format(northX)}" y1="${format(northY - 2)}" x2="${format(
+        northX,
+      )}" y2="${format(northY + 6)}" stroke="#111" stroke-width="0.3" />` +
+      `<polygon points="${format(northX)} ${format(northY + 9)} ${format(
+        northX - 1.5,
+      )} ${format(northY + 5)} ${format(northX + 1.5)} ${format(northY + 5)}" fill="#111" />` +
+      `</g></g>` +
+      `<text x="${format(northLabelX)}" y="${format(
+        northLabelY,
+      )}" text-anchor="middle" font-family="sans-serif" font-size="4" fill="#111">N</text>`;
+
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${format(bounds.minX - pad)} ${format(
         bounds.minY - pad,
       )} ${format(width)} ${format(height)}">` +
+      `<g transform="${flip}" stroke="#ddd" stroke-width="0.15">${grid.join('')}</g>` +
+      holesSvg +
       `<polygon points="${points}" transform="${flip}" fill="none" stroke="#111" stroke-width="0.4" />` +
+      scaleBar +
+      northArrow +
       `</svg>`;
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
