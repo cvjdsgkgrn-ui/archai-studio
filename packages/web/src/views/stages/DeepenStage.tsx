@@ -598,6 +598,22 @@ export function DeepenStage({ projectId }: { projectId: number }) {
         >
           下载作业单
         </a>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={async () => {
+            try {
+              const res = await fetch(`/api/v1/projects/${projectId}/deepen/markdown${gridQuery}`);
+              if (!res.ok) return;
+              const md = await res.text();
+              await navigator.clipboard.writeText(md);
+            } catch {
+              /* 剪贴板/网络不可用时静默 */
+            }
+          }}
+        >
+          复制作业单
+        </Button>
         <span className="text-xs text-faint">Markdown（.md）</span>
       </div>
 
