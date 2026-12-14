@@ -248,6 +248,33 @@ export function SiteStage({ projectId }: { projectId: number }) {
     );
   };
 
+  // 纯前端导出：世界坐标 Y 向上，SVG Y 向下，用 translate(0, minY+maxY) scale(1,-1) 翻转，
+  // 这样 viewBox 仍保持世界坐标，形状上下不翻。
+  const exportSvg = () => {
+    if (draft.length < 3) return;
+    const bounds = layerBounds(draft);
+    const pad = 10;
+    const width = bounds.width + pad * 2;
+    const height = bounds.height + pad * 2;
+    const points = draft.map((point) => `${format(point.x)} ${format(point.y)}`).join(' ');
+    const flip = `translate(0,${format(bounds.minY + bounds.maxY)}) scale(1,-1)`;
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${format(bounds.minX - pad)} ${format(
+        bounds.minY - pad,
+      )} ${format(width)} ${format(height)}">` +
+      `<polygon points="${points}" transform="${flip}" fill="none" stroke="#111" stroke-width="0.4" />` +
+      `</svg>`;
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `site-${projectId}.svg`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const updateLayer = (id: string, patch: Partial<SiteLayer>) => {
     setLayers((current) => current.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)));
     setDirty(true);
@@ -515,6 +542,9 @@ export function SiteStage({ projectId }: { projectId: number }) {
             disabled={selected === null || draft.length <= 3}
           >
             删除顶点
+          </Button>
+          <Button size="sm" onClick={exportSvg}>
+            导出 SVG
           </Button>
           <span className="ml-1 text-[11px] text-muted">
             拖空白平移 · 滚轮缩放 · 拖点改边界 · 双击边线插点 · 选中后 Delete
