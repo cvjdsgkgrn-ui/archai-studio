@@ -699,6 +699,27 @@ export function SiteStage({ projectId }: { projectId: number }) {
                 {site.data.extent ? `${num(extentArea)} ㎡` : `自动 ${num(extentArea)} ㎡`}
               </dd>
             </dl>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                className="h-7"
+                disabled={update.isPending}
+                onClick={() => update.mutate({ extent: draft })}
+              >
+                以当前边界为图框
+              </Button>
+              {site.data.extent ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7"
+                  disabled={update.isPending}
+                  onClick={() => update.mutate({ extent: null })}
+                >
+                  恢复自动外扩
+                </Button>
+              ) : null}
+            </div>
             <details className="mt-2 rounded-[9px] border border-line bg-surface-2 px-2.5 py-2">
               <summary className="cursor-pointer select-none text-[11.5px] font-medium text-muted">
                 顶点坐标（{draft.length}）
