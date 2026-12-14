@@ -68,6 +68,8 @@ export interface ZoneCanvasProps {
   readOnly?: boolean;
   /** 场地边界折线（米制、Y 向上）；≥3 个点时以虚线叠加在平面上，不参与交互。 */
   siteBoundary?: { x: number; y: number }[];
+  /** 场地内洞：每个洞是一圈点（米制、Y 向上）；≥3 个点的洞以细虚线叠加，不参与交互。 */
+  siteHoles?: { x: number; y: number }[][];
 }
 
 export function ZoneCanvas({
@@ -84,6 +86,7 @@ export function ZoneCanvas({
   snap = true,
   readOnly = false,
   siteBoundary = undefined,
+  siteHoles = undefined,
 }: ZoneCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -490,6 +493,32 @@ export function ZoneCanvas({
                   />
                 );
               })}
+            </g>
+          ) : null}
+
+          {/* 场地洞：每个洞独立画一圈闭合折线，口径与边界一致（先减后乘）。 */}
+          {siteHoles && siteHoles.length ? (
+            <g pointerEvents="none">
+              {siteHoles.map((ring, hi) =>
+                ring.length >= 3
+                  ? ring.map((p, i) => {
+                      const q = ring[(i + 1) % ring.length]!;
+                      return (
+                        <line
+                          key={`site-hole-${hi}-${i}`}
+                          x1={(p.x / siteW) * 100}
+                          y1={((siteD - p.y) / siteD) * vbH}
+                          x2={(q.x / siteW) * 100}
+                          y2={((siteD - q.y) / siteD) * vbH}
+                          stroke="var(--color-warning)"
+                          strokeWidth={0.24}
+                          strokeDasharray="0.9 0.7"
+                          opacity={0.6}
+                        />
+                      );
+                    })
+                  : null,
+              )}
             </g>
           ) : null}
 
