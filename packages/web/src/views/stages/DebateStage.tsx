@@ -60,15 +60,41 @@ export function DebateStage({ projectId }: { projectId: number }) {
                 title={d.direction || '（未命名方向）'}
                 note={`${d.rounds.length} 个维度 · 置信度 ${d.confidence} · ${new Date(d.created_at).toLocaleString('zh-CN')}`}
                 actions={
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => {
-                      if (confirm('删除这条辩论？')) remove.mutate(d.id);
-                    }}
-                  >
-                    删除
-                  </Button>
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="复制辩论"
+                      onClick={async () => {
+                        const lines: string[] = [d.direction];
+                        for (const r of d.rounds) {
+                          lines.push(
+                            `【${r.dimension}｜${STANCE_LABEL[r.stance] ?? r.stance} · 权重 ${r.weight}】`,
+                          );
+                          lines.push(`支持：${r.pro}`);
+                          lines.push(`反对：${r.con}`);
+                        }
+                        lines.push('');
+                        lines.push(`结论：${d.resolution}`);
+                        try {
+                          await navigator.clipboard.writeText(lines.join('\n'));
+                        } catch {
+                          // 剪贴板不可用时静默失败，不打断阅读
+                        }
+                      }}
+                    >
+                      复制
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => {
+                        if (confirm('删除这条辩论？')) remove.mutate(d.id);
+                      }}
+                    >
+                      删除
+                    </Button>
+                  </>
                 }
               />
               <div className="grid gap-3 p-4">
