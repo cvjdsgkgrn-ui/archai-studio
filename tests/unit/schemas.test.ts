@@ -28,15 +28,16 @@ import {
 describe('P1 · schema 收敛（对照旧实现口径）', () => {
   it('阶段定义与旧 stages.mjs 完全一致（key/index/label）', () => {
     expect(STAGES.map((s) => [s.key, s.index, s.label])).toEqual([
-      ['brief', 1, '任务书'],
-      ['cases', 2, '案例'],
-      ['debate', 3, '辩论'],
-      ['zoning', 4, '分区'],
-      ['massing', 5, '体块'],
-      ['style', 6, '风格'],
-      ['chain', 7, '思维链'],
-      ['assets', 8, '素材'],
-      ['deepen', 9, '深化'],
+      ['site', 1, '场地'],
+      ['brief', 2, '任务书'],
+      ['cases', 3, '案例'],
+      ['debate', 4, '辩论'],
+      ['zoning', 5, '分区'],
+      ['massing', 6, '体块'],
+      ['style', 7, '风格'],
+      ['chain', 8, '思维链'],
+      ['assets', 9, '素材'],
+      ['deepen', 10, '深化'],
     ]);
   });
 
@@ -174,6 +175,7 @@ describe('P1 · 公共工具函数与旧 util.mjs 同语义', () => {
 
   it('阶段完成口径与旧 stageDone 一致', () => {
     const empty = computeStageDone({ brief: '' }, {
+      sites_with_boundary: 0,
       cases: 0, images: 0, debates: 0, zonings: 0, massings: 0, styles: 0,
       assets: 0, attachments: 0, memos: 0, chain: 0,
       debates_resolved: 0, zonings_filled: 0, massings_filled: 0, styles_filled: 0,
@@ -181,6 +183,7 @@ describe('P1 · 公共工具函数与旧 util.mjs 同语义', () => {
     expect(Object.values(empty).every((v) => v === false)).toBe(true);
 
     const full = computeStageDone({ brief: '任务书' }, {
+      sites_with_boundary: 1,
       cases: 1, images: 2, debates: 1, zonings: 1, massings: 1, styles: 1,
       assets: 1, attachments: 0, memos: 0, chain: 3,
       debates_resolved: 1, zonings_filled: 1, massings_filled: 1, styles_filled: 1,
