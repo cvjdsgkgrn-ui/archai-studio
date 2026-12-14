@@ -5,6 +5,7 @@
 // 2. 把指针位移换算回矩形，并按后端的规则夹紧（不能出红线、最小 1 m）；
 // 3. 保存时把 zones 交回 PATCH，面积、SVG、revision 由后端重算。
 // 前端不生成导出文件，也不做合规判断。
+// 分区色板依赖 styles.css 的 @theme 扩展（--zone-* 5 组）；变量缺失时 SVG fill 会退成黑色，改色板务必同步主题。
 import { useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { Zone } from '../lib/types.js';
@@ -24,15 +25,21 @@ type Corner = 'nw' | 'ne' | 'sw' | 'se';
 
 /** 平面配色：按类型区分，跟主题同一套冷调，不再沿用后端导出色。 */
 const KIND_STYLE: Record<string, { fill: string; line: string }> = {
-  volume: { fill: '#cbd8ec', line: '#8ba6cd' },
-  support: { fill: '#ddd6ee', line: '#a99ac9' },
-  plaza: { fill: '#f0e3c6', line: '#c6ac7c' },
-  landscape: { fill: '#cfe1d3', line: '#8fb29a' },
-  circulation: { fill: '#dbe1ea', line: '#9aa8bc' },
+  volume: { fill: 'var(--zone-volume-fill)', line: 'var(--zone-volume-line)' },
+  support: { fill: 'var(--zone-support-fill)', line: 'var(--zone-support-line)' },
+  plaza: { fill: 'var(--zone-plaza-fill)', line: 'var(--zone-plaza-line)' },
+  landscape: { fill: 'var(--zone-landscape-fill)', line: 'var(--zone-landscape-line)' },
+  circulation: { fill: 'var(--zone-circulation-fill)', line: 'var(--zone-circulation-line)' },
 };
 
 function styleFor(kind: string) {
-  return KIND_STYLE[kind] ?? KIND_STYLE.circulation ?? { fill: '#dbe1ea', line: '#9aa8bc' };
+  return (
+    KIND_STYLE[kind] ??
+    KIND_STYLE.circulation ?? {
+      fill: 'var(--zone-circulation-fill)',
+      line: 'var(--zone-circulation-line)',
+    }
+  );
 }
 
 /** 给列表、图例复用同一套分区色。 */
@@ -456,7 +463,7 @@ export function ZoneCanvas({
             y={0}
             width={100}
             height={vbH}
-            fill="#ffffff"
+            fill="var(--color-canvas)"
             onPointerDown={() => emitSelection([])}
           />
 
@@ -574,7 +581,7 @@ export function ZoneCanvas({
             width={100}
             height={vbH}
             fill="none"
-            stroke="#e11d48"
+            stroke="var(--color-warning)"
             strokeWidth={0.22}
             strokeDasharray="1.4 1"
             opacity={0.5}
@@ -651,7 +658,7 @@ export function ZoneCanvas({
                     y={y - 0.65}
                     width={1.3}
                     height={1.3}
-                    fill="#ffffff"
+                    fill="var(--color-canvas)"
                     stroke="var(--color-accent)"
                     strokeWidth={0.26}
                     className={

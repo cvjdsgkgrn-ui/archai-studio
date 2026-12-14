@@ -64,6 +64,19 @@
   --color-slate-300: #7d786d;
   --color-slate-400: #6b675e;
   --color-slate-500: #524e46;
+
+  /* 分区平面色板：ZoneCanvas 的 fill/line 全部引用这 5 组。
+     跟纸面主题同一套冷调，不沿用后端导出色；改这里就是改全站分区配色。 */
+  --zone-volume-fill: #cbd8ec;
+  --zone-volume-line: #8ba6cd;
+  --zone-support-fill: #ddd6ee;
+  --zone-support-line: #a99ac9;
+  --zone-plaza-fill: #f0e3c6;
+  --zone-plaza-line: #c6ac7c;
+  --zone-landscape-fill: #cfe1d3;
+  --zone-landscape-line: #8fb29a;
+  --zone-circulation-fill: #dbe1ea;
+  --zone-circulation-line: #9aa8bc;
 }
 
 @layer base {
