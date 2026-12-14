@@ -379,7 +379,11 @@ export function MassingViewer({
               <div className="text-[12px] font-semibold text-ink">{selected.label}</div>
               <div className="num mt-0.5 text-[10.5px] text-muted">
                 占地 {selected.mW}×{selected.mD} m · {selected.layers} 层 · 总高{' '}
-                {blockHeight(selected).toFixed(1)} m
+                {blockHeight(selected).toFixed(1)} m · 体积{' '}
+                {(selected.mW * selected.mD * blockHeight(selected)).toLocaleString('en-US', {
+                  maximumFractionDigits: 0,
+                })}{' '}
+                m³
               </div>
             </div>
           ) : (
