@@ -142,6 +142,9 @@ export function SiteStage({ projectId }: { projectId: number }) {
   const [fitRequest, setFitRequest] = useState(0);
   const [undoStack, setUndoStack] = useState<XY[][]>([]);
   const [holes, setHoles] = useState<XY[][]>(() => site.data?.holes ?? []);
+  const [renamingLayer, setRenamingLayer] = useState<string | null>(null);
+  const [renamingName, setRenamingName] = useState('');
+  const renameCancelled = useRef(false);
   const loadedRevision = useRef<number | null>(null);
   const layerAssets = useSiteLayerAssets(projectId, layers);
   const renderLayers = useMemo(
@@ -386,6 +389,25 @@ export function SiteStage({ projectId }: { projectId: number }) {
   const updateLayer = (id: string, patch: Partial<SiteLayer>) => {
     setLayers((current) => current.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)));
     setDirty(true);
+  };
+
+  const startRenameLayer = (layer: SiteLayer) => {
+    renameCancelled.current = false;
+    setRenamingLayer(layer.id);
+    setRenamingName(layer.name ?? '');
+  };
+
+  /** 提交行内改名：回车或失焦触发；Esc 走 renameCancelled 直接退出，不落库。 */
+  const commitRenameLayer = (layer: SiteLayer) => {
+    if (renameCancelled.current) {
+      renameCancelled.current = false;
+      setRenamingLayer(null);
+      return;
+    }
+    const nextName = renamingName.trim();
+    setRenamingLayer(null);
+    if (!nextName || nextName === (layer.name ?? '')) return;
+    updateLayer(layer.id, { name: nextName });
   };
 
   const toggleVectorLayer = (layer: SiteLayer, name: string, visible: boolean) => {
@@ -899,46 +921,79 @@ export function SiteStage({ projectId }: { projectId: number }) {
                         active ? 'border-accent bg-accent-soft/30' : 'border-line bg-surface-2/60'
                       }`}
                     >
-                      <button
-                        type="button"
-                        className="flex w-full items-start justify-between gap-2 text-left"
-                        onClick={() => {
-                          if (calibrationLayerId && calibrationLayerId !== layer.id) {
-                            cancelCalibration();
-                          }
-                          setActiveLayerId(layer.id);
-                          setLayerError(null);
-                        }}
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate text-[11.5px] font-semibold text-ink">
-                            {layer.name || '未命名底图'}
-                          </span>
-                          <span className="mt-0.5 block text-[10px] text-faint">
-                            {layer.kind === 'dxf'
-                              ? vectorLayerSummary(layer)
-                              : layer.kind === 'pdf'
-                                ? pdfPageSummary(layer)
-                                : `${layer.kind} · ${layer.width}×${layer.height}px · ${
-                                    layer.calibration ? '已配准' : '未配准'
-                                  }`}
-                          </span>
-                          {layer.kind === 'dxf' && layer.assetId ? (
-                            <span className="mt-0.5 block text-[10px] text-faint">
-                              {!layer.visible
-                                ? '隐藏时不加载几何'
-                                : layerAssets.errors.get(layer.id)
-                                  ? `资产读取失败：${layerAssets.errors.get(layer.id)!.message}`
-                                  : layerAssets.loading.has(layer.id)
-                                    ? '加载几何…'
-                                    : '几何已加载'}
+                      <div className="flex w-full items-start justify-between gap-2">
+                        {renamingLayer === layer.id ? (
+                          <input
+                            autoFocus
+                            className="min-w-0 flex-1 rounded-[6px] border border-line bg-surface px-1.5 py-1 text-[11.5px] font-semibold text-ink outline-none focus:border-accent"
+                            value={renamingName}
+                            onChange={(event) => setRenamingName(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                commitRenameLayer(layer);
+                              } else if (event.key === 'Escape') {
+                                event.preventDefault();
+                                renameCancelled.current = true;
+                                setRenamingLayer(null);
+                              }
+                            }}
+                            onBlur={() => commitRenameLayer(layer)}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="flex min-w-0 flex-1 items-start justify-between gap-2 text-left"
+                            onClick={() => {
+                              if (calibrationLayerId && calibrationLayerId !== layer.id) {
+                                cancelCalibration();
+                              }
+                              setActiveLayerId(layer.id);
+                              setLayerError(null);
+                            }}
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate text-[11.5px] font-semibold text-ink">
+                                {layer.name || '未命名底图'}
+                              </span>
+                              <span className="mt-0.5 block text-[10px] text-faint">
+                                {layer.kind === 'dxf'
+                                  ? vectorLayerSummary(layer)
+                                  : layer.kind === 'pdf'
+                                    ? pdfPageSummary(layer)
+                                    : `${layer.kind} · ${layer.width}×${layer.height}px · ${
+                                        layer.calibration ? '已配准' : '未配准'
+                                      }`}
+                              </span>
+                              {layer.kind === 'dxf' && layer.assetId ? (
+                                <span className="mt-0.5 block text-[10px] text-faint">
+                                  {!layer.visible
+                                    ? '隐藏时不加载几何'
+                                    : layerAssets.errors.get(layer.id)
+                                      ? `资产读取失败：${layerAssets.errors.get(layer.id)!.message}`
+                                      : layerAssets.loading.has(layer.id)
+                                        ? '加载几何…'
+                                        : '几何已加载'}
+                                </span>
+                              ) : null}
                             </span>
-                          ) : null}
+                          </button>
+                        )}
+                        <span className="flex shrink-0 flex-col items-end gap-1">
+                          <span className="text-[10px] text-muted">
+                            {layer.visible ? '显示' : '隐藏'}
+                          </span>
+                          {renamingLayer === layer.id ? null : (
+                            <button
+                              type="button"
+                              className="rounded-[5px] border border-line px-1.5 py-0.5 text-[10px] text-muted hover:border-accent hover:text-ink"
+                              onClick={() => startRenameLayer(layer)}
+                            >
+                              改名
+                            </button>
+                          )}
                         </span>
-                        <span className="shrink-0 text-[10px] text-muted">
-                          {layer.visible ? '显示' : '隐藏'}
-                        </span>
-                      </button>
+                      </div>
 
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-[10.5px] text-muted">
                         <label className="flex items-center gap-1">
