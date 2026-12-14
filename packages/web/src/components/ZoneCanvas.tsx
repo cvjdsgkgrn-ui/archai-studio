@@ -66,6 +66,8 @@ export interface ZoneCanvasProps {
   onEditStart?: () => void;
   snap?: boolean;
   readOnly?: boolean;
+  /** 场地边界折线（米制、Y 向上）；≥3 个点时以虚线叠加在平面上，不参与交互。 */
+  siteBoundary?: { x: number; y: number }[];
 }
 
 export function ZoneCanvas({
@@ -81,6 +83,7 @@ export function ZoneCanvas({
   onEditStart,
   snap = true,
   readOnly = false,
+  siteBoundary = undefined,
 }: ZoneCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -467,6 +470,28 @@ export function ZoneCanvas({
               />
             ))}
           </g>
+
+          {/* 场地边界：米制 Y 向上 → 画布 y 向下（先减后乘），首尾自动闭合。 */}
+          {siteBoundary && siteBoundary.length >= 3 ? (
+            <g pointerEvents="none">
+              {siteBoundary.map((p, i) => {
+                const q = siteBoundary[(i + 1) % siteBoundary.length]!;
+                return (
+                  <line
+                    key={`site-edge-${i}`}
+                    x1={(p.x / siteW) * 100}
+                    y1={((siteD - p.y) / siteD) * vbH}
+                    x2={(q.x / siteW) * 100}
+                    y2={((siteD - q.y) / siteD) * vbH}
+                    stroke="var(--color-warning)"
+                    strokeWidth={0.3}
+                    strokeDasharray="1.6 0.9"
+                    opacity={0.75}
+                  />
+                );
+              })}
+            </g>
+          ) : null}
 
           {zones.filter((z) => !activeIds.includes(z.id)).map(renderZone)}
           {zones.filter((z) => activeIds.includes(z.id)).map(renderZone)}
