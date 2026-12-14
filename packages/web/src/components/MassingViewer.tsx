@@ -32,9 +32,9 @@ function blockHeight(b: MassingBlock): number {
  * 每层一条水平轮廓线，体块才看得出楼层，而不是一块实心色。
  *
  * 轮廓按「该层实际轮廓」画：首层全尺寸，退台层内缩、悬挑层外扩，和剖面 / 逐层 OBJ 一致。
- * 坐标基准换算：实体 mesh 摆在 (ox + mW/2, baseElev + h/2, oy + mD/2)
- * （见下方 mesh.position.set），即场景原点是场地西南角，X 沿场地宽、Z 沿场地进深。
- * 楼层线是 mesh 的子对象，所以局部坐标 = 场地米制坐标 − mesh 锚点：
+ * 坐标基准换算：块的锚点摆在 (ox + mW/2, baseElev + h/2, oy + mD/2)
+ * （见下方 floors.position.set），即场景原点是场地西南角，X 沿场地宽、Z 沿场地进深。
+ * 楼层线是锚点的子对象，所以局部坐标 = 场地米制坐标 − 锚点：
  *   x0 = fp.ox − (ox + mW/2) = insets.w − mW/2，x1 = fp.ox + fp.w − (ox + mW/2) = mW/2 − insets.e
  *   z0 = fp.oy − (oy + mD/2) = insets.n − mD/2，z1 = mD/2 − insets.s
  * 下面统一用 fp 写，不手抄 insets，免得和 core 的裁剪/取整口径分叉。
@@ -240,33 +240,48 @@ export function MassingViewer({
 
     for (const b of blocks) {
       const h = blockHeight(b);
-      const geo = new THREE.BoxGeometry(b.mW, h, b.mD);
-      const mesh = new THREE.Mesh(
-        geo,
-        new THREE.MeshStandardMaterial({
-          color: b.kind === 'support' ? SUPPORT_COLOR : VOLUME_COLOR,
-          roughness: 0.86,
-          metalness: 0,
-        }),
-      );
-      mesh.position.set(b.ox + b.mW / 2, b.baseElev + h / 2, b.oy + b.mD / 2);
-      mesh.userData.blockId = b.id;
-      mesh.userData.baseY = b.baseElev;
+      // 每块一个容器（本身不位移），装着逐层的实体小盒 + 整块的楼层线。
+      const group = new THREE.Group();
+      const volumeMaterial = new THREE.MeshStandardMaterial({
+        color: b.kind === 'support' ? SUPPORT_COLOR : VOLUME_COLOR,
+        roughness: 0.86,
+        metalness: 0,
+      });
+      const edgeMaterial = new THREE.LineBasicMaterial({
+        color: EDGE_COLOR,
+        transparent: true,
+        opacity: 0.55,
+      });
 
-      const outline = new THREE.LineSegments(
-        new THREE.EdgesGeometry(geo),
-        new THREE.LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.55 }),
-      );
-      mesh.add(outline);
+      // 逐层退台：每层一个小 box 自下而上叠，实体轮廓才和楼层线 / 剖面 / 逐层 OBJ 同一套几何。
+      // 整块直筒会让 insets 内缩的层在实体上看不出来，只剩一圈悬空的台阶线。
+      let layerBase = b.baseElev;
+      for (let i = 0; i < b.layers; i += 1) {
+        const fp = footprintOf(b, i); // 该层实际轮廓：w/d/ox/oy
+        const fh = b.heights?.[i] ?? b.floorH; // 该层层高
+        const geo = new THREE.BoxGeometry(fp.w, fh, fp.d);
+        const mesh = new THREE.Mesh(geo, volumeMaterial);
+        mesh.position.set(fp.ox + fp.w / 2, layerBase + fh / 2, fp.oy + fp.d / 2);
+        // 每层都带 blockId：射线打到这块的任意一层都算选中它，拾取口径不变。
+        mesh.userData.blockId = b.id;
+        mesh.userData.baseY = b.baseElev;
+        // 棱线也跟着该层轮廓走（不再有整块一圈外框），退台的台阶边才画得出来。
+        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMaterial));
+        group.add(mesh);
+        meshes.push(mesh);
+        layerBase += fh;
+      }
+
+      // 楼层线仍是整块一条几何（局部坐标以块锚点为原点），挂到同一个锚点上继续用。
       const floors = new THREE.LineSegments(
         floorLines(b, h),
         new THREE.LineBasicMaterial({ color: 0x8196b3, transparent: true, opacity: 0.4 }),
       );
-      mesh.add(floors);
+      floors.position.set(b.ox + b.mW / 2, b.baseElev + h / 2, b.oy + b.mD / 2);
+      group.add(floors);
 
-      blockGroup.add(mesh);
-      meshes.push(mesh);
-      byId.set(b.id, mesh);
+      blockGroup.add(group);
+      byId.set(b.id, group);
     }
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -299,29 +314,43 @@ export function MassingViewer({
     cameraRef.current = setView;
     setView('axo');
 
-    // 选中轮廓：每次换选中重建一条，几何很小，不需要缓存。
-    let selection: THREE.LineSegments | null = null;
+    // 选中轮廓：每次换选中重建一组，几何很小，不需要缓存。
+    // 逐层各包一圈略大于该层 footprint 的线框，选中框才是台阶形，和退台实体对得上。
+    let selection: THREE.Group | null = null;
     const outlineMaterial = new THREE.LineBasicMaterial({
       color: 0x2563eb,
       transparent: true,
       opacity: 0.95,
     });
+    const clearSelection = () => {
+      if (!selection) return;
+      blockGroup.remove(selection);
+      selection.traverse((obj) => {
+        const line = obj as THREE.LineSegments;
+        line.geometry?.dispose();
+      });
+      selection = null;
+    };
     const applySelection = (id: string | null) => {
-      if (selection) {
-        blockGroup.remove(selection);
-        selection.geometry.dispose();
-        selection = null;
-      }
+      clearSelection();
       if (!id) return;
       const b = blocks.find((x) => x.id === id);
       if (!b) return;
-      const h = blockHeight(b);
-      const geo = new THREE.EdgesGeometry(
-        new THREE.BoxGeometry(b.mW + 0.03, h + 0.03, b.mD + 0.03),
-      );
-      selection = new THREE.LineSegments(geo, outlineMaterial);
-      selection.position.set(b.ox + b.mW / 2, b.baseElev + h / 2, b.oy + b.mD / 2);
-      blockGroup.add(selection);
+      const box = new THREE.Group();
+      let layerBase = b.baseElev;
+      for (let i = 0; i < b.layers; i += 1) {
+        const fp = footprintOf(b, i);
+        const fh = b.heights?.[i] ?? b.floorH;
+        const geo = new THREE.EdgesGeometry(
+          new THREE.BoxGeometry(fp.w + 0.03, fh + 0.03, fp.d + 0.03),
+        );
+        const wrap = new THREE.LineSegments(geo, outlineMaterial);
+        wrap.position.set(fp.ox + fp.w / 2, layerBase + fh / 2, fp.oy + fp.d / 2);
+        box.add(wrap);
+        layerBase += fh;
+      }
+      blockGroup.add(box);
+      selection = box;
     };
 
     const ray = new THREE.Raycaster();
