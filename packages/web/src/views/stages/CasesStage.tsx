@@ -103,6 +103,27 @@ export function CasesStage({ projectId }: { projectId: number }) {
                 <div className="flex shrink-0 gap-1.5">
                   <Button
                     size="sm"
+                    variant="ghost"
+                    title="复制案例"
+                    onClick={async () => {
+                      const lines = [c.title];
+                      if (c.source) lines.push(`来源 ${c.source}`);
+                      lines.push(
+                        `外形：${c.category_shape || '待定'} | 功能：${c.category_function || '待定'}`,
+                      );
+                      if (c.image_count) lines.push(`配图 ${c.image_count} 张`);
+                      if (c.content) lines.push('', c.content);
+                      try {
+                        await navigator.clipboard.writeText(lines.join('\n'));
+                      } catch {
+                        // 剪贴板不可用时静默失败，不打断录入流程
+                      }
+                    }}
+                  >
+                    复制
+                  </Button>
+                  <Button
+                    size="sm"
                     onClick={() => classify.mutate(c.id)}
                     disabled={classify.isPending}
                   >
