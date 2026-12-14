@@ -81,6 +81,10 @@ function Exports({ massing }: { massing: Massing }) {
   );
 }
 
+/** 退台收进量：米制，每层一个 {n,s,e,w}。core normalizeInsets 未给时视为全 0（每层同一轮廓）。 */
+type Inset = { n: number; s: number; e: number; w: number };
+type BlockWithInsets = Massing['blocks'][number] & { insets?: Inset[] };
+
 function adjustmentText(list: NonNullable<Massing['adjustments']>): string {
   return list
     .slice(0, 6)
@@ -119,6 +123,21 @@ function BlockEditor({
     Object.fromEntries(massing.blocks.map((b) => [b.id, b.floorH])),
   );
 
+  // 初始值取第一块第一层：用的是初始 massing，之后后端回写也不会把输入框顶回去。
+  const [setback, setSetback] = useState<Inset>(() => {
+    const f = (massing.blocks[0] as BlockWithInsets | undefined)?.insets?.[0];
+    return { n: f?.n ?? 0, s: f?.s ?? 0, e: f?.e ?? 0, w: f?.w ?? 0 };
+  });
+
+  // 整版退台：每块按自己的层数铺满 insets，直接吃 patch，不走 save 的差异合并。
+  const applySetback = (value: Inset) => {
+    const blocks = massing.blocks.map((b) => ({
+      ...b,
+      insets: Array.from({ length: b.layers }, () => ({ ...value })),
+    }));
+    update.mutate({ id: massing.id, patch: { blocks } });
+  };
+
   const changed = massing.blocks.filter(
     (b) => layers[b.id] !== b.layers || heights[b.id] !== b.floorH,
   );
@@ -136,6 +155,38 @@ function BlockEditor({
 
   return (
     <div className="grid gap-3">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2/60 px-3 py-2">
+        <span className="text-[11px] font-semibold text-ink">退台（米，每层统一）</span>
+        {(['n', 's', 'e', 'w'] as const).map((k) => (
+          <label key={k} className="flex items-center gap-1 text-[11px] uppercase text-muted">
+            <span>{k}</span>
+            <input
+              type="number"
+              step={0.1}
+              min={0}
+              max={12}
+              value={setback[k]}
+              onChange={(e) => setSetback((prev) => ({ ...prev, [k]: Number(e.target.value) }))}
+              className="w-14 rounded border border-neutral-200 px-1 py-0.5 tabular-nums"
+            />
+          </label>
+        ))}
+        <Button size="sm" variant="secondary" onClick={() => applySetback(setback)} disabled={update.isPending}>
+          应用
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            const zero: Inset = { n: 0, s: 0, e: 0, w: 0 };
+            setSetback(zero);
+            applySetback(zero);
+          }}
+          disabled={update.isPending}
+        >
+          清除
+        </Button>
+      </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="text-left text-neutral-500">
