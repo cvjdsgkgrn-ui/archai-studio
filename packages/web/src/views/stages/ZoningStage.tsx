@@ -14,7 +14,25 @@ import {
   useZonings,
 } from '../../lib/queries.js';
 import { download, fileUrl } from '../../lib/api.js';
+import type { Zone } from '../../lib/types.js';
 import { ZoneEditor } from './ZoneEditor.js';
+
+/** 一版分区的面积汇总：合计与最大区。 */
+function ZoneTally({ zones }: { zones: Zone[] }) {
+  const { total, largest } = zones.reduce(
+    (acc, zone) => ({
+      total: acc.total + zone.area,
+      largest: !acc.largest || zone.area > acc.largest.area ? zone : acc.largest,
+    }),
+    { total: 0, largest: null as Zone | null },
+  );
+  return (
+    <div className="text-[11px] text-muted">
+      共 {zones.length} 区 · 合计 <span className="tabular-nums">{Math.round(total)}</span> m² · 最大{' '}
+      {largest ? largest.label : '—'} <span className="tabular-nums">{Math.round(largest ? largest.area : 0)}</span> m²
+    </div>
+  );
+}
 
 export function ZoningStage({ projectId }: { projectId: number }) {
   const project = useProject(projectId);
@@ -91,6 +109,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
               }
             />
             <div className="grid gap-3 p-4">
+              <ZoneTally zones={z.zones} />
               {openId === z.id ? (
                 <ZoneEditor zoning={z} projectId={projectId} kindOptions={meta.data?.zoneKinds ?? []} />
               ) : (
