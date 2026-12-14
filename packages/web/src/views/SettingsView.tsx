@@ -100,6 +100,16 @@ export function SettingsView() {
             <div>数据库：{health.data?.db ?? '—'}</div>
             <div className="break-all">数据目录：{health.data?.dataDir ?? '—'}</div>
             <div>AI：{health.data?.ai.offline ? '离线模式' : '已配置'}</div>
+            <div className="mt-2 flex items-center gap-2">
+              <a
+                href="/api/v1/backup"
+                download
+                className="inline-flex h-8 items-center justify-center rounded-[8px] border border-accent bg-accent px-3 text-[11px] font-medium text-white"
+              >
+                备份整库（zip）
+              </a>
+              <span className="text-[10.5px] text-neutral-400">不含 API Key；数据目录即上方的真实路径</span>
+            </div>
           </div>
         </Card>
 
