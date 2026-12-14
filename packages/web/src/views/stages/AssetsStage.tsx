@@ -127,6 +127,22 @@ export function AssetsStage({ projectId }: { projectId: number }) {
                       </a>
                     ) : null}
                     {a.path ? <span className="max-w-48 truncate text-[10px] text-neutral-400">{a.path}</span> : null}
+                    {a.path ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title="复制路径"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(a.path);
+                          } catch {
+                            /* 剪贴板不可用静默 */
+                          }
+                        }}
+                      >
+                        复制
+                      </Button>
+                    ) : null}
                     <Button size="sm" variant="ghost" onClick={() => removeAsset.mutate(a.id)}>
                       ×
                     </Button>
