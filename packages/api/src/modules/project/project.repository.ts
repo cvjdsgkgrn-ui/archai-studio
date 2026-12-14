@@ -207,6 +207,7 @@ export class ProjectRepository {
     const done = (ok: boolean): StageStatus => (ok ? 'done' : 'pending');
     const massingDone = Number(counts.massings_filled) > 0;
     return {
+      site: done(Number(counts.sites_with_boundary) > 0),
       brief: done(Boolean(String(project.brief ?? '').trim())),
       cases: done(Number(counts.cases) > 0),
       debate: done(Number(counts.debates_resolved) > 0),
@@ -224,6 +225,7 @@ export class ProjectRepository {
   counts(id: number): Record<string, number> {
     const row = this.db
       .select({
+        sites_with_boundary: sql<number>`(SELECT COUNT(*) FROM sites WHERE project_id = ${id} AND TRIM(boundary) NOT IN ('', '[]'))`,
         cases: sql<number>`(SELECT COUNT(*) FROM cases WHERE project_id = ${id})`,
         images: sql<number>`(SELECT COUNT(*) FROM images WHERE project_id = ${id})`,
         debates: sql<number>`(SELECT COUNT(*) FROM debates WHERE project_id = ${id})`,
