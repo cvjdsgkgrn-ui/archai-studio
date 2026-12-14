@@ -4,7 +4,7 @@ import { Button } from '../../components/Button.js';
 import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Textarea } from '../../components/Field.js';
-import { api } from '../../lib/api.js';
+import { api, download } from '../../lib/api.js';
 import { useSite } from '../../lib/queries.js';
 
 /** 深化指令里的一个构件条目：type 为构件类型，qty 为该类型的数量。 */
@@ -376,6 +376,9 @@ export function DeepenStage({ projectId }: { projectId: number }) {
   const [pastedJson, setPastedJson] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
 
+  /** 成果包缺件：解自响应头 X-Package-Missing，空数组表示这次导出齐了。 */
+  const [missing, setMissing] = useState<string[]>([]);
+
   const criteria = checklistRead && checklistRead.ok ? checklistRead.criteria : [];
   const hasMeasured = criteria.some(
     (criterion, index) => measured[criterionKey(criterion, index)] !== undefined,
@@ -590,31 +593,68 @@ export function DeepenStage({ projectId }: { projectId: number }) {
 
       {deepen.error ? <ErrorNote error={deepen.error} /> : null}
 
-      <div className="flex items-center gap-2">
-        <a
-          href={`/api/v1/projects/${projectId}/deepen/markdown${gridQuery}`}
-          download
-          className="inline-flex h-9 shrink-0 items-center justify-center rounded-[9px] border border-accent bg-accent px-3.5 text-[12px] font-semibold text-white shadow-[0_4px_10px_rgba(37,99,235,0.16)] transition-colors duration-150 hover:border-accent-strong hover:bg-accent-strong"
-        >
-          下载作业单
-        </a>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={async () => {
-            try {
-              const res = await fetch(`/api/v1/projects/${projectId}/deepen/markdown${gridQuery}`);
-              if (!res.ok) return;
-              const md = await res.text();
-              await navigator.clipboard.writeText(md);
-            } catch {
-              /* 剪贴板/网络不可用时静默 */
-            }
-          }}
-        >
-          复制作业单
-        </Button>
-        <span className="text-xs text-faint">Markdown（.md）</span>
+      <div className="grid gap-1">
+        <div className="flex items-center gap-2">
+          <a
+            href={`/api/v1/projects/${projectId}/deepen/markdown${gridQuery}`}
+            download
+            className="inline-flex h-9 shrink-0 items-center justify-center rounded-[9px] border border-accent bg-accent px-3.5 text-[12px] font-semibold text-white shadow-[0_4px_10px_rgba(37,99,235,0.16)] transition-colors duration-150 hover:border-accent-strong hover:bg-accent-strong"
+          >
+            下载作业单
+          </a>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={async () => {
+              try {
+                const res = await fetch(`/api/v1/projects/${projectId}/deepen/markdown${gridQuery}`);
+                if (!res.ok) return;
+                const md = await res.text();
+                await navigator.clipboard.writeText(md);
+              } catch {
+                /* 剪贴板/网络不可用时静默 */
+              }
+            }}
+          >
+            复制作业单
+          </Button>
+          <span className="text-xs text-faint">Markdown（.md）</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={async () => {
+              try {
+                // 默认 GET，后端直接回 zip；不 ok 就没有包可下，什么也不做。
+                const res = await fetch(`/api/v1/projects/${projectId}/package`);
+                if (!res.ok) return;
+                const header = res.headers.get('X-Package-Missing') ?? '';
+                let decoded = header;
+                try {
+                  decoded = decodeURIComponent(header);
+                } catch {
+                  /* 头里 % 不成对时按原文走，宁可显示怪名字也别丢掉提示 */
+                }
+                const missingFiles = decoded
+                  .split(' / ')
+                  .map((name) => name.trim())
+                  .filter((name) => name !== '');
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                // 与 fileUrl 一脉的下载方式：同一个 download()，<a download> 点一下。
+                download(url, `project-${projectId}-package.zip`);
+                URL.revokeObjectURL(url);
+                setMissing(missingFiles);
+              } catch {
+                /* 网络不可用时静默，与「复制作业单」一致 */
+              }
+            }}
+          >
+            导出成果包（zip）
+          </Button>
+        </div>
+        {missing.length > 0 ? (
+          <span className="text-xs text-warning">成果包缺件：{missing.join('、')}</span>
+        ) : null}
       </div>
 
       <Card>
