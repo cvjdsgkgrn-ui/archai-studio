@@ -11,6 +11,7 @@ import {
   useDuplicateZoning,
   useMeta,
   useProject,
+  useSite,
   useZonings,
 } from '../../lib/queries.js';
 import { download, fileUrl } from '../../lib/api.js';
@@ -36,6 +37,7 @@ function ZoneTally({ zones }: { zones: Zone[] }) {
 
 export function ZoningStage({ projectId }: { projectId: number }) {
   const project = useProject(projectId);
+  const site = useSite(projectId);
   const zonings = useZonings(projectId);
   const meta = useMeta();
   const create = useCreateZoning(projectId);
@@ -65,6 +67,12 @@ export function ZoningStage({ projectId }: { projectId: number }) {
         </div>
         {create.error ? <div className="px-4 pb-4"><ErrorNote error={create.error} /></div> : null}
       </Card>
+
+      {site.data ? (
+        <div className="text-[11px] text-muted">
+          第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点
+        </div>
+      ) : null}
 
       <Callout tone="info" title="关于这块图">
         画布由前端按 core 的矩形数据重画，拖动只改矩形、不重算几何；面积、导出 SVG、revision 都由后端在保存时重算。

@@ -13,6 +13,7 @@ vi.mock('../../lib/queries.js', async (importOriginal) => {
   return {
     ...actual,
     useProject: vi.fn(),
+    useSite: () => ({ data: null }),
     useZonings: vi.fn(),
     useMeta: vi.fn(),
     useCreateZoning: vi.fn(),
