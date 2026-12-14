@@ -61,7 +61,7 @@ export function applyTheme(theme: Theme): void {
 
 async function bootstrap(): Promise<void> {
   try {
-    const res = await fetch('/settings');
+    const res = await fetch('/api/v1/settings');
     if (res.ok) {
       const settings = (await res.json()) as { ui?: { theme?: Theme } };
       applyTheme(settings?.ui?.theme ?? 'auto');
