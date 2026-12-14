@@ -178,6 +178,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
                   siteD={z.site_d}
                   siteArea={z.site_area}
                   siteBoundary={site.data ? site.data.boundary : undefined}
+                  siteHoles={site.data ? site.data.holes : undefined}
                   readOnly
                 />
               )}
