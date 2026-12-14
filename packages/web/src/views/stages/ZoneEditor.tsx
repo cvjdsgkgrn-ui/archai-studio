@@ -78,6 +78,9 @@ function Inspector({
     h: (zone.h / 100) * siteD,
   };
 
+  // 实时占地：跟着宽/深输入走，不等保存回填 zone.area。
+  const liveArea = Math.round(rect.w * rect.h * 10) / 10;
+
   const setRect = (patch: Partial<typeof rect>) => {
     let x = patch.x ?? rect.x;
     let y = patch.y ?? rect.y;
@@ -93,7 +96,7 @@ function Inspector({
   };
 
   const gross = isBuildable(zone.kind)
-    ? Math.round(zone.area * Math.max(1, zone.floors) * 10) / 10
+    ? Math.round(liveArea * Math.max(1, zone.floors) * 10) / 10
     : 0;
 
   return (
@@ -193,7 +196,7 @@ function Inspector({
       <div className="rounded-lg border border-line bg-surface-2/60 px-2.5 py-2">
         <div className="flex items-baseline justify-between">
           <span className="text-[11px] text-muted">占地</span>
-          <span className="num text-[13px] font-semibold text-ink">{zone.area} ㎡</span>
+          <span className="num text-[13px] font-semibold text-ink">{liveArea} ㎡</span>
         </div>
         {isBuildable(zone.kind) ? (
           <div className="mt-1 flex items-baseline justify-between">
