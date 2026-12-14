@@ -73,6 +73,7 @@ export function MassingViewer({
   siteW,
   siteD,
   siteBoundary = undefined,
+  siteHoles = undefined,
   fallbackSrc,
 }: {
   blocks: MassingBlock[];
@@ -80,6 +81,8 @@ export function MassingViewer({
   siteD: number;
   /** 可选的场地边界折线（米制，y 向上 = 世界 Z 轴）。不给就只画矩形场地。 */
   siteBoundary?: { x: number; y: number }[];
+  /** 可选的场地洞轮廓：每个洞一圈点（米制，y 向上 = 世界 Z 轴）。 */
+  siteHoles?: { x: number; y: number }[][];
   fallbackSrc: string;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -196,6 +199,31 @@ export function MassingViewer({
       // 注意 computeLineDistances 在 Line/LineLoop 上，不在 BufferGeometry 上。
       lineLoop.computeLineDistances();
       scene.add(lineLoop);
+    }
+    // 可选的场地洞轮廓：挖空/不可建区域，用同款虚线叠在边界之上，抬到 0.045 避开 Z-fighting。
+    if (siteHoles) {
+      for (const hole of siteHoles) {
+        if (!hole || hole.length < 3) continue;
+        const hPts = new Float32Array(hole.length * 3);
+        hole.forEach((p, i) => {
+          hPts[i * 3] = p.x;
+          hPts[i * 3 + 1] = 0.045;
+          hPts[i * 3 + 2] = p.y;
+        });
+        const hGeo = new THREE.BufferGeometry();
+        hGeo.setAttribute('position', new THREE.BufferAttribute(hPts, 3));
+        const holeLoop = new THREE.LineLoop(
+          hGeo,
+          new THREE.LineDashedMaterial({
+            color: 0x8a6a2f,
+            dashSize: 0.5,
+            gapSize: 0.35,
+            linewidth: 1,
+          }),
+        );
+        holeLoop.computeLineDistances();
+        scene.add(holeLoop);
+      }
     }
 
     const blockGroup = new THREE.Group();
@@ -351,7 +379,7 @@ export function MassingViewer({
       renderer.domElement.remove();
       cameraRef.current = null;
     };
-  }, [blocks, siteW, siteD, siteBoundary]);
+  }, [blocks, siteW, siteD, siteBoundary, siteHoles]);
 
   // 选中态在 React 侧也保留一份，用来渲染 HUD；场景轮廓通过事件直接重建。
   const selected = blocks.find((b) => b.id === selectedId) ?? null;
