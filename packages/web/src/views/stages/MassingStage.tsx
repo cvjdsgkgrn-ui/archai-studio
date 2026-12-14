@@ -85,6 +85,24 @@ function Exports({ massing }: { massing: Massing }) {
 type Inset = { n: number; s: number; e: number; w: number };
 type BlockWithInsets = Massing['blocks'][number] & { insets?: Inset[] };
 
+/** 表格「退台」列：只显示首层四边收进；逐层不同时用 title 提示。 */
+function InsetCell({ block }: { block: Massing['blocks'][number] }) {
+  const insets = (block as BlockWithInsets).insets;
+  const first = insets?.[0];
+  const text =
+    first && (first.n || first.s || first.e || first.w)
+      ? `N${first.n} S${first.s} E${first.e} W${first.w}`
+      : '—';
+  const varies =
+    !!first &&
+    insets.some((x) => x.n !== first.n || x.s !== first.s || x.e !== first.e || x.w !== first.w);
+  return (
+    <td className="py-1 pr-2 text-[10.5px] tabular-nums text-neutral-600" title={varies ? '显示首层收进' : undefined}>
+      {text}
+    </td>
+  );
+}
+
 function adjustmentText(list: NonNullable<Massing['adjustments']>): string {
   return list
     .slice(0, 6)
@@ -200,6 +218,7 @@ function BlockEditor({
               <th className="whitespace-nowrap py-1.5 pr-2 font-medium">楼面</th>
               <th className="py-1.5 pr-2 font-medium">底标高</th>
               <th className="py-1.5 pr-2 font-medium">Level</th>
+              <th className="py-1.5 pr-2 font-medium">退台</th>
             </tr>
           </thead>
           <tbody>
@@ -250,6 +269,7 @@ function BlockEditor({
                 </td>
                 <td className="py-1 pr-2 tabular-nums text-neutral-600">{b.baseElev}</td>
                 <td className="py-1 pr-2 text-neutral-500">{b.levelName ?? b.levelId ?? '—'}</td>
+                <InsetCell block={b} />
               </tr>
             ))}
           </tbody>
