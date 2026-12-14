@@ -38,15 +38,40 @@ export function StyleStage({ projectId }: { projectId: number }) {
               title={`倾向：${s.leading.join('、') || '中性'}`}
               note={`${s.mode === 'ai' ? 'AI 评分' : '规则评分'} · ${new Date(s.created_at).toLocaleString('zh-CN')}`}
               actions={
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={() => {
-                    if (confirm('删除这条评估？')) remove.mutate(s.id);
-                  }}
-                >
-                  删除
-                </Button>
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="复制评估"
+                    onClick={async () => {
+                      const lines = [
+                        `风格倾向：${s.leading.join('，') || '中性'}（${s.mode} 评分）`,
+                        ...s.dims.map(
+                          (d) =>
+                            `${d.label} ${d.score} 分${d.hits && d.hits.length > 0 ? `：${d.hits.slice(0, 3).join('，')}` : ''}`,
+                        ),
+                        '',
+                        `深化建议：${s.suggestion || '（没有建议）'}`,
+                      ];
+                      try {
+                        await navigator.clipboard.writeText(lines.join('\n'));
+                      } catch {
+                        // 剪贴板不可用（无权限或非安全上下文）时静默失败
+                      }
+                    }}
+                  >
+                    复制
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      if (confirm('删除这条评估？')) remove.mutate(s.id);
+                    }}
+                  >
+                    删除
+                  </Button>
+                </>
               }
             />
             <div className="grid gap-3 p-4">
