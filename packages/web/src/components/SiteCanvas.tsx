@@ -347,6 +347,19 @@ export function SiteCanvas({
     return { step, vertical, horizontal };
   }, [size.height, size.width, view]);
 
+  /**
+   * 轴刻度读数：跳过非整数，并且只保留 2×step 的倍数，避免和网格一样密。
+   * 网格值都是 step 的整数倍，step 取 0.5/1/2/5… 这类二进制可精确表示的值，
+   * 因此整数倍判断可以直接用取余比较。
+   */
+  const axisTicks = useMemo(() => {
+    if (!gridLines.step) return { x: [] as number[], y: [] as number[] };
+    const period = gridLines.step * 2;
+    const pick = (values: number[]) =>
+      values.filter((m) => Number.isInteger(m) && m % period === 0);
+    return { x: pick(gridLines.vertical), y: pick(gridLines.horizontal) };
+  }, [gridLines]);
+
   const scaleBar = useMemo(() => {
     const candidates = [1, 2, 5, 10, 20, 50, 100, 200];
     const maxPixels = Math.min(180, size.width * 0.35);
@@ -599,6 +612,36 @@ export function SiteCanvas({
         <text x={0} y={34} textAnchor="middle" fontSize={10} fill="#667085">
           N
         </text>
+      </g>
+
+      {/* 轴刻度：屏幕空间绘制，不随 scale 缩放，读数仍是世界米制坐标。 */}
+      <g pointerEvents="none">
+        {/* X 轴读数：贴视口底缘，基准线沿用 ScaleBar 的底部锚定写法。 */}
+        {axisTicks.x.map((m) => (
+          <text
+            key={`tick-x-${m}`}
+            x={view.x + m * view.scale}
+            y={Math.max(32, size.height - 6)}
+            textAnchor="middle"
+            fontSize={9}
+            fill="#667085"
+          >
+            {Math.round(m)}
+          </text>
+        ))}
+        {/* Y 轴读数：贴视口左缘，y 由世界 Y 反推（屏幕 Y 向下）。 */}
+        {axisTicks.y.map((m) => (
+          <text
+            key={`tick-y-${m}`}
+            x={8}
+            y={view.y - m * view.scale}
+            textAnchor="end"
+            fontSize={9}
+            fill="#667085"
+          >
+            {Math.round(m)}
+          </text>
+        ))}
       </g>
 
       <g transform={`translate(18 ${Math.max(32, size.height - 28)})`} pointerEvents="none">
