@@ -376,6 +376,17 @@ export function ZoneCanvas({
             >
               {z.area} ㎡
             </text>
+            <text
+              x={z.x + z.w / 2}
+              y={(z.y / 100) * vbH + ((z.h / 100) * vbH) / 2 + 3.6}
+              textAnchor="middle"
+              fontSize={1.15}
+              fill="var(--color-ink)"
+              opacity={0.42}
+              className="num"
+            >
+              {Math.round((z.w / 100) * siteW)}×{Math.round((z.h / 100) * siteD)} m
+            </text>
           </g>
         ) : null}
       </g>
