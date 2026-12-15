@@ -156,6 +156,41 @@ function BlockEditor({
     update.mutate({ id: massing.id, patch: { blocks } });
   };
 
+  // 逐层编辑：一次只开一个块，layerInsets 长度按该块生效层数铺。
+  const [layerBlockId, setLayerBlockId] = useState<string | null>(null);
+  const [layerInsets, setLayerInsets] = useState<Inset[]>([]);
+
+  const openLayerEditor = (b: Massing['blocks'][number]) => {
+    const effLayers = layers[b.id] ?? b.layers;
+    const src = (b as BlockWithInsets).insets ?? [];
+    setLayerInsets(Array.from({ length: effLayers }, (_, i) => ({ ...(src[i] ?? { n: 0, s: 0, e: 0, w: 0 }) })));
+    setLayerBlockId(b.id);
+  };
+
+  const patchLayer = (i: number, k: keyof Inset, value: number) => {
+    setLayerInsets((prev) =>
+      prev.map((row, j) => {
+        if (j !== i) return row;
+        const next: Inset = { n: row.n, s: row.s, e: row.e, w: row.w };
+        next[k] = value;
+        return next;
+      }),
+    );
+  };
+
+  const applyLayerInsets = () => {
+    if (layerBlockId === null) return;
+    update.mutate({
+      id: massing.id,
+      patch: {
+        blocks: massing.blocks.map((x) => (x.id === layerBlockId ? { ...x, insets: layerInsets } : x)),
+      },
+    });
+  };
+
+  const layerBlock =
+    layerBlockId === null ? undefined : massing.blocks.find((x) => x.id === layerBlockId);
+
   const changed = massing.blocks.filter(
     (b) => layers[b.id] !== b.layers || heights[b.id] !== b.floorH,
   );
@@ -219,6 +254,7 @@ function BlockEditor({
               <th className="py-1.5 pr-2 font-medium">底标高</th>
               <th className="py-1.5 pr-2 font-medium">Level</th>
               <th className="py-1.5 pr-2 font-medium">退台</th>
+              <th className="py-1.5 pr-2 font-medium" />
             </tr>
           </thead>
           <tbody>
@@ -270,11 +306,67 @@ function BlockEditor({
                 <td className="py-1 pr-2 tabular-nums text-neutral-600">{b.baseElev}</td>
                 <td className="py-1 pr-2 text-neutral-500">{b.levelName ?? b.levelId ?? '—'}</td>
                 <InsetCell block={b} />
+                <td className="py-1 pl-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openLayerEditor(b)}
+                    title="每层四边收进可单独设"
+                  >
+                    逐层
+                  </Button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {layerBlockId !== null && layerBlock ? (
+        <div className="grid gap-2 rounded-lg border border-line bg-surface-2/60 px-3 py-2">
+          <div className="text-[11px] font-semibold text-ink">
+            逐层退台 — {layerBlock.label}（{layerInsets.length} 层）
+          </div>
+          <div className="grid gap-1">
+            {layerInsets.map((row, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2">
+                <span className="w-14 text-[11px] tabular-nums text-muted">第 {i + 1} 层</span>
+                {(['n', 's', 'e', 'w'] as const).map((k) => (
+                  <label key={k} className="flex items-center gap-1 text-[11px] uppercase text-muted">
+                    <span>{k}</span>
+                    <input
+                      type="number"
+                      step={0.1}
+                      min={0}
+                      max={12}
+                      value={row[k]}
+                      onChange={(e) => patchLayer(i, k, Number(e.target.value))}
+                      className="w-14 rounded border border-neutral-200 px-1 py-0.5 tabular-nums"
+                    />
+                  </label>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={applyLayerInsets} disabled={update.isPending}>
+              应用
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setLayerBlockId(null);
+                setLayerInsets([]);
+              }}
+            >
+              取消
+            </Button>
+            <span className="text-[11px] text-neutral-400">
+              逐层设置只改这个块；整版退台面板仍会覆盖全部层。
+            </span>
+          </div>
+        </div>
+      ) : null}
       <div className="flex items-center gap-2">
         <Button variant="primary" size="sm" onClick={save} disabled={!changed.length || update.isPending}>
           {update.isPending ? '保存中…' : `保存（${changed.length} 处改动）`}
