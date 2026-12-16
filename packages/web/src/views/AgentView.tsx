@@ -174,6 +174,22 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                 placeholder="例：帮我读一下这个项目的任务书，然后算一版分区看看够不够"
               />
             </div>
+            <p className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
+              {[
+                '读一下这个项目的任务书，算一版分区',
+                '把这个项目的分区和体块排一下，报一下数字',
+                '这台项目现在缺什么？',
+              ].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => setQuestion(q)}
+                  className="underline underline-offset-2 hover:text-neutral-800"
+                >
+                  {q}
+                </button>
+              ))}
+            </p>
             <div className="flex items-center gap-2">
               <Button variant="primary" onClick={submit} disabled={!question.trim() || run.isPending}>
                 {run.isPending ? '运行中…' : '运行'}
