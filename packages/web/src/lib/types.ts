@@ -2,7 +2,7 @@
 //
 // 为什么不全量复制：后端加了列而前端没用到时，全量类型会让前端跟着变；
 // 这里只写「界面真的读了」的字段，多出来的字段自然被忽略。
-import type { ProjectSite, SiteLayer, SiteLayerAsset, StageDef } from '@archai/core';
+import type { ProjectSite, SiteLayer, SiteLayerAsset, StageDef, StageStatus } from '@archai/core';
 
 /** 场地 API 与 core 的 ProjectSite 同形；前端不另造一套字段。 */
 export type Site = ProjectSite;
@@ -55,7 +55,7 @@ export interface ProjectOverview {
     debate: Debate | null;
     style: StyleRecord | null;
   };
-  stages: Record<string, boolean>;
+  stages: Record<string, StageStatus>;
 }
 
 export interface Zone {
