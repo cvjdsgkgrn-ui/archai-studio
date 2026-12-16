@@ -125,3 +125,87 @@ export function buildZip(files: readonly ZipFile[] = []): Uint8Array {
 
   return concat([...chunks, ...central, end]);
 }
+
+export interface ZipEntry {
+  name: string;
+  data: Uint8Array;
+}
+
+/** UTF-8 解码：同样手写，理由同 utf8()，不引入 TextDecoder 的 DOM 类型。 */
+function fromUtf8(bytes: Uint8Array): string {
+  let out = '';
+  let i = 0;
+  while (i < bytes.length) {
+    const b0 = bytes[i]!;
+    let code: number;
+    if (b0 < 0x80) {
+      code = b0;
+      i += 1;
+    } else if (b0 < 0xe0) {
+      code = ((b0 & 0x1f) << 6) | (bytes[i + 1]! & 0x3f);
+      i += 2;
+    } else if (b0 < 0xf0) {
+      code = ((b0 & 0x0f) << 12) | ((bytes[i + 1]! & 0x3f) << 6) | (bytes[i + 2]! & 0x3f);
+      i += 3;
+    } else {
+      code =
+        ((b0 & 0x07) << 18) |
+        ((bytes[i + 1]! & 0x3f) << 12) |
+        ((bytes[i + 2]! & 0x3f) << 6) |
+        (bytes[i + 3]! & 0x3f);
+      i += 4;
+    }
+    out += String.fromCodePoint(code);
+  }
+  return out;
+}
+
+function viewOf(bytes: Uint8Array): DataView {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+/** 读 store 模式 zip（buildZip 的逆操作），用于备份恢复。 */
+export function readZip(bytes: Uint8Array): ZipEntry[] {
+  const dv = viewOf(bytes);
+  const minPos = Math.max(0, bytes.length - 65557);
+  let eocd = -1;
+  for (let pos = bytes.length - 22; pos >= minPos; pos -= 1) {
+    if (dv.getUint32(pos, true) === 0x06054b50) {
+      eocd = pos;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('readZip: end of central directory not found');
+
+  const count = dv.getUint16(eocd + 10, true);
+  let pos = dv.getUint32(eocd + 16, true);
+  const entries: ZipEntry[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    if (dv.getUint32(pos, true) !== 0x02014b50) {
+      throw new Error('readZip: bad central directory entry at ' + pos);
+    }
+    const method = dv.getUint16(pos + 10, true);
+    const compressedSize = dv.getUint32(pos + 20, true);
+    const uncompressedSize = dv.getUint32(pos + 24, true);
+    const nameLen = dv.getUint16(pos + 28, true);
+    const extraLen = dv.getUint16(pos + 30, true);
+    const commentLen = dv.getUint16(pos + 32, true);
+    const localOffset = dv.getUint32(pos + 42, true);
+    const name = fromUtf8(bytes.subarray(pos + 46, pos + 46 + nameLen));
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    if (method !== 0) {
+      throw new Error('readZip only supports store entries: ' + name);
+    }
+    if (dv.getUint32(localOffset, true) !== 0x04034b50) {
+      throw new Error('readZip: bad local header for ' + name);
+    }
+    const localNameLen = dv.getUint16(localOffset + 26, true);
+    const localExtraLen = dv.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const size = uncompressedSize || compressedSize;
+    entries.push({ name, data: bytes.slice(dataStart, dataStart + size) });
+  }
+  return entries;
+}
