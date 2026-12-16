@@ -94,6 +94,9 @@ export function ChainStage({ projectId }: { projectId: number }) {
       ) : chain.data.length === 0 ? (
         <Card>
           <Empty>还没有记录。任何一个阶段生成产物都会自动留下一条。</Empty>
+          <p className="-mt-6 pb-8 text-center text-[11px] text-muted">
+            不知道从哪开始？先去第 2 阶段 任务书，写下设计任务。
+          </p>
         </Card>
       ) : (
         <Card>
