@@ -4,6 +4,7 @@ import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Textarea } from '../../components/Field.js';
 import { useProject, useUpdateProject } from '../../lib/queries.js';
+import { projectPath } from '../../lib/router.js';
 
 /** 任务书：项目名称、任务书正文、基地条件。改这三项都会动 updated_at，改正文还会留链记录。 */
 export function BriefStage({ projectId }: { projectId: number }) {
@@ -109,6 +110,11 @@ export function BriefStage({ projectId }: { projectId: number }) {
         </Button>
         {dirty ? <span className="text-xs text-amber-700">有未保存的改动</span> : null}
         {!dirty && project.data ? <span className="text-xs text-neutral-400">已保存</span> : null}
+        {!dirty && project.data ? (
+          <a href={projectPath(projectId, 'cases')} className="text-xs text-ink hover:text-accent-strong">
+            下一步：案例 →
+          </a>
+        ) : null}
       </div>
     </div>
   );
