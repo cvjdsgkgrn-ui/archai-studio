@@ -401,5 +401,3 @@ export function MemoDrawer({ projectId }: { projectId?: number | null }) {
     </>
   );
 }
-
-export default MemoDrawer;
