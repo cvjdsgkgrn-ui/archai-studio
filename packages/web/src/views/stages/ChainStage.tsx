@@ -71,12 +71,12 @@ export function ChainStage({ projectId }: { projectId: number }) {
             </div>
             <div className="flex-1">
               <Label>标题</Label>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} aria-label="思维链标题" />
             </div>
           </div>
           <div>
             <Label hint="可选">正文</Label>
-            <Textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} />
+            <Textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} aria-label="思维链正文" />
           </div>
           <div>
             <Button variant="primary" onClick={submit} disabled={!title.trim() || append.isPending}>
