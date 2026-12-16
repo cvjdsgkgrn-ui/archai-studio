@@ -1,6 +1,7 @@
-import { Controller, Get, Inject, Param, ParseIntPipe, Res } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, ParseIntPipe, Post, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
+import { HttpError } from '../../common/http-error.js';
 import { PACKAGE_SVC } from './package.tokens.js';
 import type { PackageService } from './package.service.js';
 
@@ -48,5 +49,12 @@ export class PackageController {
       .header('X-Package-Missing', encodeURIComponent(result.missing.join(' / ')))
       .header('X-Package-Files', encodeURIComponent(result.files.join(' / ')))
       .send(Buffer.from(result.zip));
+  }
+
+  @Post('backup/check')
+  @ApiOperation({ summary: '校验备份 zip 能不能用（只校验，不写入）' })
+  checkBackup(@Body() body: Record<string, unknown>) {
+    if (typeof body?.dataBase64 !== 'string') throw new HttpError(400, 'dataBase64 必须是字符串');
+    return this.svc.checkBackup(body.dataBase64);
   }
 }
