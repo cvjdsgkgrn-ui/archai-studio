@@ -3,8 +3,8 @@
 //
 // 为什么不用 navigator.userAgent：打包后 UA 里也带 Electron，
 // 但判断"要不要给红绿灯留位"靠的是 titleBarStyle，只有主进程知道。
-const argv: string[] =
-  typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : [];
+const proc = (globalThis as { process?: { argv?: string[] } }).process;
+const argv: string[] = proc && Array.isArray(proc.argv) ? proc.argv : [];
 
 function arg(name: string): string | null {
   const prefix = `--${name}=`;
