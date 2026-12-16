@@ -663,7 +663,10 @@ export function DeepenStage({ projectId }: { projectId: number }) {
           {historyQuery.isLoading ? <div className="text-[12px] text-faint">读取中…</div> : null}
           {historyRead ? (
             historyRead.runs.length === 0 ? (
-              <div className="text-[12px] text-faint">还没有判定记录。</div>
+              <>
+                <div className="text-[12px] text-faint">还没有判定记录。</div>
+                <div className="text-[11px] text-muted">填一次回校实际值并点判定，这里会留一条历史。</div>
+              </>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
