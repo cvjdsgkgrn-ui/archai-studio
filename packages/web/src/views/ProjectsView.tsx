@@ -57,6 +57,7 @@ export function ProjectsView() {
         name: '街角小剧场（示例）',
         brief: '街角小剧场。观众厅 620㎡、门厅 320㎡、主舞台 400㎡、后台 180㎡。',
         site: '基地 60m×40m，南侧临街。',
+        site_data: { width: 60, depth: 40, street: '南侧' },
       },
       {
         onSuccess: (project) => {
