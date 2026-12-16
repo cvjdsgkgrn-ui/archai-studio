@@ -160,6 +160,10 @@ export function ZoningStage({ projectId }: { projectId: number }) {
       ) : zonings.data.length === 0 ? (
         <Card>
           <Empty>还没有分区。点上面的「生成一版」。</Empty>
+          <div className="grid gap-1 px-4 pb-4">
+            <p className="text-[11px] text-muted">先生成：上面的「生成一版」会按任务书与基地做确定性排布。</p>
+            <p className="text-[11px] text-muted">上一阶段：任务书写了设计任务与面积，分区才会按关键词分。</p>
+          </div>
         </Card>
       ) : (
         zonings.data.map((z) => {
