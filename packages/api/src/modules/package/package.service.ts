@@ -34,6 +34,7 @@ import type { ZoningService } from '../zoning/zoning.service.js';
 import type { MassingService } from '../massing/massing.service.js';
 import type { StyleService } from '../style/style.service.js';
 import type { ChainService } from '../project/chain.service.js';
+import { checkBackupZip } from './backup-verify.js';
 
 export interface BackupResult {
   zip: Uint8Array;
@@ -151,6 +152,15 @@ export class PackageService {
     @Inject('RAW_DB') private readonly raw: { exec: (sql: string) => unknown },
     @Inject('APP_VERSION') private readonly version: string,
   ) {}
+
+  /** 备份包可用性预检：只读字节，不落盘。 */
+  checkBackup(dataBase64: string) {
+    if (typeof dataBase64 !== 'string') {
+      throw new HttpError(400, 'dataBase64 必须是字符串');
+    }
+    const bytes = Buffer.from(dataBase64, 'base64');
+    return checkBackupZip(bytes);
+  }
 
   backup(): BackupResult {
     const notes: string[] = [];
