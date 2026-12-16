@@ -148,6 +148,8 @@ export class ZoningService {
 
   /** 规则分区：core 的 planZones 出几何，这里落库。 */
   create(projectId: number, input: { site?: string; brief?: string; siteData?: Record<string, unknown>; name?: string } = {}): HydratedZoning {
+    const project = this.db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get();
+    if (!project) throw notFound('项目不存在');
     const { site = '', brief = '', siteData = {}, name = '' } = input;
     const base = planZones({ brief, site, siteData });
     const info = base.info;
