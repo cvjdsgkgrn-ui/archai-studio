@@ -142,6 +142,9 @@ export function SettingsView() {
               </Button>
               <span className="text-[10.5px] text-neutral-400">不含 API Key；数据目录即上方的真实路径</span>
             </div>
+            <p className="text-[10.5px] text-neutral-400">
+              恢复：备份 zip 里的 README.md 写有步骤（退出应用 → 覆盖 archai.sqlite / uploads/ / site-assets/）。
+            </p>
           </div>
         </Card>
 
