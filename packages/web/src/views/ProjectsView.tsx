@@ -51,6 +51,22 @@ export function ProjectsView() {
     );
   };
 
+  const createSample = () => {
+    create.mutate(
+      {
+        name: '街角小剧场（示例）',
+        brief: '街角小剧场。观众厅 620㎡、门厅 320㎡、主舞台 400㎡、后台 180㎡。',
+        site: '基地 60m×40m，南侧临街。',
+      },
+      {
+        onSuccess: (project) => {
+          setName('');
+          navigate({ name: 'project', projectId: project.id, stage: 'brief' });
+        },
+      },
+    );
+  };
+
   return (
     <main className="mx-auto w-full max-w-[920px] px-4 py-6 sm:px-6 sm:py-8">
       <PageHead
@@ -106,6 +122,9 @@ export function ProjectsView() {
             <li>依次走：案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 深化</li>
           </ol>
           <p className="mt-2 text-center text-[11px] text-faint">示例项目名：街角小剧场</p>
+          <div className="mt-3 flex justify-center">
+            <Button variant="secondary" onClick={createSample}>用示例项目开始</Button>
+          </div>
         </Card>
       ) : (
         <div className="mt-4 grid gap-2">
