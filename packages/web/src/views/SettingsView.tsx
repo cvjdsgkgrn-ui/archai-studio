@@ -214,6 +214,7 @@ export function SettingsView() {
               <div>
                 <Label>温度</Label>
                 <Input
+                  aria-label="温度"
                   type="number"
                   step={0.1}
                   min={0}
@@ -225,6 +226,7 @@ export function SettingsView() {
               <div>
                 <Label>超时（ms）</Label>
                 <Input
+                  aria-label="超时（毫秒）"
                   type="number"
                   min={3000}
                   max={120000}
@@ -236,6 +238,7 @@ export function SettingsView() {
               <div>
                 <Label>最大 tokens</Label>
                 <Input
+                  aria-label="最大 tokens"
                   type="number"
                   min={128}
                   max={8000}
@@ -252,6 +255,7 @@ export function SettingsView() {
           <div className="grid gap-3 p-4">
             <label className="flex items-center gap-2 text-xs text-neutral-700">
               <input
+                aria-label="使用本机网关"
                 type="checkbox"
                 checked={form.gateway.useGatewayKey}
                 onChange={(e) => patch('gateway', { useGatewayKey: e.target.checked })}
@@ -261,11 +265,11 @@ export function SettingsView() {
             </label>
             <div>
               <Label>网关地址</Label>
-              <Input value={form.gateway.baseUrl} onChange={(e) => patch('gateway', { baseUrl: e.target.value })} />
+              <Input aria-label="网关地址" value={form.gateway.baseUrl} onChange={(e) => patch('gateway', { baseUrl: e.target.value })} />
             </div>
             <div>
               <Label>网关模型</Label>
-              <Input value={form.gateway.model} onChange={(e) => patch('gateway', { model: e.target.value })} />
+              <Input aria-label="网关模型" value={form.gateway.model} onChange={(e) => patch('gateway', { model: e.target.value })} />
             </div>
             <div className="text-xs text-neutral-500">
               网关 key：{form.gateway.hasKey ? '已检测到' : '未检测到'}
@@ -290,6 +294,7 @@ export function SettingsView() {
             </div>
             <label className="flex items-center gap-2 text-xs text-neutral-700">
               <input
+                aria-label="显示网格"
                 type="checkbox"
                 checked={form.ui.showGrid}
                 onChange={(e) => patch('ui', { showGrid: e.target.checked })}
