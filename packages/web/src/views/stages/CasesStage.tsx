@@ -76,6 +76,9 @@ export function CasesStage({ projectId }: { projectId: number }) {
       ) : cases.data.length === 0 ? (
         <Card>
           <Empty>还没有案例。</Empty>
+          <p className="px-4 pb-4 text-[11px] text-muted">
+            贴一个链接（ArchDaily 等）或手动录入；抓取后会自动提取正文与图。案例是第 3 阶段，可跳过。
+          </p>
         </Card>
       ) : (
         <div className="grid gap-2">
