@@ -101,7 +101,15 @@ export function StageNav({
             {completed} / {STAGES.length}
           </span>
         </div>
-        <div className="mt-2 h-[5px] overflow-hidden rounded-full bg-neutral-200">
+        <div
+          className="mt-2 h-[5px] overflow-hidden rounded-full bg-neutral-200"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={STAGES.length}
+          aria-valuenow={completed}
+          aria-valuetext={`${completed} / ${STAGES.length}`}
+          aria-label="阶段进度"
+        >
           <span
             className="block h-full rounded-full bg-accent transition-[width] duration-300"
             style={{ width: `${percent}%` }}
