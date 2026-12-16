@@ -17,6 +17,16 @@ interface PublicSettings {
   style: { enabledDims: string[] };
 }
 
+interface UpdateCheckResult {
+  current: string;
+  latest: string;
+  hasUpdate: boolean;
+  url: string;
+  notes: string;
+  source: string;
+  error?: string;
+}
+
 export function SettingsView() {
   const qc = useQueryClient();
   const health = useHealth();
@@ -32,7 +42,7 @@ export function SettingsView() {
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [upd, setUpd] = useState<any>(null);
+  const [upd, setUpd] = useState<UpdateCheckResult | null>(null);
   const [updBusy, setUpdBusy] = useState(false);
 
   const checkUpdate = async () => {
@@ -41,7 +51,7 @@ export function SettingsView() {
       const r = await fetch('/api/v1/update/check').then((x) => x.json());
       setUpd(r);
     } catch (err) {
-      setUpd({ error: err instanceof Error ? err.message : String(err) });
+      setUpd({ error: err instanceof Error ? err.message : String(err) } as UpdateCheckResult);
     } finally {
       setUpdBusy(false);
     }
