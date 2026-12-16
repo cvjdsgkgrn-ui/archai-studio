@@ -100,6 +100,12 @@ export function ProjectsView() {
       ) : projects.data.length === 0 ? (
         <Card className="mt-4">
           <Empty>还没有项目。在上面输入名称开始。</Empty>
+          <ol className="mx-auto mt-2 max-w-md list-decimal space-y-1 pl-5 text-[12px] leading-relaxed text-muted">
+            <li>输入项目名，点「新建项目」</li>
+            <li>写任务书：设计任务 + 基地条件</li>
+            <li>依次走：案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 深化</li>
+          </ol>
+          <p className="mt-2 text-center text-[11px] text-faint">示例项目名：街角小剧场</p>
         </Card>
       ) : (
         <div className="mt-4 grid gap-2">
