@@ -12,7 +12,7 @@ const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
 
 const net = require('node:net');
 const path = require('node:path');
-const { appendFileSync, existsSync, mkdirSync, writeFileSync } = require('node:fs');
+const { appendFileSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } = require('node:fs');
 const { fork } = require('node:child_process');
 
 // 服务端与前端随包发在 Resources/ 下；开发时就在仓库根。
@@ -26,10 +26,17 @@ process.env.ARCHAI_HOST = '127.0.0.1';
 // 桌面版没有终端，console 输出等于扔掉 —— 所以落到数据目录里。
 const logDir = path.join(dataDir, 'logs');
 const logFile = path.join(logDir, 'desktop.log');
+const LOG_MAX = 2 * 1024 * 1024;
 function log(line) {
   const text = `${new Date().toISOString()} ${line}\n`;
   try {
     mkdirSync(logDir, { recursive: true });
+    try {
+      const st = statSync(logFile);
+      if (st.size > LOG_MAX) {
+        renameSync(logFile, logFile + '.1');
+      }
+    } catch { /* 日志还没生成或轮转失败都不能影响写入 */ }
     appendFileSync(logFile, text, 'utf8');
   } catch { /* 写不进去也不能影响启动 */ }
 }
