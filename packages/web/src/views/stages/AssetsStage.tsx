@@ -150,7 +150,10 @@ export function AssetsStage({ projectId }: { projectId: number }) {
                 ))}
               </ul>
             ) : (
-              <Empty>还没有登记素材。</Empty>
+              <>
+                <Empty>还没有登记素材。</Empty>
+                <p className="text-[11px] text-muted">素材是第 9 阶段：登记要复用的模型、图纸、参考。</p>
+              </>
             )}
           </Card>
 
@@ -177,7 +180,10 @@ export function AssetsStage({ projectId }: { projectId: number }) {
                 ))}
               </ul>
             ) : (
-              <Empty>还没有附件。</Empty>
+              <>
+                <Empty>还没有附件。</Empty>
+                <p className="text-[11px] text-muted">任务书附的图片 / PDF 会出现在这里。</p>
+              </>
             )}
           </Card>
         </>
