@@ -49,6 +49,9 @@ export function DebateStage({ projectId }: { projectId: number }) {
       ) : debates.data.length === 0 ? (
         <Card>
           <Empty>还没有辩论。</Empty>
+          <div className="px-4 pb-6 text-center text-[11px] text-muted">
+            在上面写一个想推进的方向，四个维度会同时给支持和反对；辩论是第 4 阶段，可跳过。
+          </div>
         </Card>
       ) : (
         debates.data.map((d) => {
