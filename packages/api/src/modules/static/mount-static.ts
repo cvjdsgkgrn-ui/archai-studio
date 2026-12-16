@@ -113,6 +113,12 @@ export function mountStatic(instance: FastifyInstance, root: string): void {
             )
             .header('Content-Length', String(buf.length))
             .header('X-Content-Type-Options', 'nosniff')
+            .header('X-Frame-Options', 'DENY')
+            .header('Referrer-Policy', 'no-referrer')
+            .header(
+              'Content-Security-Policy',
+              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            )
             // index.html 不缓存（换版本要立刻生效）；带 hash 的产物可长缓存
             .header(
               'Cache-Control',
