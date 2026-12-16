@@ -470,7 +470,11 @@ export function MassingStage({ projectId }: { projectId: number }) {
         <ErrorNote error={massings.error} />
       ) : massings.data.length === 0 ? (
         <Card>
-          <Empty>还没有体块。先有一版分区，再点上面的「生成体块」。</Empty>
+          <Empty>
+            还没有体块。先有一版分区，再点上面的「生成体块」。
+            <p className="mt-1 text-[11px] text-muted">上一阶段：分区（第 5 阶段）先生成一版。</p>
+            <p className="mt-1 text-[11px] text-muted">生成后可以改层数、层高与退台，导出 OBJ / DXF / IFC。</p>
+          </Empty>
         </Card>
       ) : (
         massings.data.map((m) => (
