@@ -37,6 +37,7 @@ export function StageNav({
 }) {
   const completed = countCompleted(STAGES.map((s) => done?.[s.key] ?? 'pending'));
   const percent = Math.round((completed / STAGES.length) * 100);
+  const nextStage = STAGES.find((s) => done?.[s.key] !== 'done');
 
   return (
     <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[232px] shrink-0 flex-col border-r border-line bg-surface sm:top-[60px] sm:h-[calc(100vh-60px)] lg:flex">
@@ -106,6 +107,16 @@ export function StageNav({
             style={{ width: `${percent}%` }}
           />
         </div>
+        {nextStage ? (
+          <a
+            href={projectPath(projectId, nextStage.key)}
+            className="mt-2 block truncate text-[10.5px] text-muted transition-colors hover:text-accent-strong"
+          >
+            下一步 · {nextStage.index}. {nextStage.label}
+          </a>
+        ) : (
+          <div className="mt-2 text-[10.5px] text-muted">全部阶段已完成</div>
+        )}
       </div>
     </aside>
   );
