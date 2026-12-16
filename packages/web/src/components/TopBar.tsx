@@ -20,7 +20,7 @@ export function TopBar({ route }: { route: Route }) {
     route.name === 'project'
       ? [
           { label: '项目', onClick: () => navigate({ name: 'projects' }) },
-          { label: project.data?.name ?? '读取中…' },
+          { label: project.data?.name ?? (project.error ? '未找到项目' : '读取中…') },
           ...(stage ? [{ label: stage.label }] : []),
         ]
       : route.name === 'settings'
