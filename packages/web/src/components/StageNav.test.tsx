@@ -79,4 +79,31 @@ describe('StageNav', () => {
     expect(STAGES.length).toBe(10);
     expect(stageLinks).toHaveLength(STAGES.length);
   });
+
+  it('进度区显示下一个未完成阶段（下一步 · 2. 任务书）', () => {
+    const done: Record<string, StageStatus> = { ...allDone(), brief: 'pending' };
+    render(
+      <StageNav
+        projectId={PROJECT_ID}
+        projectName={PROJECT_NAME}
+        current="brief"
+        done={done}
+      />,
+    );
+
+    expect(screen.getByText(/下一步 · 2\. 任务书/)).toBeInTheDocument();
+  });
+
+  it('全部阶段完成时进度区显示「全部阶段已完成」', () => {
+    render(
+      <StageNav
+        projectId={PROJECT_ID}
+        projectName={PROJECT_NAME}
+        current="brief"
+        done={allDone()}
+      />,
+    );
+
+    expect(screen.getByText(/全部阶段已完成/)).toBeInTheDocument();
+  });
 });
