@@ -1,0 +1,24 @@
+# PR 以前没有门禁，只靠打 tag 时运行的 build-installers；这里补上 PR / push 的统一 CI 检查。
+name: ci
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run typecheck:web
+      - run: npm run lint:arch
+      - run: npm run test
+      - run: npm run test:web
+      - run: npm run build
