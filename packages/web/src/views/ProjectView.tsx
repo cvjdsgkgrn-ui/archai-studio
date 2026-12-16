@@ -72,6 +72,7 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
     return (
       <main className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6">
         <ErrorNote error={project.error} />
+        <a href="#/" className="mt-4 inline-block text-[12px] text-accent hover:underline">← 返回项目列表</a>
       </main>
     );
   }
