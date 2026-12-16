@@ -437,7 +437,7 @@ export function DeepenStage({ projectId }: { projectId: number }) {
   const historyRead = historyQuery.data;
 
   return (
-    <div className="grid max-w-3xl gap-4">
+    <div className="grid min-w-0 max-w-3xl grid-cols-1 gap-4">
       {site.data ? <div className="text-[11px] text-muted">第 1 阶段 场地：{site.data.area} ㎡ · {site.data.boundary.length} 个顶点</div> : null}
       <Card>
         <CardHead title="深化" note="把分区与体块落成逐层可施工的构件尺寸" />
@@ -593,8 +593,8 @@ export function DeepenStage({ projectId }: { projectId: number }) {
 
       {deepen.error ? <ErrorNote error={deepen.error} /> : null}
 
-      <div className="grid gap-1">
-        <div className="flex items-center gap-2">
+      <div className="grid min-w-0 gap-1">
+        <div className="flex flex-wrap items-center gap-2">
           <a
             href={`/api/v1/projects/${projectId}/deepen/markdown${gridQuery}`}
             download
