@@ -422,7 +422,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
   };
 
   return (
-    <div className="grid max-w-5xl gap-4">
+    <div className="grid max-w-5xl min-w-0 gap-4 [&>*]:min-w-0">
       {site.data ? (
         <div>
           <div className="text-[11px] text-muted">
@@ -441,7 +441,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
       <Card>
         <CardHead title="生成体块" note="把分区抬成米制体块；不选分区就用最新一版" />
         <div className="flex items-end gap-2 p-4">
-          <div className="w-64">
+          <div className="w-full sm:w-64">
             <Label>来源分区</Label>
             <Select
               value={zoningId}
