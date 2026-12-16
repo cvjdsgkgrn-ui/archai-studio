@@ -31,6 +31,21 @@ export function SettingsView() {
   const [accountToken, setAccountToken] = useState('');
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const copyDiagnostics = () => {
+    const text = [
+      'ArchAI Studio 诊断信息',
+      `版本：${health.data?.version ?? '—'}`,
+      `已运行：${health.data ? `${Math.round(health.data.uptime / 60)} 分钟` : '—'}`,
+      `数据库：${health.data?.db ?? '—'}`,
+      `数据目录：${health.data?.dataDir ?? '—'}`,
+      `AI：${health.data?.ai.offline ? '离线模式' : '已配置'}`,
+    ].join('\n');
+    void navigator.clipboard.writeText(text).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
 
   useEffect(() => {
     if (settings.data && !form) setForm(settings.data);
@@ -108,6 +123,9 @@ export function SettingsView() {
               >
                 备份整库（zip）
               </a>
+              <Button variant="secondary" size="sm" onClick={copyDiagnostics}>
+                {copied ? '已复制' : '复制诊断信息'}
+              </Button>
               <span className="text-[10.5px] text-neutral-400">不含 API Key；数据目录即上方的真实路径</span>
             </div>
           </div>
