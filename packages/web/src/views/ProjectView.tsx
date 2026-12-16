@@ -5,7 +5,7 @@ import { PageHead } from '../components/PageHead.js';
 import { StageNav } from '../components/StageNav.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { useOverview, useProject } from '../lib/queries.js';
-import { navigate, rememberStage } from '../lib/router.js';
+import { navigate, projectPath, rememberStage } from '../lib/router.js';
 import { BriefStage } from './stages/BriefStage.js';
 import { CasesStage } from './stages/CasesStage.js';
 import { DebateStage } from './stages/DebateStage.js';
@@ -63,6 +63,9 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
   }, [projectId, stage]);
 
   const known = STAGES.find((s) => s.key === stage);
+  const idx = STAGES.findIndex((s) => s.key === stage);
+  const prev = STAGES[idx - 1];
+  const next = STAGES[idx + 1];
   const StageBody = STAGE_VIEWS[stage];
 
   if (project.error) {
@@ -105,6 +108,26 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
             <StageBody projectId={projectId} />
           ) : (
             <ErrorNote error={new Error(`阶段「${stage}」还没有界面`)} />
+          )}
+          {known && (
+            <nav
+              aria-label="阶段导航"
+              className="mt-6 flex items-center justify-between gap-4 border-t border-line pt-4 text-[13px]"
+            >
+              {prev ? (
+                <a href={projectPath(projectId, prev.key)} className="text-ink hover:text-accent-strong">
+                  ← 上一阶段 · {prev.label}
+                </a>
+              ) : null}
+              {next ? (
+                <a
+                  href={projectPath(projectId, next.key)}
+                  className="ml-auto text-ink hover:text-accent-strong"
+                >
+                  下一阶段 · {next.label} →
+                </a>
+              ) : null}
+            </nav>
           )}
         </div>
       </main>
