@@ -30,6 +30,9 @@ export function StyleStage({ projectId }: { projectId: number }) {
       ) : styles.data.length === 0 ? (
         <Card>
           <Empty>还没有评估。</Empty>
+          <p className="px-4 pb-4 text-[11px] text-muted">
+            点上面的「评估风格」：六维语义打分 + 依据；分数只表示倾向，不是贴标签。
+          </p>
         </Card>
       ) : (
         styles.data.map((s) => (
