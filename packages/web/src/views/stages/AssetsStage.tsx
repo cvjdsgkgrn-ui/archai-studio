@@ -54,7 +54,7 @@ export function AssetsStage({ projectId }: { projectId: number }) {
           <div className="flex gap-2">
             <div className="flex-1">
               <Label>名称</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
+              <Input aria-label="素材名称" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
             </div>
             <div className="w-36">
               <Label>类型</Label>
@@ -68,16 +68,16 @@ export function AssetsStage({ projectId }: { projectId: number }) {
           <div className="grid gap-2 sm:grid-cols-2">
             <div>
               <Label hint="可选">本地路径</Label>
-              <Input value={path} onChange={(e) => setPath(e.target.value)} />
+              <Input aria-label="本地路径" value={path} onChange={(e) => setPath(e.target.value)} />
             </div>
             <div>
               <Label hint="可选">链接</Label>
-              <Input value={url} onChange={(e) => setUrl(e.target.value)} />
+              <Input aria-label="链接" value={url} onChange={(e) => setUrl(e.target.value)} />
             </div>
           </div>
           <div>
             <Label hint="可选">备注</Label>
-            <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+            <Textarea aria-label="备注" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
           <div>
             <Button variant="primary" onClick={submit} disabled={!name.trim() || create.isPending}>
@@ -93,6 +93,7 @@ export function AssetsStage({ projectId }: { projectId: number }) {
         <div className="grid gap-2 p-4">
           <input
             type="file"
+            aria-label="选择附件文件"
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) upload.mutate(file);
