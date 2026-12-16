@@ -763,6 +763,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
               <Input
                 id="site-north"
                 type="number"
+                aria-label="北向角（度）"
                 min="0"
                 max="360"
                 step="1"
@@ -881,6 +882,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
                       : '导入底图 PNG / JPG / WebP / DXF / PDF'}
               <input
                 type="file"
+                aria-label="导入底图文件"
                 accept="image/png,image/jpeg,image/webp,.dxf,application/dxf,application/octet-stream,.pdf,application/pdf"
                 className="sr-only"
                 disabled={
