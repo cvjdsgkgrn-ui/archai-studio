@@ -32,6 +32,20 @@ export function SettingsView() {
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [upd, setUpd] = useState<any>(null);
+  const [updBusy, setUpdBusy] = useState(false);
+
+  const checkUpdate = async () => {
+    setUpdBusy(true);
+    try {
+      const r = await fetch('/api/v1/update/check').then((x) => x.json());
+      setUpd(r);
+    } catch (err) {
+      setUpd({ error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setUpdBusy(false);
+    }
+  };
 
   const copyDiagnostics = () => {
     const text = [
@@ -280,6 +294,38 @@ export function SettingsView() {
               />
               显示网格
             </label>
+          </div>
+        </Card>
+
+        <Card>
+          <CardHead title="应用内更新" note="只检查，不自动安装" />
+          <div className="grid gap-3 p-4">
+            <div>
+              <Button variant="secondary" size="sm" onClick={checkUpdate} disabled={updBusy}>
+                {updBusy ? '检查中…' : '检查更新'}
+              </Button>
+            </div>
+            {upd ? (
+              upd.error ? (
+                <p className="text-xs text-neutral-600">查不到更新：{upd.error}</p>
+              ) : upd.hasUpdate ? (
+                <div className="grid gap-2 text-xs text-neutral-600">
+                  <div>
+                    新版本 {upd.latest}（当前 {upd.current}）{' '}
+                    <a href={upd.url} target="_blank" rel="noreferrer" className="text-accent underline">
+                      去下载 →
+                    </a>
+                  </div>
+                  {upd.notes ? (
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-[8px] bg-neutral-50 p-2 text-[11px] text-neutral-600">
+                      {String(upd.notes).slice(0, 800)}
+                    </pre>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-xs text-neutral-600">已是最新版本（{upd.current}）</p>
+              )
+            ) : null}
           </div>
         </Card>
 
