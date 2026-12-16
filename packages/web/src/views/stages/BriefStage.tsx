@@ -39,6 +39,7 @@ export function BriefStage({ projectId }: { projectId: number }) {
         <CardHead title="项目名称" note="不超过 80 字" />
         <div className="p-4">
           <Input
+            aria-label="项目名称"
             value={name}
             maxLength={80}
             onChange={(e) => {
