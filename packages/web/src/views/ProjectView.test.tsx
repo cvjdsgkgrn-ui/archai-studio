@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import type { Project } from '../lib/types.js';
 import { ProjectView } from './ProjectView.js';
 
@@ -86,5 +86,18 @@ describe('ProjectView 的阶段选择', () => {
     const availability = (alert.textContent ?? '').split('可用：')[1] ?? '';
     expect(availability.startsWith('site')).toBe(true);
     expect(screen.queryByText(/^stage-/)).not.toBeInTheDocument();
+  });
+
+  it('阶段导航给出上一阶段与下一阶段链接，首阶段没有上一阶段', () => {
+    const first = render(<ProjectView projectId={1} stage="brief" />);
+    const briefNav = screen.getByRole('navigation', { name: '阶段导航' });
+    expect(within(briefNav).getByRole('link', { name: '← 上一阶段 · 场地' })).toBeInTheDocument();
+    expect(within(briefNav).getByRole('link', { name: '下一阶段 · 案例 →' })).toBeInTheDocument();
+    first.unmount();
+
+    render(<ProjectView projectId={1} stage="site" />);
+    const siteNav = screen.getByRole('navigation', { name: '阶段导航' });
+    expect(within(siteNav).queryByRole('link', { name: /上一阶段/ })).not.toBeInTheDocument();
+    expect(within(siteNav).getByRole('link', { name: '下一阶段 · 任务书 →' })).toBeInTheDocument();
   });
 });
