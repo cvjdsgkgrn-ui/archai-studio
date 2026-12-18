@@ -78,18 +78,31 @@ fn free_port() -> Result<u16, String> {
     Ok(port)
 }
 
+fn strip_win_verbatim(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(s) = p.to_str() {
+        if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{stripped}"));
+        }
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    p
+}
+
 fn resolve_data_dir(app: &tauri::App) -> Result<PathBuf, String> {
     if let Ok(explicit) = env::var("ARCHAI_DATA_DIR") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed));
+            return Ok(strip_win_verbatim(PathBuf::from(trimmed)));
         }
     }
     let base = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("读取系统应用数据目录失败：{e}"))?;
-    Ok(base.join("data"))
+    Ok(strip_win_verbatim(base.join("data")))
 }
 
 fn has_runtime_files(dir: &Path) -> bool {
@@ -102,6 +115,7 @@ fn has_runtime_files(dir: &Path) -> bool {
 
 fn resolve_resources_root(app: &tauri::App) -> Result<PathBuf, String> {
     if let Ok(res_dir) = app.path().resource_dir() {
+        let res_dir = strip_win_verbatim(res_dir);
         let bundled = res_dir.join("resources");
         if has_runtime_files(&bundled) {
             return Ok(bundled);
@@ -110,7 +124,7 @@ fn resolve_resources_root(app: &tauri::App) -> Result<PathBuf, String> {
             return Ok(res_dir);
         }
     }
-    let dev_res = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+    let dev_res = strip_win_verbatim(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"));
     if has_runtime_files(&dev_res) {
         return Ok(dev_res);
     }
@@ -208,14 +222,25 @@ fn spawn_api(
     Ok((child, port))
 }
 
+fn log_tail(log_file: &Path, lines: usize) -> String {
+    let Ok(text) = fs::read_to_string(log_file) else {
+        return String::new();
+    };
+    let all: Vec<&str> = text.lines().collect();
+    let start = all.len().saturating_sub(lines);
+    all[start..].join("\n")
+}
+
 fn wait_healthy(port: u16, child: &mut Child, log_file: &Path) -> Result<(), String> {
     let deadline = Instant::now() + HEALTH_TIMEOUT;
     let mut last_err = String::new();
     while Instant::now() < deadline {
         match child.try_wait() {
             Ok(Some(status)) => {
+                thread::sleep(Duration::from_millis(120));
+                let tail = log_tail(log_file, 25);
                 return Err(format!(
-                    "后端进程已提前退出（status={status}）\n日志：{}",
+                    "后端进程已提前退出（status={status}）\n日志：{}\n{tail}",
                     log_file.display()
                 ));
             }

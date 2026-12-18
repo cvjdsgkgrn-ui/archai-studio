@@ -5,8 +5,8 @@
   "notes": "v1.2.0：Tauri v2 轻量桌面版（macOS + Windows x64/arm64）、Agent 主工作台与全十阶段 23 工具流式闭环、多轮会话持久化（SQLite v6）、邮箱验证码登录/激活码兑换/游客模式、全局命令面板 (⌘K)、快捷键面板 (?)、方案模板与项目克隆、米黄纸面主题恢复与实时画布密度调节。",
   "mac": {
     "name": "ArchAI Studio-1.2.0-arm64.dmg",
-    "size": 51215363,
-    "sha256": "7d90155bb8704ab6762871a940d67af0bbf0d1c3cfd4e3f7cd95b5d7283d48bc",
+    "size": 51212014,
+    "sha256": "692f7c676fae2f35009b8ea1f9880704de6b87ee18b62cd883848edc5a3abe24",
     "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.2.0-arm64.dmg",
     "arch": "arm64"
   },

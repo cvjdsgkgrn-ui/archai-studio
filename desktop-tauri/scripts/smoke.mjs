@@ -51,6 +51,13 @@ try {
   if (!text.startsWith('ok ')) {
     process.exitCode = 1;
   }
+} catch (err) {
+  const desktopLog = path.join(dataDir, 'logs', 'desktop.log');
+  if (existsSync(desktopLog)) {
+    console.error('--- desktop.log ---');
+    console.error(readFileSync(desktopLog, 'utf8'));
+  }
+  throw err;
 } finally {
   rmSync(dataDir, { recursive: true, force: true });
 }
