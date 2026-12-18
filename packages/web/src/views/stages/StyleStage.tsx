@@ -1,6 +1,7 @@
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
 import { Callout } from '../../components/Callout.js';
+import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { useCreateStyle, useDeleteStyle, useStyles } from '../../lib/queries.js';
 
@@ -9,6 +10,7 @@ export function StyleStage({ projectId }: { projectId: number }) {
   const styles = useStyles(projectId);
   const create = useCreateStyle(projectId);
   const remove = useDeleteStyle(projectId);
+  const { askConfirm, dialog } = useConfirmDialog();
 
   return (
     <div className="grid max-w-3xl gap-4">
@@ -68,8 +70,13 @@ export function StyleStage({ projectId }: { projectId: number }) {
                   <Button
                     size="sm"
                     variant="danger"
-                    onClick={() => {
-                      if (confirm('删除这条评估？')) remove.mutate(s.id);
+                    onClick={async () => {
+                      const ok = await askConfirm({
+                        title: '删除风格评估',
+                        message: '删除这条评估？',
+                        confirmLabel: '删除',
+                      });
+                      if (ok) remove.mutate(s.id);
                     }}
                   >
                     删除
@@ -86,7 +93,7 @@ export function StyleStage({ projectId }: { projectId: number }) {
                       <span className="w-20 shrink-0 text-neutral-600">{d.label}</span>
                       <div className="h-2 flex-1 overflow-hidden rounded-full bg-neutral-100">
                         <div
-                          className="h-full rounded-full bg-neutral-700"
+                          className="h-full rounded-full bg-accent"
                           style={{ width: `${Math.round((d.score / max) * 100)}%` }}
                         />
                       </div>
@@ -103,6 +110,7 @@ export function StyleStage({ projectId }: { projectId: number }) {
         ))
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
+      {dialog}
     </div>
   );
 }

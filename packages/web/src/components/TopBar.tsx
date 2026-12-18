@@ -1,18 +1,45 @@
+import { useEffect, useRef, useState } from 'react';
 import { STAGES } from '@archai/core';
-import { useHealth, useProject } from '../lib/queries.js';
+import { useAuthSession, useHealth, useProject } from '../lib/queries.js';
 import { navigate, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
+import { useWorkspaceUi } from './Notifications.js';
 
 /**
- * 顶栏：面包屑 + 服务状态。
- *
- * 导航入口已经收进左侧轨道，顶栏不再重复放「项目 / Agent / 设置」三个按钮，
- * 只回答两个问题：我在哪、服务连上没有。
+ * 顶栏：面包屑 + 全局搜索(⌘K) + 通知中心 + 账户入口 + 服务状态。
  */
 export function TopBar({ route }: { route: Route }) {
   const health = useHealth();
-  // 只有项目路由需要项目名。与 ProjectView 共用同一条 query，不会多发一次请求。
+  const session = useAuthSession();
   const project = useProject(route.name === 'project' ? route.projectId : null);
+  const {
+    notifications,
+    unread,
+    markAllRead,
+    clearNotifications,
+    openAuth,
+    setPaletteOpen,
+    setShortcutsOpen,
+  } = useWorkspaceUi();
+
+  const [bellOpen, setBellOpen] = useState(false);
+  const bellRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!bellOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!bellRef.current?.contains(e.target as Node)) setBellOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBellOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [bellOpen]);
 
   const stage = route.name === 'project' ? STAGES.find((s) => s.key === route.stage) : undefined;
 
@@ -37,13 +64,12 @@ export function TopBar({ route }: { route: Route }) {
         ? { text: '离线模式', dot: 'bg-warning', tone: 'text-warning' }
         : { text: '本地服务已连接', dot: 'bg-success', tone: 'text-muted' };
 
+  const auth = session.data;
+
   return (
     <header
-      // 桌面壳把标题栏隐藏了：顶栏自己当拖拽区，否则窗口挪不动。
-      // 子元素（面包屑按钮、状态胶囊）需要 app-region: no-drag 才能点。
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-      className={`sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-surface/92 px-4 backdrop-blur sm:px-6 ${
-        // hiddenInset 下红绿灯占住左上角，顶栏要整体下移，不然面包屑会被压住。
+      className={`sticky top-0 z-20 flex items-center gap-2.5 border-b border-line bg-surface/92 px-4 backdrop-blur sm:px-6 ${
         hasInsetTitleBar ? 'h-[52px] pt-4' : 'h-14 sm:h-[60px]'
       }`}
     >
@@ -66,10 +92,111 @@ export function TopBar({ route }: { route: Route }) {
         ))}
       </nav>
 
+      <div data-tauri-drag-region className="min-w-4 flex-1 self-stretch" />
+
       <div
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className="ml-auto flex shrink-0 items-center gap-2"
+        className="flex shrink-0 items-center gap-1.5"
       >
+        {/* 全局命令面板入口 */}
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          aria-label="打开命令面板"
+          title="命令面板与全局搜索 (⌘K)"
+          className="hidden h-7 items-center gap-2 rounded-full border border-line bg-surface px-2.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-ink md:inline-flex"
+        >
+          <span>搜索项目 / 阶段</span>
+          <kbd className="rounded bg-surface-2 px-1 text-[9.5px] text-faint">⌘K</kbd>
+        </button>
+
+        {/* 快捷键帮助 */}
+        <button
+          type="button"
+          onClick={() => setShortcutsOpen(true)}
+          aria-label="快捷键说明"
+          title="键盘快捷键 (?)"
+          className="hidden h-7 w-7 place-items-center rounded-full border border-line bg-surface text-[11px] font-medium text-muted hover:border-line-strong hover:text-ink sm:grid"
+        >
+          ?
+        </button>
+
+        {/* 通知中心 */}
+        <div ref={bellRef} className="relative">
+          <button
+            type="button"
+            aria-label="通知中心"
+            title="操作动态与通知"
+            onClick={() => {
+              const next = !bellOpen;
+              setBellOpen(next);
+              if (next) markAllRead();
+            }}
+            className="relative grid h-7 w-7 place-items-center rounded-full border border-line bg-surface text-[11px] text-muted hover:border-line-strong hover:text-ink"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M15 17H9m9-5a6 6 0 1 0-12 0c0 3.5-1.5 5-1.5 5h15S18 15.5 18 12Z"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            {unread > 0 ? (
+              <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-danger" />
+            ) : null}
+          </button>
+
+          {bellOpen ? (
+            <div className="absolute right-0 top-9 z-30 w-72 rounded-xl border border-line bg-surface p-3 text-ink shadow-float">
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span>工作台动态</span>
+                {notifications.length ? (
+                  <button
+                    type="button"
+                    onClick={clearNotifications}
+                    className="text-[10.5px] font-normal text-muted hover:text-ink"
+                  >
+                    清空
+                  </button>
+                ) : null}
+              </div>
+              <div className="mt-2 max-h-60 overflow-auto">
+                {notifications.length ? (
+                  <ul className="divide-y divide-line">
+                    {notifications.map((n) => (
+                      <li key={n.id} className="py-2 text-[11.5px]">
+                        <div className="font-medium text-ink">{n.title}</div>
+                        {n.detail ? <div className="mt-0.5 text-[10.5px] text-muted">{n.detail}</div> : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="py-6 text-center text-[11px] text-faint">暂无最近动态</p>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* 账号状态胶囊 */}
+        <button
+          type="button"
+          onClick={() => openAuth(auth?.loggedIn ? 'profile' : 'login')}
+          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[10.5px] text-ink transition-colors hover:border-accent"
+          title={auth?.loggedIn ? `已登录 ${auth.email || auth.displayName}` : '登录账号或切换游客'}
+        >
+          <span className="grid h-4 w-4 place-items-center rounded-full bg-accent text-[8.5px] font-bold text-surface">
+            {auth?.avatarText || 'GA'}
+          </span>
+          <span className="max-w-20 truncate">{auth?.loggedIn ? auth.displayName : '登录 / 游客'}</span>
+          {auth?.wallet ? (
+            <span className="hidden text-muted sm:inline">· {auth.wallet.balance}</span>
+          ) : null}
+        </button>
+
+        {/* AI 服务状态胶囊 */}
         <span
           className={`inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[10.5px] ${status.tone}`}
           title={health.error ? String(health.error instanceof Error ? health.error.message : health.error) : status.text}

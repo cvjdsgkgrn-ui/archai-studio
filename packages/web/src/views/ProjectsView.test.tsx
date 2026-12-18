@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   useCreateProject: vi.fn(),
   useDeleteProject: vi.fn(),
   useUpdateProject: vi.fn(),
+  useDuplicateProject: vi.fn(),
 }));
 
 vi.mock('../lib/queries.js', () => ({
@@ -17,6 +18,7 @@ vi.mock('../lib/queries.js', () => ({
   useCreateProject: mocks.useCreateProject,
   useDeleteProject: mocks.useDeleteProject,
   useUpdateProject: mocks.useUpdateProject,
+  useDuplicateProject: mocks.useDuplicateProject,
 }));
 
 function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'name'>): Project {
@@ -40,6 +42,7 @@ beforeEach(() => {
   mocks.useCreateProject.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
   mocks.useDeleteProject.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
   mocks.useUpdateProject.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
+  mocks.useDuplicateProject.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
 });
 
 describe('ProjectsView', () => {

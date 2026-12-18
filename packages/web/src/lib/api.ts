@@ -38,7 +38,7 @@ export async function fetchSiteLayerAsset<T>(
     );
   } catch (err) {
     if ((err as Error).name === 'AbortError') throw err;
-    throw new ApiError('连不上本地服务：确认 npm run start:next 正在运行，然后刷新页面', 0, 'offline');
+    throw new ApiError(OFFLINE_HINT, 0, 'offline');
   }
 
   if (res.status === 304 && cached) return cached.asset as T;
@@ -64,7 +64,7 @@ export class ApiError extends Error {
 }
 
 /** 断网时的提示：说清「该做什么」，而不是一句「请求失败」。 */
-const OFFLINE_HINT = '连不上本地服务：确认 npm run start:next 正在运行，然后刷新页面';
+const OFFLINE_HINT = '连不上本地服务：确认本地服务（npm start / 桌面端）正在运行，然后刷新页面';
 
 async function request<T>(
   path: string,
@@ -94,6 +94,8 @@ async function request<T>(
   return data as T;
 }
 
+import type { AgentStreamEvent } from './types.js';
+
 export const api = {
   get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
   post: <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body }),
@@ -101,6 +103,76 @@ export const api = {
   put: <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'PUT', body }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 };
+
+/** SSE 流式运行 Agent：逐步回调 start / step / done / error，支持 AbortSignal 随时取消。 */
+export async function streamAgent(
+  input: {
+    projectId: number | null;
+    sessionId?: number | null;
+    question: string;
+    allowWrite?: boolean;
+    allowOfflineTools?: boolean;
+    stage?: string;
+    history?: { role: 'user' | 'assistant'; content: string }[];
+  },
+  onEvent: (event: AgentStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/agent/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      signal,
+    });
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    throw new ApiError(OFFLINE_HINT, 0, 'offline');
+  }
+
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
+    throw new ApiError(data?.error || `请求失败（${res.status}）`, res.status, data?.code);
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) throw new ApiError('浏览器不支持流式读取响应', 500, 'no_stream');
+
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const dispatchFrame = (frame: string) => {
+    const lines = frame.split(/\r?\n/);
+    let dataLine = '';
+    for (const line of lines) {
+      if (line.startsWith('data:')) {
+        dataLine += line.slice(5).trim();
+      }
+    }
+    if (!dataLine) return;
+    try {
+      const parsed = JSON.parse(dataLine) as AgentStreamEvent;
+      onEvent(parsed);
+    } catch {
+      /* 忽略格式不完整帧 */
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx = buffer.indexOf('\n\n');
+    while (idx >= 0) {
+      const frame = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      if (frame.trim()) dispatchFrame(frame);
+      idx = buffer.indexOf('\n\n');
+    }
+  }
+  if (buffer.trim()) dispatchFrame(buffer);
+}
 
 /** 供 <a download> 与 <img src> 用的同源地址。不经过 fetch，浏览器直接取。 */
 export const fileUrl = {

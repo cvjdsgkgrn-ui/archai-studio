@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
+import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Select, Textarea } from '../../components/Field.js';
 import { download } from '../../lib/api.js';
@@ -13,6 +14,8 @@ export function ChainStage({ projectId }: { projectId: number }) {
   const project = useProject(projectId);
   const append = useAppendChain(projectId);
   const remove = useDeleteChain(projectId);
+  const { askConfirm, dialog } = useConfirmDialog();
+  const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const [kind, setKind] = useState('note');
   const [title, setTitle] = useState('');
@@ -139,7 +142,7 @@ export function ChainStage({ projectId }: { projectId: number }) {
                     <p className="mt-0.5 whitespace-pre-wrap text-xs leading-relaxed text-neutral-500">{e.body}</p>
                   ) : null}
                 </div>
-                <span className="shrink-0 text-[10px] text-neutral-300">
+                <span className="shrink-0 text-[10px] text-faint">
                   {new Date(e.created_at).toLocaleString('zh-CN')}
                 </span>
                 <Button
@@ -149,18 +152,28 @@ export function ChainStage({ projectId }: { projectId: number }) {
                     const text = [e.title, e.body].filter(Boolean).join('\n');
                     try {
                       await navigator.clipboard.writeText(text);
+                      setCopiedId(e.id);
+                      setTimeout(() => setCopiedId((cur) => (cur === e.id ? null : cur)), 1500);
                     } catch {
                       // 剪贴板不可用（无权限或非安全上下文）时静默失败
                     }
                   }}
                   title="复制记录"
                 >
-                  复制
+                  {copiedId === e.id ? '已复制' : '复制'}
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => remove.mutate(e.id)}
+                  onClick={async () => {
+                    const ok = await askConfirm({
+                      title: '删除思维链记录',
+                      message: `删除「${e.title}」？删后不可恢复。`,
+                      confirmLabel: '删除',
+                      tone: 'danger',
+                    });
+                    if (ok) remove.mutate(e.id);
+                  }}
                   disabled={remove.isPending}
                   title="删除这条记录"
                 >
@@ -172,6 +185,7 @@ export function ChainStage({ projectId }: { projectId: number }) {
         </Card>
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
+      {dialog}
     </div>
   );
 }

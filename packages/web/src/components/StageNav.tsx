@@ -61,10 +61,17 @@ export function StageNav({
             </span>
           </span>
         </div>
+        <a
+          href={`#/agent/${projectId}`}
+          className="mt-2.5 flex items-center justify-between rounded-[8px] border border-accent/30 bg-accent-soft/70 px-3 py-1.5 text-[11.5px] font-semibold text-accent-strong transition-colors hover:bg-accent hover:text-surface"
+        >
+          <span>✦ 返回 Agent 主工作台</span>
+          <span>→</span>
+        </a>
       </div>
 
       <nav aria-label="设计阶段" className="flex-1 overflow-auto px-2.5 py-[18px]">
-        <div className="eyebrow px-2">设计流程</div>
+        <div className="eyebrow px-2">附属 10 阶段流程</div>
         <div className="mt-2.5 grid gap-1">
           {STAGES.map((stage) => {
             const active = stage.key === current;

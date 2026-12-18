@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
 import { Callout } from '../../components/Callout.js';
+import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Textarea } from '../../components/Field.js';
 import { useCases, useCreateCase, useDeleteCase, useClassifyCase, useMeta } from '../../lib/queries.js';
@@ -13,6 +14,7 @@ export function CasesStage({ projectId }: { projectId: number }) {
   const create = useCreateCase(projectId);
   const remove = useDeleteCase(projectId);
   const classify = useClassifyCase(projectId);
+  const { askConfirm, dialog } = useConfirmDialog();
 
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
@@ -135,8 +137,13 @@ export function CasesStage({ projectId }: { projectId: number }) {
                   <Button
                     size="sm"
                     variant="danger"
-                    onClick={() => {
-                      if (confirm(`删除案例「${c.title}」？`)) remove.mutate(c.id);
+                    onClick={async () => {
+                      const ok = await askConfirm({
+                        title: '删除案例',
+                        message: `删除案例「${c.title}」？`,
+                        confirmLabel: '删除',
+                      });
+                      if (ok) remove.mutate(c.id);
                     }}
                     disabled={remove.isPending}
                   >
@@ -150,6 +157,7 @@ export function CasesStage({ projectId }: { projectId: number }) {
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
       {classify.error ? <ErrorNote error={classify.error} /> : null}
+      {dialog}
     </div>
   );
 }

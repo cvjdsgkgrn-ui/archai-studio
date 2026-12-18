@@ -41,7 +41,10 @@ export function configureAppBeforeInit(
   // 这里只放大附件上传；site PATCH 在资产化迁移后只传元数据，走普通 jsonLimit。
   fastify.addHook('onRoute', (route) => {
     const methods = Array.isArray(route.method) ? route.method : [route.method];
-    const isUpload = methods.includes('POST') && /\/projects\/:id\/attachments\/?$/.test(route.url);
+    const isUpload =
+      methods.includes('POST') &&
+      (/\/projects\/:id\/attachments\/?$/.test(route.url) ||
+        /\/backup\/(?:check|restore)\/?$/.test(route.url));
     route.bodyLimit = isUpload
       ? Math.max(jsonLimit, Math.ceil((uploadLimit * 4) / 3) + 1024 * 1024)
       : jsonLimit;

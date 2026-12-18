@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
 import { Callout } from '../../components/Callout.js';
+import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Label, Select } from '../../components/Field.js';
 import {
@@ -392,6 +393,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
   const remove = useDeleteMassing(projectId);
   const [zoningId, setZoningId] = useState<string>('');
   const [openId, setOpenId] = useState<number | null>(null);
+  const { askConfirm, dialog } = useConfirmDialog();
 
   // 列表按最新一版在前，故第一项即最新版；只做只读比对，不触发额外请求。
   const latestMassing = massings.data?.[0] ?? null;
@@ -492,8 +494,13 @@ export function MassingStage({ projectId }: { projectId: number }) {
                   <Button
                     size="sm"
                     variant="danger"
-                    onClick={() => {
-                      if (confirm(`删除体块「${m.name}」？`)) remove.mutate(m.id);
+                    onClick={async () => {
+                      const ok = await askConfirm({
+                        title: '删除体块',
+                        message: `删除体块「${m.name}」？`,
+                        confirmLabel: '删除',
+                      });
+                      if (ok) remove.mutate(m.id);
                     }}
                   >
                     删除
@@ -535,6 +542,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
         ))
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
+      {dialog}
     </div>
   );
 }

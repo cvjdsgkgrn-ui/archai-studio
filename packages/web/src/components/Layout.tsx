@@ -1,37 +1,38 @@
 import type { ReactNode } from 'react';
+import { AgentDrawer } from './AgentDrawer.js';
 import { AppRail } from './AppRail.js';
 import { MemoDrawer } from './MemoDrawer.js';
 import { TopBar } from './TopBar.js';
-import { useMeta } from '../lib/queries.js';
+import { useMeta, useSettings } from '../lib/queries.js';
 import type { Route } from '../lib/router.js';
 
 /**
  * 应用骨架：左侧主导航轨 + 主列（顶栏 + 内容）。
  *
- * 为什么把导航轨和顶栏分开：
- *   - 轨道回答「去哪个大区域」，全局稳定；
- *   - 顶栏回答「我在哪个项目、哪个阶段」，跟着路由变；
- *   - 项目内的八阶段再放进项目侧栏，避免三层导航挤在一起。
+ * 读取设置里的 showGrid 与 density，保证界面开关真实生效。
  */
 export function Layout({ route, children }: { route: Route; children: ReactNode }) {
-  // 阶段定义只从 /meta 来：前端不内置一份，后端改了这里立刻跟着变。
   const meta = useMeta();
+  const settings = useSettings();
 
-  // 备忘录跟着项目走：项目页与带项目的 Agent 页共用同一份，其他路由不渲染。
-  // Layout 已经从 App 拿到当前 route，直接取 projectId，不必再订阅一次 hashchange。
   const projectId =
     route.name === 'project' || route.name === 'agent' ? route.projectId : null;
+  const showGrid = settings.data?.ui?.showGrid !== false;
+  const density = settings.data?.ui?.density === 'compact' ? 'compact' : 'comfortable';
 
   return (
-    // 网格画在这一层而不是 body：Layout 的 bg-canvas 会盖住 body 的背景图。
-    // 24px 细格，透明度压到几乎看不见，只在空白处显形（纸面感来自它，不是纯色）。
     <div
+      data-density={density}
       className="flex min-h-screen bg-canvas text-ink"
-      style={{
-        backgroundImage:
-          'linear-gradient(to right, rgba(28,27,24,0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(28,27,24,0.045) 1px, transparent 1px)',
-        backgroundSize: '24px 24px',
-      }}
+      style={
+        showGrid
+          ? {
+              backgroundImage:
+                'linear-gradient(to right, rgba(28,27,24,0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(28,27,24,0.045) 1px, transparent 1px)',
+              backgroundSize: '24px 24px',
+            }
+          : undefined
+      }
     >
       <AppRail route={route} />
       <div className="flex min-w-0 flex-1 flex-col">
@@ -46,7 +47,9 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
           </div>
         ) : null}
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-        {/* key 按项目重建：切项目时连草稿和在途请求的回写一起丢掉，避免串项目。 */}
+        {route.name === 'project' ? (
+          <AgentDrawer key={`agent-${projectId ?? 'none'}`} projectId={projectId} stage={route.stage} />
+        ) : null}
         <MemoDrawer key={projectId ?? 'none'} projectId={projectId} />
       </div>
     </div>

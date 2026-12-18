@@ -12,6 +12,18 @@ vi.mock('../lib/queries.js', () => ({
     isPending: false,
     error: null,
   }),
+  useAuthSession: () => ({
+    data: {
+      mode: 'guest',
+      loggedIn: false,
+      displayName: '本地用户',
+      avatarText: 'GA',
+      plan: '',
+      email: '',
+      wallet: null,
+    },
+  }),
+  useLogoutAuth: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock('../lib/router.js', () => ({

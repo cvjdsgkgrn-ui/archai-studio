@@ -2,14 +2,27 @@
 //
 // 三条硬约束：
 //   1. **闸门是唯一入口**：任何工具都要先过 gateToolCall，没有旁路
-//   2. **compute 档绝不写库**：算完就返回，落库是 save_* 的事
+//   2. **compute 档绝不写库**：算完就返回，落库是 save_* / append_* 的事
 //   3. **数字只来自工具**：每个返回值都是确定性算法的输出，不夹带模型生成的数
 import { Inject, Injectable } from '@nestjs/common';
-import { gateToolCall, type ToolDefinition } from '@archai/core';
+import {
+  boundsOfPoints,
+  gateToolCall,
+  offlineSuggestion,
+  parseSite,
+  scoreStyle,
+  STAGES,
+  type StyleCase,
+  type ToolDefinition,
+} from '@archai/core';
 import { ProjectRepository } from '../project/project.repository.js';
 import { ZoningService } from '../zoning/zoning.service.js';
 import { MassingService } from '../massing/massing.service.js';
 import { ChainService } from '../project/chain.service.js';
+import type { SiteService } from '../site/site.service.js';
+import type { CaseService } from '../case/case.service.js';
+import type { DebateService } from '../debate/debate.service.js';
+import type { MemoService } from '../memo/memo.service.js';
 import { PROJECT_REPO } from '../project/project.tokens.js';
 import { ZONING_SVC } from '../zoning/zoning.tokens.js';
 import { MASSING_SVC } from '../massing/massing.tokens.js';
@@ -21,6 +34,13 @@ export interface ToolRunResult {
   result: unknown;
 }
 
+export interface AgentToolExtras {
+  sites?: SiteService;
+  cases?: CaseService;
+  debates?: DebateService;
+  memos?: MemoService;
+}
+
 @Injectable()
 export class AgentToolExecutor {
   constructor(
@@ -28,6 +48,7 @@ export class AgentToolExecutor {
     @Inject(ZONING_SVC) private readonly zoning: ZoningService,
     @Inject(MASSING_SVC) private readonly massing: MassingService,
     @Inject(CHAIN_SVC) private readonly chain: ChainService,
+    private readonly extras: AgentToolExtras = {},
   ) {}
 
   /** 执行一次工具调用。闸门拒绝也走同一条返回路径，前端只需处理 ok!==true。 */
@@ -67,13 +88,112 @@ export class AgentToolExecutor {
           counts,
         };
       }
+      case 'get_site': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.sites) return { error: '当前实例未挂载场地服务' };
+        const s = this.extras.sites.get(pid);
+        const bounds = boundsOfPoints(s.boundary ?? []);
+        return {
+          name: s.name,
+          revision: s.revision,
+          vertices: s.boundary.length,
+          holes: s.holes.length,
+          layers: s.layers.length,
+          northAngle: s.north_angle,
+          area: s.area,
+          perimeter: s.perimeter,
+          bounds: bounds
+            ? {
+                width: Math.round(bounds.width * 10) / 10,
+                depth: Math.round(bounds.height * 10) / 10,
+              }
+            : null,
+        };
+      }
+      case 'save_brief': {
+        const pid = num(args.projectId);
+        const cur = this.projects.get(pid);
+        const nextBrief = typeof args.brief === 'string' ? args.brief : String(cur.brief ?? '');
+        const nextSite = typeof args.site === 'string' ? args.site : String(cur.site ?? '');
+        const text = `${nextSite}\n${nextBrief}`;
+        const hasDims =
+          /(\d+(?:\.\d+)?)\s*(?:m|米)?\s*[×xX*]\s*(\d+(?:\.\d+)?)/.test(text) ||
+          /(\d+(?:\.\d+)?)\s*(?:㎡|m²|m2|平方米|平米)/i.test(text);
+        const hasStreet = /临街|主干道|街道|街角|路口/.test(text);
+        const parsed = parseSite({ site: nextSite, brief: nextBrief });
+        const nextSiteData =
+          hasDims || hasStreet
+            ? {
+                ...cur.site_data,
+                ...(hasDims ? { width: parsed.width, depth: parsed.depth, area: parsed.area } : {}),
+                ...(hasStreet ? { street: parsed.street } : {}),
+              }
+            : undefined;
+        const updated = this.projects.update(pid, {
+          brief: nextBrief,
+          site: nextSite,
+          ...(nextSiteData ? { site_data: nextSiteData } : {}),
+        });
+        return {
+          id: updated.id,
+          name: updated.name,
+          briefLength: String(updated.brief ?? '').length,
+          siteData: updated.site_data,
+        };
+      }
+      case 'list_cases': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.cases) return { error: '当前实例未挂载案例服务' };
+        return this.extras.cases.list(pid).map((c) => ({
+          id: c.id,
+          title: c.title,
+          shape: c.category_shape || '未分类',
+          function: c.category_function || '未分类',
+          imageCount: c.image_count ?? 0,
+        }));
+      }
+      case 'save_case': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.cases) return { error: '当前实例未挂载案例服务' };
+        const created = await this.extras.cases.create(pid, {
+          title: args.title,
+          url: args.url,
+          content: args.content,
+          note: args.note,
+          classify: true,
+        });
+        return {
+          caseId: created.id,
+          title: created.title,
+          shape: created.category_shape,
+          function: created.category_function,
+        };
+      }
+      case 'get_debate': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.debates) return { error: '当前实例未挂载辩论服务' };
+        const list = this.extras.debates.list(pid);
+        const latest = list[0];
+        if (!latest) return { count: 0, note: '还没有人机辩论记录' };
+        return {
+          debateId: latest.id,
+          direction: latest.direction,
+          resolution: latest.resolution,
+          confidence: latest.confidence,
+          rounds: latest.rounds.length,
+          model: latest.model,
+        };
+      }
       case 'compute_zoning': {
-        // compute 档：不落库。为了拿到同一套算法结果，用 core 的 planZones 直接算。
-        const project = this.projects.get(num(args.projectId));
-        const brief = typeof args.brief === 'string' ? args.brief : String(project.brief ?? '');
-        const site = typeof args.site === 'string' ? args.site : String(project.site ?? '');
-        const { planZones } = await import('@archai/core');
-        const base = planZones({ brief, site, siteData: project.site_data as never });
+        // compute 档：不落库，与 save_zoning 共用同一套第 1 阶段场地尺寸与任务书解析。
+        const base = this.zoning.preview(num(args.projectId), {
+          brief: typeof args.brief === 'string' ? args.brief : undefined,
+          site: typeof args.site === 'string' ? args.site : undefined,
+        });
         return {
           // 明确标注：这是算出来的，没有 id —— 保存后才有
           saved: false,
@@ -91,11 +211,7 @@ export class AgentToolExecutor {
         };
       }
       case 'save_zoning': {
-        const project = this.projects.get(num(args.projectId));
         const zoning = this.zoning.create(num(args.projectId), {
-          site: String(project.site ?? ''),
-          brief: String(project.brief ?? ''),
-          siteData: project.site_data,
           name: typeof args.name === 'string' ? args.name : '',
         });
         return {
@@ -157,6 +273,73 @@ export class AgentToolExecutor {
           totalFloorArea: massing.total_floor_area,
         };
       }
+      case 'compute_style': {
+        const pid = num(args.projectId);
+        const p = this.projects.get(pid);
+        const corpus: StyleCase[] = (this.extras.cases?.list(pid) ?? []).map((c) => ({
+          title: String(c.title ?? ''),
+          content: String(c.content ?? ''),
+        }));
+        const res = scoreStyle({ brief: String(p.brief ?? ''), site: String(p.site ?? ''), cases: corpus });
+        return {
+          saved: false,
+          leading: res.leading,
+          dims: res.dims.map((d) => ({ key: d.key, label: d.label, score: d.score })),
+          suggestion: res.suggestion || offlineSuggestion(res.leading),
+        };
+      }
+      case 'list_chain': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        const limit = Math.min(Math.max(Number(args.limit) || 12, 1), 30);
+        const entries = this.chain.list(pid).slice(-limit);
+        return entries.map((e) => ({
+          seq: e.seq,
+          kind: e.kind,
+          title: e.title,
+          body: String(e.body ?? '').slice(0, 120),
+        }));
+      }
+      case 'get_overview': {
+        const pid = num(args.projectId);
+        const project = this.projects.get(pid);
+        const counts = this.projects.counts(pid);
+        const stageMap = this.projects.stageDone(project, counts);
+        const stages = STAGES.map((s) => ({
+          index: s.index,
+          key: s.key,
+          label: s.label,
+          status: stageMap[s.key] ?? 'pending',
+        }));
+        return {
+          projectId: project.id,
+          name: project.name,
+          doneCount: stages.filter((s) => s.status === 'done').length,
+          totalStages: stages.length,
+          missing: stages.filter((s) => s.status !== 'done').map((s) => `${s.index}.${s.label}`),
+          stages,
+          counts,
+        };
+      }
+      case 'list_memos': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.memos) return { error: '当前实例未挂载备忘录服务' };
+        return this.extras.memos.list(pid).slice(-20).map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          pinned: Boolean(m.pinned),
+          createdAt: m.created_at,
+        }));
+      }
+      case 'append_memo': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.memos) return { error: '当前实例未挂载备忘录服务' };
+        const row = this.extras.memos.add(pid, { content: String(args.content ?? ''), role: 'user' });
+        return { memoId: row.id, content: row.content };
+      }
       case 'inspect_exports': {
         const massing = this.massing.get(num(args.massingId));
         if (Number(massing.project_id) !== num(args.projectId)) {
@@ -185,9 +368,6 @@ export class AgentToolExecutor {
         const { parseSetbacksFromText, checkConstraints, siteOfMassing } = await import('@archai/core');
         const site = siteOfMassing({ rules: massing.rules as { site?: Record<string, unknown> } }, null);
         const setbacks = parseSetbacksFromText(String(args.setbacks ?? ''));
-        // checkConstraints 的真实签名只收 { site, setbacks }，返回 { rect, conflicts, ok }。
-        // 它检查的是「退线后还剩多大地方」，**不检查体块是否越界** —— 越界要靠
-        // buildableRect 与每块的位置自己比。这里两件都做，免得报个「合规」其实没查。
         const report = checkConstraints({
           site: { width: site.width, depth: site.depth },
           setbacks,
@@ -200,7 +380,6 @@ export class AgentToolExecutor {
             (b.oy ?? 0) + (b.mD ?? 0) > report.rect.y + report.rect.d + 0.01,
         );
         return {
-          // 这句必须出现在结论里：几何估算不构成规范判定
           disclaimer: '几何估算，不构成规范合规判定',
           buildable: report.rect,
           movedOut: outside.length,
@@ -210,7 +389,6 @@ export class AgentToolExecutor {
         };
       }
       case 'compute_area': {
-        // 纯算术：不碰库，也不写任何缓存。
         const raw = String(args.rects ?? '[]');
         let rects: { w?: number; d?: number; floors?: number }[];
         try {
@@ -222,7 +400,6 @@ export class AgentToolExecutor {
         if (!rects.length) return { error: 'rects 为空，算不出面积' };
         const siteArea = num(args.siteArea);
         const base = rects.reduce((sum, r) => sum + (Number(r.w) || 0) * (Number(r.d) || 0), 0);
-        // 每块各自按层数展开：不同层数的块不能合并成「总基底 × 平均层数」
         const total = rects.reduce(
           (sum, r) => sum + (Number(r.w) || 0) * (Number(r.d) || 0) * (Number(r.floors) || 1),
           0,
@@ -243,9 +420,7 @@ export class AgentToolExecutor {
         if (!brief.trim()) return { error: '任务书为空，算不出预算' };
         const hints = parseBudgetHints(brief);
         const programs = parseExplicitPrograms(brief);
-        // parseBudgetHints 里的字段叫 totalGfa，不是 totalFloorArea
         const siteArea = num(args.siteArea) || Number(hints.totalGfa) || 0;
-        // 只有面积没有宽深时按 4:3 推一个基地：这是估算，返回值里明确标注
         const width = siteArea > 0 ? Math.sqrt((siteArea * 4) / 3) : 80;
         const depth = siteArea > 0 ? Math.sqrt((siteArea * 3) / 4) : 60;
         const result = buildAreaBudget({
@@ -253,7 +428,6 @@ export class AgentToolExecutor {
           hints,
           programs,
         });
-        // 真实结构是 { info, zones, budget, analysis }：可建面积在 info，逐项预算在 budget
         return {
           disclaimer: '按任务书关键词估算，不替代人工核对',
           estimatedSite: siteArea > 0 ? { width: Math.round(width), depth: Math.round(depth) } : null,
@@ -292,7 +466,6 @@ export class AgentToolExecutor {
           typeof args.dir === 'string' && args.dir
             ? args.dir
             : pickDirection(sectionSite, massing.blocks as never);
-        // defaultCut 是 (site, direction, blocks)；buildSection 是 (blocks, site, name, options)
         const cut = defaultCut(sectionSite, dir, massing.blocks as never);
         const section = buildSection(massing.blocks as never, sectionSite, 'Agent 剖切', {
           direction: dir,
@@ -307,7 +480,6 @@ export class AgentToolExecutor {
           sliced: section.sliced,
           floating: section.floating,
           missed: section.missed,
-          // 只给摘要，完整图由前端另行取 SVG
           note: '要图请调 GET /massings/:id/section',
         };
       }

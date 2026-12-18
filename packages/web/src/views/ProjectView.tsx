@@ -1,34 +1,11 @@
 import { useEffect } from 'react';
-import type { ReactNode } from 'react';
 import { STAGES } from '@archai/core';
 import { PageHead } from '../components/PageHead.js';
 import { StageNav } from '../components/StageNav.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { useOverview, useProject } from '../lib/queries.js';
 import { navigate, projectPath, rememberStage } from '../lib/router.js';
-import { BriefStage } from './stages/BriefStage.js';
-import { CasesStage } from './stages/CasesStage.js';
-import { DebateStage } from './stages/DebateStage.js';
-import { ZoningStage } from './stages/ZoningStage.js';
-import { MassingStage } from './stages/MassingStage.js';
-import { StyleStage } from './stages/StyleStage.js';
-import { ChainStage } from './stages/ChainStage.js';
-import { AssetsStage } from './stages/AssetsStage.js';
-import { DeepenStage } from './stages/DeepenStage.js';
-import { SiteStage } from './stages/SiteStage.js';
-
-const STAGE_VIEWS: Record<string, (props: { projectId: number }) => ReactNode> = {
-  brief: BriefStage,
-  cases: CasesStage,
-  debate: DebateStage,
-  zoning: ZoningStage,
-  massing: MassingStage,
-  style: StyleStage,
-  chain: ChainStage,
-  assets: AssetsStage,
-  deepen: DeepenStage,
-  site: SiteStage,
-};
+import { STAGE_VIEWS } from './stages/registry.js';
 
 /** 小屏没有侧栏，用一个原生下拉承接阶段切换；大屏不渲染它。 */
 function MobileStagePicker({ projectId, stage }: { projectId: number; stage: string }) {
@@ -85,7 +62,7 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
         current={stage}
         done={overview.data?.stages}
       />
-      <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 sm:py-6">
+      <main className="min-w-0 flex-1 px-4 pb-20 pt-5 sm:px-6 sm:pb-20 sm:pt-6">
         <MobileStagePicker projectId={projectId} stage={stage} />
 
         <PageHead

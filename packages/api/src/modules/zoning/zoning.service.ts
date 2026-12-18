@@ -7,16 +7,19 @@ import { desc, eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import {
   ZONE_PALETTE,
+  boundsOfPoints,
   buildSvg,
   normalizeZones,
   parseSite,
   planZones,
+  polygonArea,
   zoneAdjustments,
   zoneFillNote,
   type ClampAdjustment,
+  type XY,
   type Zone,
 } from '@archai/core';
-import { projects, zonings } from '../../db/schema.js';
+import { projects, sites, zonings } from '../../db/schema.js';
 import * as schema from '../../db/schema.js';
 import { HttpError, notFound } from '../../common/http-error.js';
 import { parseJsonColumn } from '../../common/parse-json.js';
@@ -146,11 +149,57 @@ export class ZoningService {
     };
   }
 
+  private resolvePlanInput(
+    projectId: number,
+    input: { site?: string; brief?: string; siteData?: Record<string, unknown> } = {},
+  ) {
+    const project = this.db
+      .select({ id: projects.id, brief: projects.brief, site: projects.site, site_data: projects.site_data })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .get();
+    if (!project) throw notFound('项目不存在');
+
+    const projectSiteData = parseJsonColumn<Record<string, unknown>>(project.site_data, {});
+    const callerSiteData = input.siteData ?? {};
+    const brief = input.brief !== undefined && input.brief !== '' ? input.brief : String(project.brief ?? '');
+    const site = input.site !== undefined && input.site !== '' ? input.site : String(project.site ?? '');
+
+    const siteData: Record<string, unknown> = { ...projectSiteData, ...callerSiteData };
+    const hasCallerDims = Number(callerSiteData.width) > 0 && Number(callerSiteData.depth) > 0;
+    if (!hasCallerDims) {
+      const siteRow = this.db
+        .select({ boundary: sites.boundary, holes: sites.holes })
+        .from(sites)
+        .where(eq(sites.project_id, projectId))
+        .get();
+      if (siteRow) {
+        const boundary = parseJsonColumn<XY[]>(siteRow.boundary, []);
+        const holes = parseJsonColumn<XY[][]>(siteRow.holes, []);
+        const bounds = boundary.length >= 3 ? boundsOfPoints(boundary) : null;
+        if (bounds && bounds.width > 0 && bounds.height > 0) {
+          const holeArea = holes.reduce((sum, h) => sum + (h.length >= 3 ? polygonArea(h) : 0), 0);
+          const netArea = Math.max(0, polygonArea(boundary) - holeArea);
+          siteData.width = Math.round(bounds.width * 10) / 10;
+          siteData.depth = Math.round(bounds.height * 10) / 10;
+          siteData.area = Math.round((netArea > 0 ? netArea : bounds.width * bounds.height) * 10) / 10;
+        }
+      }
+    }
+
+    return { brief, site, siteData };
+  }
+
+  /** 只算不落库：供 Agent compute_zoning 与预览复用同一套场地解析逻辑。 */
+  preview(projectId: number, input: { site?: string; brief?: string; siteData?: Record<string, unknown> } = {}) {
+    const { brief, site, siteData } = this.resolvePlanInput(projectId, input);
+    return planZones({ brief, site, siteData });
+  }
+
   /** 规则分区：core 的 planZones 出几何，这里落库。 */
   create(projectId: number, input: { site?: string; brief?: string; siteData?: Record<string, unknown>; name?: string } = {}): HydratedZoning {
-    const project = this.db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get();
-    if (!project) throw notFound('项目不存在');
-    const { site = '', brief = '', siteData = {}, name = '' } = input;
+    const { brief, site, siteData } = this.resolvePlanInput(projectId, input);
+    const name = input.name ?? '';
     const base = planZones({ brief, site, siteData });
     const info = base.info;
     const title = name || `${info.width}×${info.depth} m 分区`;

@@ -1,11 +1,59 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '../components/Button.js';
 import { Card, Empty } from '../components/Card.js';
+import { useConfirmDialog } from '../components/ConfirmDialog.js';
 import { ErrorNote } from '../components/ErrorNote.js';
-import { Input } from '../components/Field.js';
+import { Input, Select } from '../components/Field.js';
+import { useWorkspaceUi } from '../components/Notifications.js';
 import { PageHead } from '../components/PageHead.js';
-import { useCreateProject, useDeleteProject, useProjects, useUpdateProject } from '../lib/queries.js';
-import { navigate } from '../lib/router.js';
+import {
+  useCreateProject,
+  useDeleteProject,
+  useDuplicateProject,
+  useProjects,
+  useUpdateProject,
+} from '../lib/queries.js';
+import { lastStage, navigate } from '../lib/router.js';
+
+interface ProjectTemplate {
+  id: string;
+  label: string;
+  summary: string;
+  name: string;
+  brief: string;
+  site: string;
+  site_data: { width: number; depth: number; street: string };
+}
+
+const TEMPLATES: ProjectTemplate[] = [
+  {
+    id: 'theater',
+    label: '街角小剧场',
+    summary: '60×40 m · 演艺与公共前厅',
+    name: '街角小剧场（模板）',
+    brief: '街角小剧场。观众厅 620㎡、门厅 320㎡、主舞台 400㎡、后台 180㎡。',
+    site: '基地 60m×40m，南侧临街。',
+    site_data: { width: 60, depth: 40, street: 'south' },
+  },
+  {
+    id: 'museum',
+    label: '滨水美术馆',
+    summary: '72×50 m · 展陈与滨水广场',
+    name: '滨水美术馆（模板）',
+    brief: '社区艺术馆。核心展厅 900㎡、临展厅 420㎡、公共门厅 360㎡、学术报告厅 260㎡、咖啡书店 160㎡。',
+    site: '基地 72m×50m，南侧临街，西侧有河道。',
+    site_data: { width: 72, depth: 50, street: 'south' },
+  },
+  {
+    id: 'library',
+    label: '社区图书馆',
+    summary: '54×38 m · 阅览与共享中庭',
+    name: '社区图书馆（模板）',
+    brief: '社区图书馆。开放阅览区 750㎡、少儿馆 280㎡、门厅展廊 220㎡、研讨自习 180㎡。',
+    site: '基地 54m×38m，东侧临街，北侧邻社区公园。',
+    site_data: { width: 54, depth: 38, street: 'east' },
+  },
+];
 
 function timeAgo(iso: string | null): string {
   if (!iso) return '';
@@ -22,6 +70,9 @@ function timeAgo(iso: string | null): string {
 
 export function ProjectsView() {
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'updated' | 'name' | 'id'>('updated');
+  const [showTemplates, setShowTemplates] = useState(false);
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState<number | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -29,6 +80,9 @@ export function ProjectsView() {
   const create = useCreateProject();
   const remove = useDeleteProject();
   const update = useUpdateProject();
+  const duplicate = useDuplicateProject();
+  const { askConfirm, dialog } = useConfirmDialog();
+  const { notify } = useWorkspaceUi();
 
   const submitRename = (id: number) => {
     const clean = renameText.trim();
@@ -44,46 +98,79 @@ export function ProjectsView() {
       {
         onSuccess: (project) => {
           setName('');
-          // 新建后直接进项目：这一步几乎必然是要写任务书
-          navigate({ name: 'project', projectId: project.id, stage: 'brief' });
+          // 新建后直接进入该项目的主 Agent 工作台（10 阶段作为附属流程同步可调）
+          navigate({ name: 'agent', projectId: project.id });
         },
       },
     );
   };
 
-  const createSample = () => {
+  const createFromTemplate = (tpl: ProjectTemplate) => {
     create.mutate(
       {
-        name: '街角小剧场（示例）',
-        brief: '街角小剧场。观众厅 620㎡、门厅 320㎡、主舞台 400㎡、后台 180㎡。',
-        site: '基地 60m×40m，南侧临街。',
-        site_data: { width: 60, depth: 40, street: '南侧' },
+        name: tpl.name,
+        brief: tpl.brief,
+        site: tpl.site,
+        site_data: tpl.site_data,
       },
       {
         onSuccess: (project) => {
           setName('');
-          navigate({ name: 'project', projectId: project.id, stage: 'brief' });
+          notify({ tone: 'ok', title: `已从「${tpl.label}」创建项目` });
+          navigate({ name: 'agent', projectId: project.id });
         },
       },
     );
   };
 
+  const createSample = () => createFromTemplate(TEMPLATES[0]!);
+
+  const visibleProjects = useMemo(() => {
+    const list = [...(projects.data ?? [])];
+    const q = search.trim().toLowerCase();
+    const filtered = q
+      ? list.filter(
+          (p) =>
+            p.name.toLowerCase().includes(q) ||
+            String(p.brief ?? '').toLowerCase().includes(q) ||
+            String(p.site ?? '').toLowerCase().includes(q),
+        )
+      : list;
+    filtered.sort((a, b) => {
+      if (sortBy === 'name') return a.name.localeCompare(b.name, 'zh-CN');
+      if (sortBy === 'id') return b.id - a.id;
+      const ta = new Date(a.updated_at ?? a.created_at ?? 0).getTime();
+      const tb = new Date(b.updated_at ?? b.created_at ?? 0).getTime();
+      return tb - ta;
+    });
+    return filtered;
+  }, [projects.data, search, sortBy]);
+
   return (
     <main className="mx-auto w-full max-w-[920px] px-4 py-6 sm:px-6 sm:py-8">
       <PageHead
-        eyebrow="PROJECT INDEX"
+        eyebrow="AGENT WORKSPACE · PROJECTS"
         title="项目"
-        description="每个项目是一条完整的推导链：任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材。数据都存在本机。"
+        description="以 Agent 工作台为主线调度设计任务；10 阶段流程（场地 → 任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材 → 深化）作为可随时点开精调的附属面板。"
         actions={
-          <label className="flex h-9 items-center gap-2 rounded-[9px] border border-line bg-surface px-3 text-[11px] text-muted">
-            <input
-              type="checkbox"
-              checked={includeArchived}
-              onChange={(e) => setIncludeArchived(e.target.checked)}
-              className="h-3.5 w-3.5 accent-accent"
-            />
-            含已归档
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setShowTemplates((v) => !v)}
+            >
+              {showTemplates ? '收起模板' : '方案模板'}
+            </Button>
+            <label className="flex h-9 items-center gap-2 rounded-[9px] border border-line bg-surface px-3 text-[11px] text-muted">
+              <input
+                type="checkbox"
+                checked={includeArchived}
+                onChange={(e) => setIncludeArchived(e.target.checked)}
+                className="h-3.5 w-3.5 accent-accent"
+              />
+              含已归档
+            </label>
+          </div>
         }
       />
 
@@ -102,6 +189,49 @@ export function ProjectsView() {
           {create.isPending ? '创建中…' : '新建项目'}
         </Button>
       </div>
+
+      {showTemplates ? (
+        <div className="mt-3 grid gap-2 rounded-xl border border-line bg-surface p-3 shadow-card sm:grid-cols-3">
+          {TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              disabled={create.isPending}
+              onClick={() => createFromTemplate(tpl)}
+              className="rounded-lg border border-line bg-surface-2 p-3 text-left transition-colors hover:border-accent"
+            >
+              <div className="text-xs font-semibold text-ink">{tpl.label}</div>
+              <div className="mt-1 text-[11px] text-muted">{tpl.summary}</div>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {(projects.data?.length ?? 0) > 0 ? (
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <Input
+              aria-label="筛选项目"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="按项目名称、任务书或场地条件搜索…"
+              className="h-8 text-xs"
+            />
+          </div>
+          <div className="w-40 shrink-0">
+            <Select
+              aria-label="排序方式"
+              value={sortBy}
+              onChange={(e) => setSortBy((e.target as HTMLSelectElement).value as 'updated' | 'name' | 'id')}
+              options={[
+                { value: 'updated', label: '按最近更新' },
+                { value: 'name', label: '按名称排序' },
+                { value: 'id', label: '按创建顺序' },
+              ]}
+            />
+          </div>
+        </div>
+      ) : null}
       {create.error ? (
         <div className="mt-3">
           <ErrorNote error={create.error} />
@@ -119,17 +249,22 @@ export function ProjectsView() {
           <Empty>还没有项目。在上面输入名称开始。</Empty>
           <ol className="mx-auto mt-2 max-w-md list-decimal space-y-1 pl-5 text-[12px] leading-relaxed text-muted">
             <li>输入项目名，点「新建项目」</li>
+            <li>先定场地：边界、出图范围与底图</li>
             <li>写任务书：设计任务 + 基地条件</li>
-            <li>依次走：案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 深化</li>
+            <li>依次走：案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材 → 深化</li>
           </ol>
           <p className="mt-2 text-center text-[11px] text-faint">示例项目名：街角小剧场</p>
           <div className="mt-3 flex justify-center">
             <Button variant="secondary" onClick={createSample}>用示例项目开始</Button>
           </div>
         </Card>
+      ) : visibleProjects.length === 0 ? (
+        <Card className="mt-4">
+          <Empty>没有匹配「{search}」的项目。</Empty>
+        </Card>
       ) : (
         <div className="mt-4 grid gap-2">
-          {projects.data.map((p) => (
+          {visibleProjects.map((p) => (
             <div
               key={p.id}
               className={`group rounded-xl border border-line bg-surface shadow-card transition-colors hover:border-line-strong ${
@@ -166,7 +301,7 @@ export function ProjectsView() {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => navigate({ name: 'project', projectId: p.id, stage: 'brief' })}
+                    onClick={() => navigate({ name: 'agent', projectId: p.id })}
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="flex items-baseline gap-2">
@@ -177,7 +312,7 @@ export function ProjectsView() {
                         </span>
                       ) : null}
                       {p.brief && p.brief.trim() ? null : (
-                        <span className="shrink-0 rounded-[5px] bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-[#92400e]">
+                        <span className="shrink-0 rounded-[5px] bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-warning">
                           缺任务书
                         </span>
                       )}
@@ -202,6 +337,14 @@ export function ProjectsView() {
                       <Button
                         size="sm"
                         variant="ghost"
+                        aria-label={`进入项目 ${p.name} 十阶段面板`}
+                        onClick={() => navigate({ name: 'project', projectId: p.id, stage: lastStage(p.id) })}
+                      >
+                        10 阶段
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
                         aria-label={`重命名项目 ${p.name}`}
                         onClick={() => {
                           setRenaming(p.id);
@@ -210,6 +353,23 @@ export function ProjectsView() {
                         disabled={update.isPending}
                       >
                         重命名
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`克隆项目 ${p.name}`}
+                        onClick={() =>
+                          duplicate.mutate(
+                            { id: p.id },
+                            {
+                              onSuccess: (copy) =>
+                                notify({ tone: 'ok', title: `已克隆「${copy.name}」` }),
+                            },
+                          )
+                        }
+                        disabled={duplicate.isPending}
+                      >
+                        克隆
                       </Button>
                       <Button
                         size="sm"
@@ -226,8 +386,13 @@ export function ProjectsView() {
                     size="sm"
                     variant="danger"
                     aria-label={`删除项目 ${p.name}`}
-                    onClick={() => {
-                      if (confirm(`删除项目「${p.name}」？它的所有产物会一起删掉。`)) remove.mutate(p.id);
+                    onClick={async () => {
+                      const ok = await askConfirm({
+                        title: '删除项目',
+                        message: `删除项目「${p.name}」？它的所有产物会一起删掉。`,
+                        confirmLabel: '删除',
+                      });
+                      if (ok) remove.mutate(p.id);
                     }}
                     disabled={remove.isPending}
                   >
@@ -265,6 +430,7 @@ export function ProjectsView() {
             : '—'}
         </p>
       ) : null}
+      {dialog}
     </main>
   );
 }

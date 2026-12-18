@@ -245,6 +245,122 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
       required: ['projectId', 'title'],
     },
   },
+  {
+    name: 'get_site',
+    description: '读取第 1 阶段场地多边形外框宽高、净用地面积、周长、内洞与底图图层数、北向角。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'save_brief',
+    description: '更新第 2 阶段任务书正文或基地描述（写库），并同步提取宽高与临街方向。仅在用户要求改写任务书时调用。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        brief: { type: 'string', description: '新的任务书正文，不传保持不变' },
+        site: { type: 'string', description: '新的基地条件描述，不传保持不变' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'list_cases',
+    description: '列出第 3 阶段已录入的参考案例（标题、形体/功能分类、图数）。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'save_case',
+    description: '在第 3 阶段登记一条新参考案例（写库，可自动按关键词分类）。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        title: { type: 'string' },
+        url: { type: 'string' },
+        content: { type: 'string' },
+        note: { type: 'string' },
+      },
+      required: ['projectId', 'title'],
+    },
+  },
+  {
+    name: 'get_debate',
+    description: '读取第 4 阶段最新一次人机辩论的方向、收敛结论、置信度与四维交锋条目数。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'compute_style',
+    description: '根据任务书与案例库做第 7 阶段风格关键词评分与主导意向建议（只算，不写库）。',
+    tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'list_chain',
+    description: '列出第 8 阶段思维链记录（序号、类型、标题、摘要），用于回溯判断依据。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        limit: { type: 'integer', description: '最多返回条数，默认 12' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'get_overview',
+    description: '盘点全项目 10 个阶段的完成进度、各阶段产出数量及仍缺失的环节。用户问「现在缺什么/进度如何」时优先调用。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'list_memos',
+    description: '读取项目右侧备忘录列表，了解设计师此前记录的待办与疑问。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'append_memo',
+    description: '向项目备忘录追加一条简短提醒或待确认事项（写库）。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        content: { type: 'string' },
+      },
+      required: ['projectId', 'content'],
+    },
+  },
 ];
 
 export const TOOL_NAMES: readonly string[] = AGENT_TOOLS.map((t) => t.name);

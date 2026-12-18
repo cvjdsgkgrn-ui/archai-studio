@@ -13,6 +13,15 @@ vi.mock('../lib/queries.js', () => ({
   useProject: () => ({
     data: { id: 3, name: '街角小剧场' },
   }),
+  useAuthSession: () => ({
+    data: {
+      mode: 'guest',
+      loggedIn: false,
+      displayName: '本地建筑师',
+      avatarText: 'GA',
+      wallet: null,
+    },
+  }),
 }));
 
 describe('TopBar', () => {

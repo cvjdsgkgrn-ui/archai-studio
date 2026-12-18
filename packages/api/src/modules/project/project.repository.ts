@@ -5,7 +5,7 @@
 // 改这些等于改 API 契约，前端的 toast 文案和分支都依赖它。
 import { desc, eq, sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { projects, chainEntries } from '../../db/schema.js';
+import { projects, chainEntries, sites, cases, zonings } from '../../db/schema.js';
 import { HttpError, badRequest, notFound } from '../../common/http-error.js';
 import * as schema from '../../db/schema.js';
 import type { SiteAssetService } from '../site/site-asset.service.js';
@@ -250,5 +250,110 @@ export class ProjectRepository {
 
   touch(id: number): void {
     this.db.update(projects).set({ updated_at: nowIso() }).where(eq(projects.id, id)).run();
+  }
+
+  /** 克隆项目：复制基础信息、第 1 阶段场地边界、案例及分区方案，便于开多方案对比。 */
+  duplicate(id: number, customName?: string): Project {
+    const src = this.get(id);
+    const ts = nowIso();
+    const copyName =
+      String(customName ?? '').trim().slice(0, 80) || `${String(src.name).slice(0, 75)} (副本)`;
+
+    const createdId = this.db.transaction((tx) => {
+      const inserted = tx
+        .insert(projects)
+        .values({
+          name: copyName,
+          brief: String(src.brief ?? ''),
+          site: String(src.site ?? ''),
+          site_data: JSON.stringify(src.site_data ?? {}),
+          status: 'active',
+          archived: 0,
+          created_at: ts,
+          updated_at: ts,
+        })
+        .returning({ id: projects.id })
+        .get();
+      const nextId = inserted!.id;
+
+      const srcSite = tx.select().from(sites).where(eq(sites.project_id, id)).get();
+      if (srcSite) {
+        tx.insert(sites)
+          .values({
+            project_id: nextId,
+            name: `${srcSite.name || src.name} 场地`,
+            boundary: srcSite.boundary ?? '[]',
+            holes: srcSite.holes ?? '[]',
+            origin: srcSite.origin ?? '{"x":0,"y":0}',
+            north_angle: srcSite.north_angle ?? 0,
+            crs: srcSite.crs ?? '',
+            extent: srcSite.extent ?? null,
+            layers: '[]',
+            terrain: srcSite.terrain ?? null,
+            settings: srcSite.settings ?? '{"unit":"m","grid":5,"snap":true}',
+            revision: 1,
+            created_at: ts,
+            updated_at: ts,
+          })
+          .run();
+      }
+
+      const srcCases = tx.select().from(cases).where(eq(cases.project_id, id)).all();
+      for (const c of srcCases) {
+        tx.insert(cases)
+          .values({
+            project_id: nextId,
+            url: c.url ?? '',
+            title: c.title,
+            source: c.source ?? '',
+            content: c.content ?? '',
+            external_meta: c.external_meta ?? '{}',
+            tags: c.tags ?? '[]',
+            category_shape: c.category_shape ?? '',
+            category_function: c.category_function ?? '',
+            note: c.note ?? '',
+            fetched_at: c.fetched_at ?? ts,
+            sort: c.sort ?? 0,
+            created_at: ts,
+          })
+          .run();
+      }
+
+      const srcZonings = tx.select().from(zonings).where(eq(zonings.project_id, id)).all();
+      for (const z of srcZonings) {
+        tx.insert(zonings)
+          .values({
+            project_id: nextId,
+            name: z.name ?? '',
+            analysis: z.analysis ?? '',
+            zones: z.zones ?? '[]',
+            svg: z.svg ?? '',
+            strategy: z.strategy ?? 'rule',
+            site_w: z.site_w ?? 0,
+            site_d: z.site_d ?? 0,
+            site_area: z.site_area ?? 0,
+            revision: 1,
+            site_data: z.site_data ?? '{}',
+            created_at: ts,
+            updated_at: ts,
+          })
+          .run();
+      }
+
+      tx.insert(chainEntries)
+        .values({
+          project_id: nextId,
+          seq: 1,
+          kind: 'note',
+          title: '克隆项目',
+          body: `从「${src.name}」克隆创建，用于并行方案对比。`,
+          created_at: ts,
+        })
+        .run();
+
+      return nextId;
+    });
+
+    return this.get(createdId);
   }
 }

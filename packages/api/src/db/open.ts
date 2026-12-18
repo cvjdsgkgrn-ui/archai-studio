@@ -6,7 +6,7 @@
 //   3. 迁移前 wal_checkpoint + 备份到 backups/
 //   4. 逐列 ensureColumn（SQLite 没有 ADD COLUMN IF NOT EXISTS）
 //   5. job 的 thought_chains → chain_entries 搬迁
-//   6. PRAGMA user_version = 5（v5 加 site_layer_assets；矢量不再塞进 sites.layers）
+//   6. PRAGMA user_version = 6（v6 加 agent_sessions / agent_messages 持久化表）
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { getTableName } from 'drizzle-orm';
@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import path from 'node:path';
 import * as schema from './schema.js';
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export interface DbPaths {
   dataDir: string;
@@ -231,6 +231,28 @@ function migrateV2(raw: Database.Database): void {
       payload TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS agent_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER,
+      title TEXT DEFAULT '新对话',
+      allow_write INTEGER DEFAULT 1,
+      pinned INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT '',
+      updated_at TEXT DEFAULT '',
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
+    );
+    CREATE TABLE IF NOT EXISTS agent_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id INTEGER NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT DEFAULT '',
+      steps_json TEXT DEFAULT '[]',
+      rounds INTEGER DEFAULT 0,
+      offline INTEGER DEFAULT 0,
+      model TEXT DEFAULT '',
+      created_at TEXT DEFAULT '',
+      FOREIGN KEY (session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_sites_project_unique ON sites(project_id);
     CREATE INDEX IF NOT EXISTS idx_site_layer_assets_project ON site_layer_assets(project_id, layer_id);
     CREATE INDEX IF NOT EXISTS idx_chain_project ON chain_entries(project_id, seq);
@@ -240,6 +262,8 @@ function migrateV2(raw: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_massings_project ON massings(project_id, id);
     CREATE INDEX IF NOT EXISTS idx_debates_project ON debates(project_id, id);
     CREATE INDEX IF NOT EXISTS idx_backcheck_runs_project ON backcheck_runs(project_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_updated ON agent_sessions(pinned, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_agent_messages_session ON agent_messages(session_id, id);
   `);
 
   ensureColumn(raw, 'projects', 'site_data', "TEXT DEFAULT '{}'");

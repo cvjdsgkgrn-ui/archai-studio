@@ -10,5 +10,20 @@ export default defineConfig({
       '/api': { target: 'http://127.0.0.1:4399', changeOrigin: false },
     },
   },
-  build: { outDir: 'dist', sourcemap: true },
+  build: {
+    outDir: 'dist',
+    sourcemap: true,
+    chunkSizeWarningLimit: 700,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'three', test: /node_modules\/three/ },
+            { name: 'pdfjs', test: /node_modules\/pdfjs-dist/ },
+            { name: 'vendor', test: /node_modules\/(react|react-dom|@tanstack)/ },
+          ],
+        },
+      },
+    },
+  },
 });

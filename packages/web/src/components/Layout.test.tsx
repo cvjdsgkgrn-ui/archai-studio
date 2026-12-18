@@ -9,6 +9,7 @@ const metaState = vi.hoisted(() => ({ error: null as Error | null }));
 
 vi.mock('../lib/queries.js', () => ({
   useMeta: () => ({ data: {}, error: metaState.error }),
+  useSettings: () => ({ data: { ui: { showGrid: true, density: 'comfortable', theme: 'light' } } }),
 }));
 
 // 这两个子组件各自还依赖 useHealth / useProject 等查询，本用例只关心骨架拼装，打桩成占位。

@@ -30,12 +30,6 @@ const cssVar = (name: string, fallback: string): string => {
   return v || fallback;
 };
 
-// 体块材质色：模块加载时读一次 token（本组件是 lazy 引入，挂载时主题已写入 html[data-theme]）。
-// 代价是运行中切主题不会重染，需要重建查看器；换来的是不用把颜色在几处建材质的地方各传一遍。
-const VOLUME_COLOR = new THREE.Color(cssVar('--mass-volume', '#a3b9dc'));
-const SUPPORT_COLOR = new THREE.Color(cssVar('--mass-support', '#c4b2df'));
-const EDGE_COLOR = new THREE.Color(cssVar('--mass-edge', '#5f7899'));
-
 function blockHeight(b: MassingBlock): number {
   const sum = (b.heights ?? []).slice(0, b.layers).reduce((s, h) => s + (Number(h) || 0), 0);
   return sum > 0 ? sum : Math.max(b.mH, b.layers * b.floorH);
@@ -151,8 +145,6 @@ export function MassingViewer({
 
     const maxH = Math.max(6, ...blocks.map(blockHeight));
     const scene = new THREE.Scene();
-    // 与纸面同色系，但跟着主题走：暗色下 --color-canvas 是 #05080c，视口才不会在暗页面里发白。
-    // 只在建场景时取一次；运行中切主题不重挂（可接受，刷新即对）。
     scene.background = new THREE.Color(cssVar('--color-canvas', '#f0ece1'));
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 2000);
@@ -171,10 +163,12 @@ export function MassingViewer({
     fill.position.set(-siteW, maxH * 1.5, -siteD);
     scene.add(fill);
 
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(siteW, siteD),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 }),
-    );
+    const groundMaterial = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(cssVar('--color-surface-2', '#f5f2e9')),
+      roughness: 1,
+      metalness: 0,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(siteW, siteD), groundMaterial);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(siteW / 2, 0, siteD / 2);
     scene.add(ground);
@@ -185,14 +179,16 @@ export function MassingViewer({
     for (let z = 0; z <= siteD + 0.01; z += step) grid.push(0, 0.02, z, siteW, 0.02, z);
     const gridGeo = new THREE.BufferGeometry();
     gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(grid, 3));
-    // 网格同理吃 token，随主题换线色。
-    scene.add(
-      new THREE.LineSegments(
-        gridGeo,
-        new THREE.LineBasicMaterial({ color: new THREE.Color(cssVar('--color-grid', '#d5dce7')) }),
-      ),
-    );
+    const gridMaterial = new THREE.LineBasicMaterial({
+      color: new THREE.Color(cssVar('--color-grid', '#d5dce7')),
+    });
+    scene.add(new THREE.LineSegments(gridGeo, gridMaterial));
 
+    const boundaryMaterial = new THREE.LineBasicMaterial({
+      color: new THREE.Color(cssVar('--color-danger', '#e11d48')),
+      transparent: true,
+      opacity: 0.55,
+    });
     const boundary = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(0, 0.03, 0),
@@ -200,13 +196,11 @@ export function MassingViewer({
         new THREE.Vector3(siteW, 0.03, siteD),
         new THREE.Vector3(0, 0.03, siteD),
       ]),
-      new THREE.LineBasicMaterial({
-        color: new THREE.Color(cssVar('--color-danger', '#e11d48')),
-        transparent: true,
-        opacity: 0.55,
-      }),
+      boundaryMaterial,
     );
     scene.add(boundary);
+
+    const setbackMaterials: THREE.LineDashedMaterial[] = [];
     // 可选的场地边界：真正的地块轮廓往往不是矩形，用虚线叠在矩形场地上区分两者。
     if (siteBoundary && siteBoundary.length >= 3) {
       const pts = new Float32Array(siteBoundary.length * 3);
@@ -217,15 +211,14 @@ export function MassingViewer({
       });
       const bGeo = new THREE.BufferGeometry();
       bGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-      const lineLoop = new THREE.LineLoop(
-        bGeo,
-        new THREE.LineDashedMaterial({
-          color: new THREE.Color(cssVar('--mass-setback', '#8a6a2f')),
-          dashSize: 0.8,
-          gapSize: 0.5,
-          linewidth: 1,
-        }),
-      );
+      const setbackMat = new THREE.LineDashedMaterial({
+        color: new THREE.Color(cssVar('--mass-setback', '#8a6a2f')),
+        dashSize: 0.8,
+        gapSize: 0.5,
+        linewidth: 1,
+      });
+      setbackMaterials.push(setbackMat);
+      const lineLoop = new THREE.LineLoop(bGeo, setbackMat);
       // 虚线必须算过一次累计距离（写进 geometry 的 lineDistance 属性），否则整条渲染成实线。
       // 注意 computeLineDistances 在 Line/LineLoop 上，不在 BufferGeometry 上。
       lineLoop.computeLineDistances();
@@ -243,15 +236,14 @@ export function MassingViewer({
         });
         const hGeo = new THREE.BufferGeometry();
         hGeo.setAttribute('position', new THREE.BufferAttribute(hPts, 3));
-        const holeLoop = new THREE.LineLoop(
-          hGeo,
-          new THREE.LineDashedMaterial({
-            color: new THREE.Color(cssVar('--mass-setback', '#8a6a2f')),
-            dashSize: 0.5,
-            gapSize: 0.35,
-            linewidth: 1,
-          }),
-        );
+        const holeMat = new THREE.LineDashedMaterial({
+          color: new THREE.Color(cssVar('--mass-setback', '#8a6a2f')),
+          dashSize: 0.5,
+          gapSize: 0.35,
+          linewidth: 1,
+        });
+        setbackMaterials.push(holeMat);
+        const holeLoop = new THREE.LineLoop(hGeo, holeMat);
         holeLoop.computeLineDistances();
         scene.add(holeLoop);
       }
@@ -261,21 +253,31 @@ export function MassingViewer({
     scene.add(blockGroup);
     const meshes: THREE.Mesh[] = [];
     const byId = new Map<string, THREE.Object3D>();
+    const volumeMaterials: THREE.MeshStandardMaterial[] = [];
+    const supportMaterials: THREE.MeshStandardMaterial[] = [];
+    const edgeMaterials: THREE.LineBasicMaterial[] = [];
+    const floorMaterials: THREE.LineBasicMaterial[] = [];
 
     for (const b of blocks) {
       const h = blockHeight(b);
       // 每块一个容器（本身不位移），装着逐层的实体小盒 + 整块的楼层线。
       const group = new THREE.Group();
       const volumeMaterial = new THREE.MeshStandardMaterial({
-        color: b.kind === 'support' ? SUPPORT_COLOR : VOLUME_COLOR,
+        color: new THREE.Color(
+          b.kind === 'support' ? cssVar('--mass-support', '#c4b2df') : cssVar('--mass-volume', '#a3b9dc'),
+        ),
         roughness: 0.86,
         metalness: 0,
       });
+      if (b.kind === 'support') supportMaterials.push(volumeMaterial);
+      else volumeMaterials.push(volumeMaterial);
+
       const edgeMaterial = new THREE.LineBasicMaterial({
-        color: EDGE_COLOR,
+        color: new THREE.Color(cssVar('--mass-edge', '#5f7899')),
         transparent: true,
         opacity: 0.55,
       });
+      edgeMaterials.push(edgeMaterial);
 
       // 逐层退台：每层一个小 box 自下而上叠，实体轮廓才和楼层线 / 剖面 / 逐层 OBJ 同一套几何。
       // 整块直筒会让 insets 内缩的层在实体上看不出来，只剩一圈悬空的台阶线。
@@ -297,14 +299,13 @@ export function MassingViewer({
       }
 
       // 楼层线仍是整块一条几何（局部坐标以块锚点为原点），挂到同一个锚点上继续用。
-      const floors = new THREE.LineSegments(
-        floorLines(b, h),
-        new THREE.LineBasicMaterial({
-          color: new THREE.Color(cssVar('--mass-edge', '#8196b3')),
-          transparent: true,
-          opacity: 0.4,
-        }),
-      );
+      const floorMaterial = new THREE.LineBasicMaterial({
+        color: new THREE.Color(cssVar('--mass-edge', '#8196b3')),
+        transparent: true,
+        opacity: 0.4,
+      });
+      floorMaterials.push(floorMaterial);
+      const floors = new THREE.LineSegments(floorLines(b, h), floorMaterial);
       floors.position.set(b.ox + b.mW / 2, b.baseElev + h / 2, b.oy + b.mD / 2);
       group.add(floors);
 
@@ -418,6 +419,28 @@ export function MassingViewer({
     resize();
 
     let alive = true;
+    const syncTheme = () => {
+      scene.background = new THREE.Color(cssVar('--color-canvas', '#f0ece1'));
+      groundMaterial.color.set(cssVar('--color-surface-2', '#f5f2e9'));
+      gridMaterial.color.set(cssVar('--color-grid', '#d5dce7'));
+      boundaryMaterial.color.set(cssVar('--color-danger', '#e11d48'));
+      outlineMaterial.color.set(cssVar('--mass-select', '#2563eb'));
+      const setbackHex = cssVar('--mass-setback', '#8a6a2f');
+      setbackMaterials.forEach((m) => m.color.set(setbackHex));
+      const volHex = cssVar('--mass-volume', '#a3b9dc');
+      volumeMaterials.forEach((m) => m.color.set(volHex));
+      const supHex = cssVar('--mass-support', '#c4b2df');
+      supportMaterials.forEach((m) => m.color.set(supHex));
+      const edgeHex = cssVar('--mass-edge', '#5f7899');
+      edgeMaterials.forEach((m) => m.color.set(edgeHex));
+      floorMaterials.forEach((m) => m.color.set(edgeHex));
+    };
+    const themeObserver = new MutationObserver(() => syncTheme());
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+
     renderer.setAnimationLoop(() => {
       if (!alive) return;
       controls.update();
@@ -426,6 +449,7 @@ export function MassingViewer({
 
     return () => {
       alive = false;
+      themeObserver.disconnect();
       ro.disconnect();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('pointerdown', handleDown);
@@ -478,7 +502,7 @@ export function MassingViewer({
                 type="button"
                 onClick={() => applyPreset(key)}
                 className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                  preset === key ? 'bg-accent text-white' : 'text-muted hover:bg-surface-2'
+                  preset === key ? 'bg-accent text-surface' : 'text-muted hover:bg-surface-2'
                 }`}
               >
                 {label}

@@ -19,6 +19,7 @@ import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label } from '../../components/Field.js';
 import { SiteCanvas } from '../../components/SiteCanvas.js';
 import { renderPdfPage } from '../../lib/pdf.js';
+import { projectPath } from '../../lib/router.js';
 import {
   useImportSiteDxf,
   useImportSitePdf,
@@ -257,6 +258,24 @@ export function SiteStage({ projectId }: { projectId: number }) {
     !importPdf.isPending &&
     !updatePdfPage.isPending &&
     !pdfBusy;
+
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      event.preventDefault();
+      undoRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const selectedPoint = selected !== null ? draft[selected] : null;
 
   const save = () => {
@@ -683,11 +702,15 @@ export function SiteStage({ projectId }: { projectId: number }) {
             导出 SVG
           </Button>
           <span className="ml-1 text-[11px] text-muted">
-            拖空白平移 · 滚轮缩放 · 拖点改边界 · 双击边线插点 · 选中后 Delete
+            拖空白平移 · 滚轮缩放 · 拖点改边界 · 双击边线插点 · Delete 删点 · ⌘/Ctrl+Z 撤销
           </span>          <span className="flex-1" />
           {dirty || holesDirty ? (
             <span className="text-[11px] font-medium text-warning">未保存</span>
-          ) : null}
+          ) : (
+            <a href={projectPath(projectId, 'brief')} className="text-xs text-ink hover:text-accent-strong">
+              下一步：任务书 →
+            </a>
+          )}
           <Button size="sm" variant="primary" onClick={save} disabled={!canSave}>
             {update.isPending ? '保存中…' : '保存场地'}
           </Button>

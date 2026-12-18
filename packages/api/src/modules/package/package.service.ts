@@ -4,11 +4,21 @@
 //   1. **备份绝不带密钥**：secrets.json 里有 API Key，而备份常被丢进网盘。
 //   2. **安全拉链（VACUUM INTO）而不是复制文件**：WAL 下最新改动还在 -wal 里。
 import { Inject, Injectable } from '@nestjs/common';
+import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { eq, getTableName } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import {
   buildDeepenInstruction,
@@ -18,10 +28,12 @@ import {
   csvEscape,
   dxfSummary,
   ifcSummary,
+  readZip,
   type DeepenInstruction,
   type ZipFile,
 } from '@archai/core';
 import * as schema from '../../db/schema.js';
+import { openDatabase, SchemaTooNewError } from '../../db/open.js';
 import { DB_HANDLE } from '../project/project.tokens.js';
 import { CONFIG, PATHS } from '../db/db.tokens.js';
 import type { AppConfig, AppPaths } from '../../config.js';
@@ -51,6 +63,26 @@ export interface PackageResult {
   /** 缺了哪些件。在清单里点名，不静默跳过。 */
   missing: string[];
   files: string[];
+}
+
+export interface RestoreResult {
+  ok: true;
+  safetyBackup: string;
+  restored: {
+    projects: number;
+    uploads: number;
+    siteAssets: number;
+    sqliteBytes: number;
+  };
+}
+
+function safeSubPath(rootDir: string, rel: string): string | null {
+  const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!clean || clean.endsWith('/')) return null;
+  const target = path.resolve(rootDir, clean);
+  const diff = path.relative(rootDir, target);
+  if (!diff || diff.startsWith('..') || path.isAbsolute(diff)) return null;
+  return target;
 }
 
 /**
@@ -149,7 +181,7 @@ export class PackageService {
     @Inject(MASSING_SVC) private readonly massing: MassingService,
     @Inject(STYLE_SVC) private readonly style: StyleService,
     @Inject(CHAIN_SVC) private readonly chain: ChainService,
-    @Inject('RAW_DB') private readonly raw: { exec: (sql: string) => unknown },
+    @Inject('RAW_DB') private readonly raw: Database.Database,
     @Inject('APP_VERSION') private readonly version: string,
   ) {}
 
@@ -160,6 +192,161 @@ export class PackageService {
     }
     const bytes = Buffer.from(dataBase64, 'base64');
     return checkBackupZip(bytes);
+  }
+
+  /** 从备份 zip 安全还原：先验包 + 迁移校验 + 备份当前库，再事务替换并恢复附件与底图资产。 */
+  restoreBackup(dataBase64: string): RestoreResult {
+    if (typeof dataBase64 !== 'string') {
+      throw new HttpError(400, 'dataBase64 必须是字符串');
+    }
+    const bytes = Buffer.from(dataBase64, 'base64');
+    const check = checkBackupZip(bytes);
+    if (!check.ok) {
+      throw new HttpError(400, `备份包无效：${check.problems.join('；')}`);
+    }
+
+    const entries = readZip(bytes);
+    const sqliteEntry = entries.find((e) => e.name === 'archai.sqlite');
+    if (!sqliteEntry) {
+      throw new HttpError(400, '备份包缺少 archai.sqlite');
+    }
+
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'archai-restore-'));
+    try {
+      const tmpSqlite = path.join(tmp, 'restore.sqlite');
+      writeFileSync(tmpSqlite, sqliteEntry.data);
+
+      // 用同一套 openDatabase 校验并把老版本库迁移到当前 SCHEMA_VERSION；新版库直接拒收。
+      try {
+        const opened = openDatabase({ dataDir: tmp, dbFile: tmpSqlite, backup: false });
+        opened.raw.pragma('wal_checkpoint(TRUNCATE)');
+        opened.raw.close();
+      } catch (err) {
+        if (err instanceof SchemaTooNewError) {
+          throw new HttpError(400, err.message);
+        }
+        throw new HttpError(
+          400,
+          `备份数据库无法打开或校验失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+
+      // 先在临时目录写好 uploads 与 site-assets，避免路径异常在写库后才暴露。
+      const stageUploads = path.join(tmp, 'uploads');
+      const stageAssets = path.join(tmp, 'site-assets');
+      mkdirSync(stageUploads, { recursive: true });
+      mkdirSync(stageAssets, { recursive: true });
+      let uploadCount = 0;
+      let assetCount = 0;
+      for (const entry of entries) {
+        const normalized = entry.name.replace(/\\/g, '/');
+        if (normalized.startsWith('uploads/')) {
+          const target = safeSubPath(stageUploads, normalized.slice('uploads/'.length));
+          if (!target) continue;
+          mkdirSync(path.dirname(target), { recursive: true });
+          writeFileSync(target, entry.data);
+          uploadCount += 1;
+        } else if (normalized.startsWith('site-assets/')) {
+          const target = safeSubPath(stageAssets, normalized.slice('site-assets/'.length));
+          if (!target) continue;
+          mkdirSync(path.dirname(target), { recursive: true });
+          writeFileSync(target, entry.data);
+          assetCount += 1;
+        }
+      }
+
+      // 还原前强制对当前库做一次热备份，兜底可回退。
+      mkdirSync(this.paths.backups, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const safetyBackup = path.join(this.paths.backups, `pre-restore-${stamp}.sqlite`);
+      this.raw.exec(`VACUUM INTO '${safetyBackup.replace(/'/g, "''")}'`);
+
+      const tables = schema.ALL_TABLES.map((t) => getTableName(t));
+      this.raw.pragma('foreign_keys = OFF');
+      let attached = false;
+      try {
+        this.raw.exec(`ATTACH DATABASE '${tmpSqlite.replace(/'/g, "''")}' AS restore_src`);
+        attached = true;
+
+        const copyTx = this.raw.transaction(() => {
+          for (const table of [...tables].reverse()) {
+            this.raw.exec(`DELETE FROM main."${table}"`);
+          }
+          for (const table of tables) {
+            const cols = (
+              this.raw.prepare(`PRAGMA main.table_info("${table}")`).all() as { name: string }[]
+            ).map((c) => `"${c.name}"`);
+            if (cols.length === 0) continue;
+            const colList = cols.join(', ');
+            this.raw.exec(
+              `INSERT INTO main."${table}" (${colList}) SELECT ${colList} FROM restore_src."${table}"`,
+            );
+          }
+          const hasMainSeq = Boolean(
+            this.raw
+              .prepare("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='sqlite_sequence'")
+              .get(),
+          );
+          const hasSrcSeq = Boolean(
+            this.raw
+              .prepare(
+                "SELECT 1 FROM restore_src.sqlite_master WHERE type='table' AND name='sqlite_sequence'",
+              )
+              .get(),
+          );
+          if (hasMainSeq) {
+            this.raw.exec('DELETE FROM main.sqlite_sequence');
+            if (hasSrcSeq) {
+              this.raw.exec(
+                'INSERT INTO main.sqlite_sequence (name, seq) SELECT name, seq FROM restore_src.sqlite_sequence',
+              );
+            }
+          }
+        });
+        copyTx();
+      } finally {
+        if (attached) {
+          try {
+            this.raw.exec('DETACH DATABASE restore_src');
+          } catch {
+            /* 若已自动卸载则忽略 */
+          }
+        }
+        this.raw.pragma('foreign_keys = ON');
+      }
+
+      try {
+        this.raw.pragma('wal_checkpoint(TRUNCATE)');
+      } catch {
+        /* 内存库或只读状态下忽略 */
+      }
+
+      const siteAssetsDir = path.join(this.config.dataDir, 'site-assets');
+      rmSync(this.paths.uploads, { recursive: true, force: true });
+      mkdirSync(this.paths.uploads, { recursive: true });
+      cpSync(stageUploads, this.paths.uploads, { recursive: true });
+
+      rmSync(siteAssetsDir, { recursive: true, force: true });
+      mkdirSync(siteAssetsDir, { recursive: true });
+      cpSync(stageAssets, siteAssetsDir, { recursive: true });
+
+      const projectCount = (
+        this.raw.prepare('SELECT COUNT(*) AS c FROM projects').get() as { c: number }
+      ).c;
+
+      return {
+        ok: true,
+        safetyBackup,
+        restored: {
+          projects: projectCount,
+          uploads: uploadCount,
+          siteAssets: assetCount,
+          sqliteBytes: check.sqliteBytes,
+        },
+      };
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
 
   backup(): BackupResult {

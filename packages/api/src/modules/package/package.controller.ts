@@ -57,4 +57,11 @@ export class PackageController {
     if (typeof body?.dataBase64 !== 'string') throw new HttpError(400, 'dataBase64 必须是字符串');
     return this.svc.checkBackup(body.dataBase64);
   }
+
+  @Post('backup/restore')
+  @ApiOperation({ summary: '从备份 zip 安全还原（先自动备份当前库，再事务替换）' })
+  restoreBackup(@Body() body: Record<string, unknown>) {
+    if (typeof body?.dataBase64 !== 'string') throw new HttpError(400, 'dataBase64 必须是字符串');
+    return this.svc.restoreBackup(body.dataBase64);
+  }
 }

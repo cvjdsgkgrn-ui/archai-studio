@@ -27,4 +27,6 @@
 - 深化出口走 bridge（Python + MCP）：几何仍由 massing.mjs 算一次，依赖只进 bridge/requirements.txt（ADR-0012）
 - 概念平面走骨架驱动的四步管线：骨架 → 单元块 → Power 多边形 → 选择性吸附（ADR-0013，算法细节见 `docs/design/floor-plan-algorithm.md`）
 
+- 场地升为第 1 阶段（阶段总数 10）：site 在 brief 前，stageDone 读 sites.boundary（ADR-0014）
+
 编号约定：`docs/adr/` 只放「决定」（短文档），算法推导、实测数据与论文对照放 `docs/design/`，避免同一编号出现两份文件。

@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 type Size = 'sm' | 'md';
@@ -11,7 +11,7 @@ type Size = 'sm' | 'md';
  */
 const VARIANT: Record<Variant, string> = {
   primary:
-    'border-accent bg-accent text-white shadow-[0_4px_10px_rgba(37,99,235,0.16)] hover:border-accent-strong hover:bg-accent-strong',
+    'border-accent bg-accent text-surface shadow-card hover:border-accent-strong hover:bg-accent-strong',
   secondary: 'border-line-strong bg-surface text-ink hover:bg-surface-2',
   ghost: 'border-transparent bg-transparent text-muted hover:bg-surface-2 hover:text-ink',
   danger: 'border-line-strong bg-surface text-danger hover:border-danger/40 hover:bg-danger-soft',
@@ -28,9 +28,13 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode;
 }
 
-export function Button({ variant = 'secondary', size = 'md', icon, children, className = '', ...rest }: ButtonProps) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { variant = 'secondary', size = 'md', icon, children, className = '', ...rest },
+  ref,
+) {
   return (
     <button
+      ref={ref}
       type="button"
       className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border font-semibold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-55 ${VARIANT[variant]} ${SIZE[size]} ${className}`}
       {...rest}
@@ -39,4 +43,4 @@ export function Button({ variant = 'secondary', size = 'md', icon, children, cla
       {children}
     </button>
   );
-}
+});

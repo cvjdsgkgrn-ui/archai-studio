@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
 import { Callout } from '../../components/Callout.js';
+import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label } from '../../components/Field.js';
 import { ZoneCanvas } from '../../components/ZoneCanvas.js';
@@ -64,6 +65,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   const duplicate = useDuplicateZoning(projectId);
   const [name, setName] = useState('');
   const [openId, setOpenId] = useState<number | null>(null);
+  const { askConfirm, dialog } = useConfirmDialog();
 
   // 列表按最新一版在前，故第一项即最新版；只做只读比对，不触发额外请求。
   const latestZoning = zonings.data?.[0] ?? null;
@@ -108,10 +110,17 @@ export function ZoningStage({ projectId }: { projectId: number }) {
       : 0;
 
   const generate = () => {
+    const baseSiteData = { ...(project.data?.site_data ?? {}) } as Record<string, unknown>;
+    if (site.data && site.data.boundary.length >= 3) {
+      // 场地已存在时由后端直接读取第 1 阶段 sites.boundary 尺寸与净面积，不带入旧 site_data 尺寸。
+      delete baseSiteData.width;
+      delete baseSiteData.depth;
+      delete baseSiteData.area;
+    }
     create.mutate({
       brief: project.data?.brief ?? '',
       site: project.data?.site ?? '',
-      site_data: project.data?.site_data ?? {},
+      site_data: baseSiteData,
       name,
     });
   };
@@ -207,8 +216,13 @@ export function ZoningStage({ projectId }: { projectId: number }) {
                     <Button
                       size="sm"
                       variant="danger"
-                      onClick={() => {
-                        if (confirm(`删除分区「${z.name}」？`)) remove.mutate(z.id);
+                      onClick={async () => {
+                        const ok = await askConfirm({
+                          title: '删除分区',
+                          message: `删除分区「${z.name}」？`,
+                          confirmLabel: '删除',
+                        });
+                        if (ok) remove.mutate(z.id);
                       }}
                     >
                       删除
@@ -245,6 +259,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
       {duplicate.error ? <ErrorNote error={duplicate.error} /> : null}
+      {dialog}
     </div>
   );
 }

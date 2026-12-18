@@ -1,6 +1,7 @@
 // 设置与密钥分离存储：
 // - settings.json 只放非敏感配置，随时可给前端看；
 // - secrets.json 只放 API Key，权限 0600，任何接口都不回显。
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AppPaths } from '../../config.js';
@@ -19,16 +20,19 @@ export const SETTINGS_DEFAULTS = {
     useGatewayKey: false,
     model: '',
   },
-  // 账号模式：用激活码换来的额度调在线服务。baseUrl 固定，不给用户改 ——
-  // 用户改了就绕过了计费，那是我们自己的损失。
+  // 账号模式：用登录/激活码换来的额度调网关服务。
   account: {
     baseUrl: 'https://api.archaistudio.cn/v1',
     token: '',
     plan: '',
     activatedAt: '',
+    mode: 'guest' as 'guest' | 'gateway',
+    email: '',
+    displayName: '本地建筑师',
+    machineId: '',
   },
   ui: {
-    theme: 'auto',
+    theme: 'light',
     density: 'comfortable',
     showGrid: true,
   },
@@ -138,6 +142,17 @@ export class SettingsService {
     return typeof secrets.accountToken === 'string' ? secrets.accountToken.trim() : '';
   }
 
+  /** 本机稳定标识（用于激活码绑定），首次读取时生成并写入 settings.json。 */
+  machineId(): string {
+    const cur = this.load();
+    const account = (cur.account ?? {}) as Json;
+    const existing = typeof account.machineId === 'string' ? account.machineId.trim() : '';
+    if (existing) return existing;
+    const generated = `archai-${randomUUID()}`;
+    this.update({ account: { machineId: generated } });
+    return generated;
+  }
+
   gatewayKey(): string {
     const env = String(process.env.DSH_OPENAI_GATEWAY_API_KEY || '').trim();
     if (env) return env;
@@ -199,12 +214,15 @@ export class SettingsService {
     if (isPlainObject(patch.account)) {
       const acc = patch.account;
       const next: Json = {};
-      // 允许改 baseUrl 是为了自测与私有部署；正式包里前端不给这个输入框。
       if (acc.baseUrl !== undefined) {
         next.baseUrl = asString(acc.baseUrl, curAcc.baseUrl) || curAcc.baseUrl;
       }
       if (acc.plan !== undefined) next.plan = asString(acc.plan, '', 40);
       if (acc.activatedAt !== undefined) next.activatedAt = asString(acc.activatedAt, '', 40);
+      if (acc.mode === 'guest' || acc.mode === 'gateway') next.mode = acc.mode;
+      if (acc.email !== undefined) next.email = asString(acc.email, '', 120);
+      if (acc.displayName !== undefined) next.displayName = asString(acc.displayName, '', 40) || '本地建筑师';
+      if (acc.machineId !== undefined) next.machineId = asString(acc.machineId, '', 80);
       allowed.account = next;
     }
     if (isPlainObject(patch.ui)) {
@@ -248,12 +266,13 @@ export class SettingsService {
     // 只有明确传入新的非占位字符串才改写密钥；传 null 表示清除。
     if (isPlainObject(patch.ai) && Object.hasOwn(patch.ai, 'apiKey')) {
       const value = patch.ai.apiKey;
+      const secrets = readJson(this.paths.secrets, {});
       if (value === null || value === '') {
-        const secrets = readJson(this.paths.secrets, {});
         delete secrets.apiKey;
         writeJson(this.paths.secrets, secrets, 0o600);
       } else if (typeof value === 'string' && value !== '***' && !value.startsWith('***')) {
-        writeJson(this.paths.secrets, { apiKey: value.trim() }, 0o600);
+        secrets.apiKey = value.trim();
+        writeJson(this.paths.secrets, secrets, 0o600);
       }
       // 值等于 *** 时视为「保持原密钥」，什么都不做。
     }

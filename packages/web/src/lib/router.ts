@@ -5,6 +5,8 @@
 //
 // 阶段记忆存 localStorage：用户从「体块」切到别的项目再切回来，应该回到体块。
 
+import { STAGES } from '@archai/core';
+
 export type Route =
   | { name: 'projects' }
   | { name: 'settings' }
@@ -13,12 +15,14 @@ export type Route =
 
 const STAGE_PREFIX = 'archai:stage:';
 
-function lastStage(projectId: number): string {
+const DEFAULT_STAGE = STAGES[0]?.key ?? 'site';
+
+export function lastStage(projectId: number): string {
   try {
-    return localStorage.getItem(STAGE_PREFIX + String(projectId)) || 'brief';
+    return localStorage.getItem(STAGE_PREFIX + String(projectId)) || DEFAULT_STAGE;
   } catch {
     // 隐私模式下 localStorage 会抛；回落到默认阶段而不是崩。
-    return 'brief';
+    return DEFAULT_STAGE;
   }
 }
 

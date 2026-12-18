@@ -58,6 +58,12 @@ export class ProjectController {
     return this.repo.remove(id);
   }
 
+  @Post(':id/duplicate')
+  @ApiOperation({ summary: '克隆项目（保留任务书、场地、案例与分区方案）' })
+  duplicate(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown> = {}) {
+    return this.repo.duplicate(id, typeof body?.name === 'string' ? body.name : undefined);
+  }
+
   @Get(':id/overview')
   @ApiOperation({ summary: '概览：计数 + 最新产物 + 阶段完成度' })
   overview(@Param('id', ParseIntPipe) id: number) {

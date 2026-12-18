@@ -13,6 +13,11 @@ scripts/history/dump/
 desktop/dist/
 desktop/build/icon.iconset/
 desktop/node_modules/
+desktop-tauri/node_modules/
+desktop-tauri/package-lock.json
+desktop-tauri/src-tauri/target/
+desktop-tauri/src-tauri/resources/
+desktop-tauri/.cache/
 
 
 # 新架构（v2）：构建产物与 workspace 输出不进仓库

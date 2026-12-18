@@ -1,19 +1,15 @@
-// Agent 主循环：模型决定调哪个工具，服务端执行，结果回灌，再问一次。
+// Agent 主循环：支持在线模型多轮工具调用、SSE 实时步进事件、会话持久化与离线确定性工具路由。
 //
-// 一条铁律（与 legacy 一致）：**模型只负责「调哪个工具、给什么参数」和把结果讲成人话**。
+// 铁律：**模型只负责「调哪个工具、给什么参数」和把结果讲成人话**。
 // 几何、面积、层高全部由 core 的确定性函数算，模型不产生任何数字。
-//
-// 与 legacy 的三处差别：
-//   1. 工具调用走闸门（gateToolCall），没有旁路
-//   2. 只读模式（allowWrite=false）时写操作直接被拒，不是靠提示词约束
-//   3. 轮次用尽时**不再调一次模型**要总结——那一次同样可能编数
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { findTool, type ToolDefinition } from '@archai/core';
 import { AiService } from '../ai/ai.service.js';
 import { AgentToolExecutor, type ToolRunResult } from './agent-tool.executor.js';
+import { AgentRepository } from './agent.repository.js';
 import { AI_SVC } from '../ai/ai.tokens.js';
 import { badRequest } from '../../common/http-error.js';
-import { AGENT_EXECUTOR } from './agent.tokens.js';
+import { AGENT_EXECUTOR, AGENT_REPO } from './agent.tokens.js';
 
 export interface AgentStep {
   round: number;
@@ -31,28 +27,41 @@ export interface AgentRunResult {
   rounds: number;
   offline: boolean;
   model: string;
+  sessionId?: number;
 }
+
+export type AgentStreamEvent =
+  | { type: 'start'; sessionId?: number; offline: boolean; model: string }
+  | { type: 'step'; step: AgentStep }
+  | { type: 'done'; result: AgentRunResult }
+  | { type: 'error'; error: string };
 
 export interface AgentRunInput {
   projectId?: number | null;
+  sessionId?: number | null;
   question: string;
   history?: { role: 'user' | 'assistant'; content: string }[];
   maxRounds?: number;
   /** 只读模式：写类工具会被闸门拒绝 */
   allowWrite?: boolean;
+  /** 离线时显式允许本地确定性工具路由（默认 false 保持离线契约） */
+  allowOfflineTools?: boolean;
+  stage?: string;
+  signal?: AbortSignal;
+  onEvent?: (evt: AgentStreamEvent) => void;
 }
 
 const SYSTEM = [
-  '你在一台本机的建筑设计工作台里，代替设计师操作工具。',
+  '你是 ArchAI Studio 的核心智能设计 Agent，统领全 10 阶段设计流程（场地→任务书→案例→辩论→分区→体块→风格→思维链→素材→深化），十个阶段是你的附属工具与结构化产物面板。',
   '',
   '规则：',
   '1. 任何数字都来自工具返回值。不要自己算面积、层高、GFA，不要估算——工具不给你就说不给。',
-  '2. 一次只调一个工具，看结果再决定下一步。',
+  '2. 一次只调一个工具，看结果再决定下一步，可以连续串联多个阶段工具直到完成目标。',
   '3. 需要 projectId 而用户没给时，先调 list_projects。有多个项目就列出来问，别猜。',
-  '4. 工具报错就把错误原文说出来，不要换个参数硬试第二遍。',
-  '5. 说结论时说清依据来自哪一步工具结果；没做的部分明说没做。',
-  '6. 用简体中文，短句，不写客套。',
-  '7. compute_* 是「先算给你看」，不写库；只有用户明确要保存时才调 save_*。',
+  '4. 需要盘点进度、检查缺漏或自动推进时，先用 get_overview 看清 10 阶段完成矩阵，再调度对应阶段工具补齐。',
+  '5. 工具报错就把错误原文说出来，不要换个参数硬试第二遍。',
+  '6. compute_* 是「先算给你看」，不写库；只有用户明确要求保存或自动推进落地时才调 save_* / append_*，并在末尾提示设计师可在右侧附属阶段面板继续微调。',
+  '7. 用简体中文，短句，不写客套。',
 ].join('\n');
 
 const CALL_FORMAT = [
@@ -77,8 +86,6 @@ export function parseToolCall(text: string): { tool: string; args: Record<string
       if (!parsed || typeof parsed !== 'object') continue;
       const obj = parsed as { tool?: unknown; args?: unknown };
       if (typeof obj.tool !== 'string') continue;
-      // 名字必须在工具表里：不存在就当「这不是工具调用」，让模型走正常答复路径，
-      // 而不是把一个拼错的名字送进执行器再报一次错。
       if (!findTool(obj.tool)) continue;
       const args =
         obj.args && typeof obj.args === 'object' && !Array.isArray(obj.args)
@@ -101,14 +108,29 @@ export function summarizeStep(step: AgentStep): string {
   if (Array.isArray(r)) return `${r.length} 条`;
   if (typeof r !== 'object') return String(r).slice(0, 120);
   const obj = r as Record<string, unknown>;
+  if ('doneCount' in obj && 'totalStages' in obj) {
+    return `已完成 ${obj.doneCount}/${obj.totalStages} 阶段`;
+  }
+  if ('leading' in obj && 'dims' in obj) {
+    const leading = (obj.leading as string[] | undefined)?.join('、') || '暂无';
+    return `主导风格：${leading}`;
+  }
   if ('zoningId' in obj) {
     const site = (obj.site ?? {}) as { area?: number };
     return `分区 ${obj.zoningId}，${(obj.zones as unknown[] | undefined)?.length ?? 0} 个，${site.area ?? '?'} ㎡`;
   }
   if ('massingId' in obj) return `体块 ${obj.massingId}，${(obj.blocks as unknown[] | undefined)?.length ?? 0} 块`;
-  if ('saved' in obj && obj.saved === false) return `算得 ${(obj.zones as unknown[] | undefined)?.length ?? (obj.blocks as unknown[] | undefined)?.length ?? 0} 个（未保存）`;
+  if ('saved' in obj && obj.saved === false) {
+    const n =
+      (obj.zones as unknown[] | undefined)?.length ?? (obj.blocks as unknown[] | undefined)?.length ?? 0;
+    return `算得 ${n} 个（未保存）`;
+  }
   if ('formats' in obj) return `${(obj.formats as unknown[]).length} 种格式`;
-  if ('entryId' in obj) return `第 ${obj.seq} 条`;
+  if ('shadowLength' in obj) return `影长 ${obj.shadowLength} m`;
+  if ('entryId' in obj) return `思维链第 ${obj.seq} 条`;
+  if ('memoId' in obj) return `已记入备忘 #${obj.memoId}`;
+  if ('caseId' in obj) return `已收录案例「${obj.title}」`;
+  if ('area' in obj && 'vertices' in obj) return `净用地 ${obj.area} ㎡（${obj.vertices} 点）`;
   if ('id' in obj && 'name' in obj) return String(obj.name);
   return Object.keys(obj).slice(0, 4).join('、');
 }
@@ -130,17 +152,57 @@ export class AgentRunner {
   constructor(
     @Inject(AI_SVC) private readonly ai: AiService,
     @Inject(AGENT_EXECUTOR) private readonly executor: AgentToolExecutor,
+    @Optional() @Inject(AGENT_REPO) private readonly repo?: AgentRepository,
   ) {}
 
   async run(input: AgentRunInput): Promise<AgentRunResult> {
     const question = String(input.question ?? '').trim();
-    // 用 badRequest 而不是普通 Error：后者会被过滤器归成 500 +「服务器内部错误」，
-    // 前端拿不到「问题不能为空」这句话，用户会以为程序坏了。
     if (!question) throw badRequest('问题不能为空');
     const maxRounds = Math.min(Math.max(Number(input.maxRounds) || 6, 1), 10);
     const allowWrite = input.allowWrite !== false;
 
+    const sessionId = input.sessionId ?? undefined;
+    let history = input.history ?? [];
+    if (sessionId && this.repo) {
+      const existing = this.repo.getSession(sessionId);
+      if (!history.length) {
+        history = existing.messages.map((m) => ({ role: m.role, content: m.content }));
+      }
+      this.repo.appendMessage(sessionId, { role: 'user', content: question });
+    }
+
     const status = this.ai.status();
+    const isOffline = status.provider === 'mock' || !status.ready;
+    const modelName = isOffline && input.allowOfflineTools ? 'offline-deterministic' : this.ai.modelName();
+
+    input.onEvent?.({
+      type: 'start',
+      sessionId,
+      offline: isOffline,
+      model: modelName,
+    });
+
+    if (isOffline && input.allowOfflineTools) {
+      const res = await this.runOfflineDeterministic({
+        ...input,
+        question,
+        allowWrite,
+        sessionId,
+      });
+      if (sessionId && this.repo) {
+        this.repo.appendMessage(sessionId, {
+          role: 'assistant',
+          content: res.reply,
+          steps: res.steps,
+          rounds: res.rounds,
+          offline: res.offline,
+          model: res.model,
+        });
+      }
+      input.onEvent?.({ type: 'done', result: res });
+      return res;
+    }
+
     const tools = await this.availableTools(allowWrite);
 
     const context: string[] = [];
@@ -150,19 +212,19 @@ export class AgentRunner {
         const p = read.result as { name: string; brief?: string; site?: string; id: number };
         context.push(
           `当前项目：${p.name}（id ${p.id}）`,
+          input.stage ? `设计师当前所在阶段：${input.stage}` : '',
           p.brief ? `任务书：${String(p.brief).slice(0, 800)}` : '任务书：空',
           p.site ? `基地：${p.site}` : '',
         );
       }
     }
-    if (input.history?.length) {
-      const recent = input.history
+    if (history.length) {
+      const recent = history
         .slice(-6)
         .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${String(m.content ?? '').slice(0, 300)}`);
       context.push(`最近对话：\n${recent.join('\n')}`);
     }
 
-    // 只读模式要在提示词里也说清：模型不会去调一个它知道会被拒的工具
     const modeNote = allowWrite ? '' : '当前是只读模式：save_* / append_* 会被拒绝，只能读和算。';
     let transcript = [context.filter(Boolean).join('\n'), modeNote, toolPrompt(tools), CALL_FORMAT, `用户：${question}`]
       .filter(Boolean)
@@ -173,8 +235,16 @@ export class AgentRunner {
     let rounds = 0;
 
     while (rounds < maxRounds) {
+      if (input.signal?.aborted) {
+        reply = '（已手动停止执行。）';
+        break;
+      }
       rounds += 1;
       const raw = await this.ai.generate({ prompt: transcript, system: SYSTEM, task: 'agent' });
+      if (input.signal?.aborted) {
+        reply = '（已手动停止执行。）';
+        break;
+      }
       const text = String(raw ?? '').trim();
       const call = parseToolCall(text);
 
@@ -186,9 +256,17 @@ export class AgentRunner {
       const tool = findTool(call.tool);
       const out: ToolRunResult = await this.executor.run(call.tool, call.args, { allowWrite });
       const blocked = !out.ok && Boolean((out.result as { error?: string })?.error?.includes('只读模式'));
-      steps.push({ round: rounds, tool: call.tool, args: call.args, ok: out.ok, result: out.result, blocked });
+      const step: AgentStep = {
+        round: rounds,
+        tool: call.tool,
+        args: call.args,
+        ok: out.ok,
+        result: out.result,
+        blocked,
+      };
+      steps.push(step);
+      input.onEvent?.({ type: 'step', step });
 
-      // 结果回灌：只给数据，不加评价词，避免模型顺着夸。
       transcript += [
         '',
         `已调用 ${call.tool}（${tool?.tier ?? '?'}）：`,
@@ -200,8 +278,6 @@ export class AgentRunner {
     }
 
     if (!reply) {
-      // 轮次用尽时不再问模型一次「总结一下」——那一次同样可能编数。
-      // 直接给出可核对的执行轨迹摘要，并说明没有结论。
       const done = steps.filter((s) => s.ok).map((s) => `${s.tool}：${summarizeStep(s)}`);
       reply = [
         `（已用满 ${maxRounds} 轮，没有得出结论。下面是实际执行过的步骤，没有额外推断。）`,
@@ -212,12 +288,282 @@ export class AgentRunner {
         .join('\n');
     }
 
-    return {
+    const finalResult: AgentRunResult = {
       reply,
       steps,
       rounds,
-      offline: status.provider === 'mock' || !status.ready,
+      offline: isOffline,
       model: this.ai.modelName(),
+      ...(sessionId ? { sessionId } : {}),
+    };
+
+    if (sessionId && this.repo) {
+      this.repo.appendMessage(sessionId, {
+        role: 'assistant',
+        content: finalResult.reply,
+        steps: finalResult.steps,
+        rounds: finalResult.rounds,
+        offline: finalResult.offline,
+        model: finalResult.model,
+      });
+    }
+    input.onEvent?.({ type: 'done', result: finalResult });
+    return finalResult;
+  }
+
+  /**
+   * 离线确定性工具路由：未配外部大模型 Key 时，按明确的关键词意图直接驱动核心确定性算法。
+   * 所有结果严格标注为「离线确定性计算」，不假装经过大模型推理。
+   */
+  private async runOfflineDeterministic(
+    input: AgentRunInput & { question: string; allowWrite: boolean; sessionId?: number },
+  ): Promise<AgentRunResult> {
+    const q = input.question;
+    const steps: AgentStep[] = [];
+    let round = 0;
+
+    const invoke = async (tool: string, args: Record<string, unknown>) => {
+      if (input.signal?.aborted) return null;
+      round += 1;
+      const out = await this.executor.run(tool, args, { allowWrite: input.allowWrite });
+      const blocked = !out.ok && Boolean((out.result as { error?: string })?.error?.includes('只读模式'));
+      const step: AgentStep = { round, tool, args, ok: out.ok, result: out.result, blocked };
+      steps.push(step);
+      input.onEvent?.({ type: 'step', step });
+      return out;
+    };
+
+    let pid = input.projectId ?? null;
+    if (!pid) {
+      const listOut = await invoke('list_projects', {});
+      const list = Array.isArray(listOut?.result) ? (listOut.result as { id: number; name: string }[]) : [];
+      if (!list.length) {
+        return {
+          reply: '【离线确定性模式】本机还没有项目。请先在项目页新建或用模板创建项目后再试。',
+          steps,
+          rounds: round,
+          offline: true,
+          model: 'offline-deterministic',
+          ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        };
+      }
+      if (list.length === 1) {
+        pid = list[0]!.id;
+      } else {
+        const names = list.map((p) => `- [${p.id}] ${p.name}`).join('\n');
+        return {
+          reply: `【离线确定性模式】本机共有 ${list.length} 个项目，请先在上方「项目」下拉框里选中一个再运行：\n${names}`,
+          steps,
+          rounds: round,
+          offline: true,
+          model: 'offline-deterministic',
+          ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        };
+      }
+    }
+
+    const lines: string[] = ['【离线确定性工具执行结果（未连接大模型，数字均来自确定性内核）】'];
+    const wantsAutoPipeline = /自动推进|一键推进|全流程|串联推进|pipeline/i.test(q);
+    const wantsSave = wantsAutoPipeline || /保存|写入|落库|生成并存/.test(q);
+    let matched = false;
+
+    if (wantsAutoPipeline) {
+      const ov = await invoke('get_overview', { projectId: pid });
+      const st = await invoke('get_site', { projectId: pid });
+      const proj = await invoke('get_project', { projectId: pid });
+      const briefText = String((proj?.result as { brief?: string })?.brief ?? '');
+      const siteArea = st?.ok ? Number((st.result as { area?: number }).area || 0) : undefined;
+
+      if (ov?.ok) {
+        const d = ov.result as { name: string; doneCount: number; totalStages: number };
+        lines.push(`• 已启动项目「${d.name}」核心流程自动推进（原进度 ${d.doneCount}/${d.totalStages}）。`);
+      }
+      if (st?.ok) {
+        const d = st.result as { area: number; bounds?: { width: number; depth: number } | null };
+        lines.push(
+          `• 第 1 阶段场地核验：净用地 ${d.area} ㎡${d.bounds ? `（外框 ${d.bounds.width}×${d.bounds.depth} m）` : ''}。`,
+        );
+      }
+      if (briefText.trim()) {
+        await invoke('compute_budget', { brief: briefText, ...(siteArea ? { siteArea } : {}) });
+      }
+      const zOut = await invoke(input.allowWrite ? 'save_zoning' : 'compute_zoning', { projectId: pid });
+      if (zOut?.ok) {
+        const d = zOut.result as { zoningId?: number; zones?: { label: string; area: number }[] };
+        lines.push(
+          `• 第 5 阶段分区${d.zoningId ? `已落库 (#${d.zoningId})` : '已试算'}：共 ${(d.zones ?? []).length} 个功能区。`,
+        );
+      }
+      const mOut = await invoke(input.allowWrite ? 'save_massing' : 'compute_massing', { projectId: pid });
+      if (mOut?.ok) {
+        const d = mOut.result as { massingId?: number; blocks?: { label: string; mH: number }[]; totalFloorArea?: number };
+        lines.push(
+          `• 第 6 阶段体块${d.massingId ? `已落库 (#${d.massingId})` : '已推导'}：${(d.blocks ?? []).length} 个体块${d.totalFloorArea ? `，总建面 ${d.totalFloorArea} ㎡` : ''}。`,
+        );
+      }
+      const styleOut = await invoke('compute_style', { projectId: pid });
+      if (styleOut?.ok) {
+        const d = styleOut.result as { leading: string[] };
+        lines.push(`• 第 7 阶段风格主导意向：${d.leading.join('、') || '暂无'}。`);
+      }
+      if (input.allowWrite) {
+        await invoke('append_note', {
+          projectId: pid,
+          title: 'Agent 核心流程自动推进',
+          body: lines.slice(1).join('\n'),
+        });
+        lines.push('• 已同步写入第 8 阶段思维链，可在右侧「附属 10 阶段面板」点开任意阶段继续精调。');
+      }
+      return {
+        reply: lines.join('\n'),
+        steps,
+        rounds: round,
+        offline: true,
+        model: 'offline-deterministic',
+        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      };
+    }
+
+    if (/缺什么|进度|概览|状态|阶段|checklist/.test(q)) {
+      matched = true;
+      const ov = await invoke('get_overview', { projectId: pid });
+      if (ov?.ok) {
+        const d = ov.result as { name: string; doneCount: number; totalStages: number; missing: string[] };
+        lines.push(`• 项目「${d.name}」当前完成 ${d.doneCount}/${d.totalStages} 阶段。`);
+        lines.push(d.missing.length ? `• 尚待推进：${d.missing.join('、')}` : '• 全 10 个阶段均已有产出。');
+      }
+    }
+
+    let siteAreaFromSite: number | undefined;
+    if (/场地|红线|边界|面积|多边形|底图|预算|任务书|指标|够不够/.test(q)) {
+      const st = await invoke('get_site', { projectId: pid });
+      if (st?.ok) {
+        const d = st.result as { area: number; perimeter: number; bounds?: { width: number; depth: number } | null };
+        if (d.area > 0) siteAreaFromSite = d.area;
+        if (/场地|红线|边界|面积|多边形|底图/.test(q)) {
+          matched = true;
+          const box = d.bounds ? `，外框 ${d.bounds.width}×${d.bounds.depth} m` : '';
+          lines.push(`• 场地净用地 ${d.area} ㎡，周长 ${d.perimeter} m${box}。`);
+        }
+      }
+    }
+
+    if (/日照|阴影|影长/.test(q)) {
+      matched = true;
+      const hMatch = /(\d+(?:\.\d+)?)\s*(?:m|米)/.exec(q);
+      const height = hMatch ? Number(hMatch[1]) : 18;
+      const sh = await invoke('compute_shadow', { height });
+      if (sh?.ok) {
+        const d = sh.result as { height: number; shadowLength: number; altitude: number };
+        lines.push(`• 建筑高度 ${d.height} m：冬至正午太阳高度角 ${d.altitude}°，理论影长 ${d.shadowLength} m。`);
+      }
+    }
+
+    if (/预算|任务书|指标|够不够/.test(q)) {
+      matched = true;
+      const proj = await invoke('get_project', { projectId: pid });
+      const briefText = String((proj?.result as { brief?: string })?.brief ?? '');
+      const bg = await invoke('compute_budget', {
+        brief: briefText,
+        ...(siteAreaFromSite ? { siteArea: siteAreaFromSite } : {}),
+      });
+      if (bg?.ok) {
+        const d = bg.result as { buildableArea: number; totalGfaRequired: number | null; analysis: string };
+        const reqText = d.totalGfaRequired != null ? `，任务书需求总建面 ${d.totalGfaRequired} ㎡` : '';
+        lines.push(`• 任务书预算核对：可建基底约 ${d.buildableArea} ㎡${reqText}。`);
+        if (d.analysis) lines.push(`• 分析：${d.analysis}`);
+      }
+    }
+
+    if (/分区|功能/.test(q)) {
+      matched = true;
+      const zOut = await invoke(wantsSave ? 'save_zoning' : 'compute_zoning', { projectId: pid });
+      const zBlocked =
+        !zOut?.ok && Boolean((zOut?.result as { error?: string })?.error?.includes('只读模式'));
+      if (zOut?.ok) {
+        const d = zOut.result as { zoningId?: number; zones?: { label: string; area: number; floors: number }[]; analysis?: string };
+        const summary = (d.zones ?? []).map((z) => `${z.label}(${z.area}㎡/${z.floors}层)`).join('、');
+        lines.push(`• ${d.zoningId ? `已保存分区 #${d.zoningId}` : '分区试算（未写库）'}：${summary}`);
+        if (d.analysis) lines.push(`• ${d.analysis}`);
+      } else if (zBlocked) {
+        lines.push(`• 保存分区被只读模式拦截，改为执行纯试算。`);
+        const cz = await invoke('compute_zoning', { projectId: pid });
+        if (cz?.ok) {
+          const d = cz.result as { zones?: { label: string; area: number }[] };
+          lines.push(`• 试算得 ${(d.zones ?? []).length} 个功能区。`);
+        }
+      }
+    }
+
+    if (/体块|体量|层数|建筑/.test(q)) {
+      matched = true;
+      const mOut = await invoke(wantsSave ? 'save_massing' : 'compute_massing', { projectId: pid });
+      if (mOut?.ok) {
+        const d = mOut.result as { massingId?: number; blocks?: { label: string; layers: number; mH: number }[]; note?: string };
+        if (d.note) {
+          lines.push(`• ${d.note}`);
+        } else {
+          const summary = (d.blocks ?? []).map((b) => `${b.label}(${b.layers}层/${b.mH}m)`).join('、');
+          lines.push(`• ${d.massingId ? `已保存体块 #${d.massingId}` : '体块推导（未写库）'}：${summary}`);
+        }
+      }
+    }
+
+    if (/风格|调性|气质/.test(q)) {
+      matched = true;
+      const st = await invoke('compute_style', { projectId: pid });
+      if (st?.ok) {
+        const d = st.result as { leading: string[]; suggestion: string };
+        lines.push(`• 风格主导维度：${d.leading.join('、') || '暂无'}。建议：${d.suggestion}`);
+      }
+    }
+
+    if (/案例|参考/.test(q)) {
+      matched = true;
+      const cs = await invoke('list_cases', { projectId: pid });
+      if (cs?.ok) {
+        const list = cs.result as { title: string }[];
+        lines.push(`• 已收录案例 ${list.length} 条：${list.slice(0, 5).map((c) => c.title).join('、') || '空'}`);
+      }
+    }
+
+    if (/辩论|争议/.test(q)) {
+      matched = true;
+      const db = await invoke('get_debate', { projectId: pid });
+      if (db?.ok) {
+        const d = db.result as { resolution?: string; note?: string };
+        lines.push(d.resolution ? `• 最新辩论收敛结论：${d.resolution}` : `• ${d.note ?? '暂无辩论记录'}`);
+      }
+    }
+
+    if (/思维链|记录|笔记/.test(q)) {
+      matched = true;
+      const ch = await invoke('list_chain', { projectId: pid, limit: 8 });
+      if (ch?.ok) {
+        const list = ch.result as { seq: number; title: string }[];
+        lines.push(`• 近期思维链（${list.length} 条）：${list.map((e) => `#${e.seq} ${e.title}`).join('；') || '空'}`);
+      }
+    }
+
+    if (!matched) {
+      const ov = await invoke('get_overview', { projectId: pid });
+      const proj = await invoke('get_project', { projectId: pid });
+      if (ov?.ok && proj?.ok) {
+        const d = ov.result as { name: string; doneCount: number; totalStages: number; missing: string[] };
+        lines.push(`• 当前项目「${d.name}」进度：${d.doneCount}/${d.totalStages} 阶段。`);
+        lines.push(d.missing.length ? `• 建议下一步优先补齐：${d.missing.slice(0, 3).join('、')}` : '• 全阶段均已有产出。');
+        lines.push('• 你可以尝试问我：「算一版分区」「推导体块」「检查日照 24m」「算一下风格」「现在缺什么」。');
+      }
+    }
+
+    lines.push('提示：配置 OpenAI 兼容 Key 或登录账号网关后，Agent 可进行自由多轮推理与跨阶段连续编排。');
+    return {
+      reply: lines.join('\n'),
+      steps,
+      rounds: round,
+      offline: true,
+      model: 'offline-deterministic',
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     };
   }
 

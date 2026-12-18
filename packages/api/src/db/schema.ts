@@ -262,6 +262,38 @@ export const chainEntries = sqliteTable(
   (t) => [index('idx_chain_project').on(t.project_id, t.seq)],
 );
 
+export const agentSessions = sqliteTable(
+  'agent_sessions',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    project_id: integer('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    title: text('title').default('新对话'),
+    allow_write: integer('allow_write').default(1),
+    pinned: integer('pinned').default(0),
+    created_at: text('created_at').default(''),
+    updated_at: text('updated_at').default(''),
+  },
+  (t) => [index('idx_agent_sessions_updated').on(t.pinned, t.updated_at)],
+);
+
+export const agentMessages = sqliteTable(
+  'agent_messages',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    session_id: integer('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    content: text('content').default(''),
+    steps_json: text('steps_json').default('[]'),
+    rounds: integer('rounds').default(0),
+    offline: integer('offline').default(0),
+    model: text('model').default(''),
+    created_at: text('created_at').default(''),
+  },
+  (t) => [index('idx_agent_messages_session').on(t.session_id, t.id)],
+);
+
 /** 表清单：迁移自检与「记录数对照」都从这里取，避免手写漏表。 */
 export const ALL_TABLES = [
   projects,
@@ -278,4 +310,6 @@ export const ALL_TABLES = [
   massings,
   styles,
   chainEntries,
+  agentSessions,
+  agentMessages,
 ] as const;

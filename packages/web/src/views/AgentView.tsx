@@ -1,12 +1,30 @@
-import { useState } from 'react';
+import { STAGES } from '@archai/core';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { streamAgent } from '../lib/api.js';
+import {
+  useAgentSession,
+  useAgentSessions,
+  useAgentTools,
+  useAppendChain,
+  useCreateAgentSession,
+  useDeleteAgentSession,
+  useOverview,
+  useProjects,
+  useUpdateAgentSession,
+} from '../lib/queries.js';
+import { projectPath } from '../lib/router.js';
+import type { AgentStep } from '../lib/types.js';
+import { AgentStepRow, formatAgentTrace } from '../components/AgentTrace.js';
 import { Button } from '../components/Button.js';
-import { Card, CardHead } from '../components/Card.js';
 import { Callout } from '../components/Callout.js';
+import { Card, CardHead } from '../components/Card.js';
+import { useConfirmDialog } from '../components/ConfirmDialog.js';
 import { ErrorNote } from '../components/ErrorNote.js';
-import { Label, Select, Textarea } from '../components/Field.js';
+import { Input, Label, Select, Textarea } from '../components/Field.js';
+import { useWorkspaceUi } from '../components/Notifications.js';
 import { PageHead } from '../components/PageHead.js';
-import { useAgentTools, useProjects, useRunAgent } from '../lib/queries.js';
-import type { AgentResult, AgentStep } from '../lib/types.js';
+import { STAGE_VIEWS } from './stages/registry.js';
 
 const TIER_LABEL: Record<string, string> = {
   read: '只读',
@@ -15,274 +33,679 @@ const TIER_LABEL: Record<string, string> = {
 };
 
 const TIER_TONE: Record<string, string> = {
-  read: 'bg-neutral-100 text-neutral-700',
+  read: 'bg-surface-2 text-muted',
   compute: 'bg-accent-soft text-ink',
-  'write-data': 'bg-amber-100 text-amber-800',
+  'write-data': 'bg-warning-soft text-warning',
 };
 
-/** 一步的摘要：只显示「成没成 + 关键数字」，完整结果折叠。 */
-function StepRow({ step }: { step: AgentStep }) {
-  const [open, setOpen] = useState(false);
-  const tone = step.blocked ? 'text-amber-700' : step.ok ? 'text-neutral-600' : 'text-red-700';
-  const summary = step.blocked
-    ? `已拦下：${String((step.result as { error?: string })?.error ?? '')}`
-    : !step.ok
-      ? String((step.result as { error?: string })?.error ?? '失败')
-      : summarize(step.result);
-
-  return (
-    <li className="border-b border-neutral-100 last:border-0">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-neutral-50"
-      >
-        <span className="w-5 shrink-0 text-right text-[10px] tabular-nums text-neutral-400">{step.round}</span>
-        <span className="shrink-0 font-mono text-[11px] text-neutral-800">{step.tool}</span>
-        <span className={`min-w-0 flex-1 truncate ${tone}`}>{summary}</span>
-        <span className="shrink-0 text-[10px] text-neutral-300">{open ? '收起' : '详情'}</span>
-      </button>
-      {open ? (
-        <pre className="mx-3 mb-2 max-h-64 overflow-auto rounded bg-neutral-50 p-2 text-[10px] leading-relaxed text-neutral-700">
-          {JSON.stringify({ args: step.args, result: step.result }, null, 2)}
-        </pre>
-      ) : null}
-    </li>
-  );
-}
-
-/** 与后端 summarizeStep 同口径的最简版：前端不重新解释结果，只挑能看懂的字段。 */
-function summarize(result: unknown): string {
-  if (result === null || result === undefined) return '空';
-  if (Array.isArray(result)) return `${result.length} 条`;
-  if (typeof result !== 'object') return String(result).slice(0, 80);
-  const obj = result as Record<string, unknown>;
-  if ('saved' in obj && obj.saved === false) {
-    const n =
-      (obj.zones as unknown[] | undefined)?.length ?? (obj.blocks as unknown[] | undefined)?.length ?? 0;
-    return `算得 ${n} 个（未保存）`;
-  }
-  if ('zoningId' in obj) return `分区 ${obj.zoningId}，${(obj.zones as unknown[] | undefined)?.length ?? 0} 个`;
-  if ('massingId' in obj) return `体块 ${obj.massingId}，${(obj.blocks as unknown[] | undefined)?.length ?? 0} 块`;
-  if ('formats' in obj) return `${(obj.formats as unknown[]).length} 种格式`;
-  if ('entryId' in obj) return `第 ${obj.seq} 条`;
-  if ('id' in obj && 'name' in obj) return String(obj.name);
-  return Object.keys(obj).slice(0, 4).join('、');
-}
-
-/** 复制轨迹用的纯文本：回复 + 每一步的工具调用；单条参数/结果太长按 300 字截断。 */
-function traceText(result: AgentResult): string {
-  const clip = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…` : text);
-  const asJson = (value: unknown) => {
-    try {
-      return clip(JSON.stringify(value) ?? 'null');
-    } catch {
-      return String(value);
-    }
-  };
-  const lines = [`回复：${result.reply}`, '', '工具调用轨迹：'];
-  if (!result.steps.length) lines.push('（这次没有调用任何工具）');
-  for (const step of result.steps) {
-    lines.push(
-      '',
-      `[第 ${step.round} 轮] ${step.tool}（${step.ok ? '成功' : '失败'}）`,
-      `args: ${asJson(step.args)}`,
-      `result: ${summarize(step.result) || asJson(step.result)}`,
-    );
-  }
-  return lines.join('\n');
-}
+const TOOL_TO_STAGE: Record<string, string> = {
+  get_site: 'site',
+  save_brief: 'brief',
+  list_cases: 'cases',
+  save_case: 'cases',
+  get_debate: 'debate',
+  compute_zoning: 'zoning',
+  save_zoning: 'zoning',
+  compute_massing: 'massing',
+  save_massing: 'massing',
+  inspect_exports: 'massing',
+  check_constraints: 'massing',
+  compute_section: 'massing',
+  compute_style: 'style',
+  list_chain: 'chain',
+  append_note: 'chain',
+};
 
 export function AgentView({ projectId }: { projectId: number | null }) {
+  const qc = useQueryClient();
+  const { notify, openAuth } = useWorkspaceUi();
+  const { askConfirm, dialog } = useConfirmDialog();
   const projects = useProjects();
   const tools = useAgentTools();
-  const run = useRunAgent();
+
+  const [selectedProject, setSelectedProject] = useState<string>(projectId ? String(projectId) : '');
+  const activeProjectId = selectedProject ? Number(selectedProject) : null;
+  const overview = useOverview(activeProjectId);
+
+  const sessions = useAgentSessions(activeProjectId);
+  const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
+  const sessionDetail = useAgentSession(activeSessionId);
+  const createSession = useCreateAgentSession();
+  const updateSession = useUpdateAgentSession();
+  const deleteSession = useDeleteAgentSession();
+  const appendChain = useAppendChain(activeProjectId);
 
   const [question, setQuestion] = useState('');
-  const [selectedProject, setSelectedProject] = useState<string>(projectId ? String(projectId) : '');
   const [allowWrite, setAllowWrite] = useState(true);
-  const [history, setHistory] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
-  const [result, setResult] = useState<AgentResult | null>(null);
+  const [allowOfflineTools, setAllowOfflineTools] = useState(true);
+  const [sessionFilter, setSessionFilter] = useState('');
+  const [attachedStage, setAttachedStage] = useState<string | null>(null);
+  const [showToolsModal, setShowToolsModal] = useState(false);
 
-  const submit = () => {
-    const clean = question.trim();
-    if (!clean) return;
-    const pid = selectedProject ? Number(selectedProject) : null;
-    run.mutate(
-      { projectId: pid, question: clean, allowWrite, history },
-      {
-        onSuccess: (data) => {
-          setResult(data);
-          setHistory((prev) => [
-            ...prev,
-            { role: 'user', content: clean },
-            { role: 'assistant', content: data.reply },
-          ]);
-          setQuestion('');
-        },
-      },
-    );
-  };
+  const [running, setRunning] = useState(false);
+  const [liveSteps, setLiveSteps] = useState<AgentStep[]>([]);
+  const [streamError, setStreamError] = useState<unknown>(null);
+  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setSelectedProject(projectId ? String(projectId) : '');
+    setActiveSessionId(null);
+    setAttachedStage(null);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!activeSessionId && sessions.data?.length) {
+      setActiveSessionId(sessions.data[0]!.id);
+    }
+  }, [sessions.data, activeSessionId]);
 
   const ai = tools.data?.ai;
   const aiBlocked = ai ? !ai.ready || ai.provider === 'mock' : false;
 
-  return (
-    <main className="mx-auto grid w-full max-w-5xl gap-4 px-4 py-6 sm:px-6 sm:py-8 lg:grid-cols-[1fr_18rem]">
-      <div className="lg:col-span-2">
-        <PageHead
-          eyebrow="TOOL-USE AGENT"
-          title="Agent"
-          description="说一句话派活。模型只决定调哪个工具；面积、层高、体块全部由确定性代码给出，每一步都能回看。"
-        />
-      </div>
-      <div className="grid gap-4">
-        <Card>
-          <CardHead title="Agent" note="模型只决定调哪个工具；几何与数字全部由确定性算法给出" />
-          <div className="grid gap-3 p-4">
-            <div className="flex gap-2">
-              <div className="w-56">
-                <Label>项目</Label>
-                <Select
-                  value={selectedProject}
-                  onChange={(e) => setSelectedProject((e.target as HTMLSelectElement).value)}
-                  options={[
-                    { value: '', label: '（不指定）' },
-                    ...(projects.data ?? []).map((p) => ({ value: String(p.id), label: p.name })),
-                  ]}
-                />
-              </div>
-              <label className="flex items-end gap-1.5 pb-1.5 text-xs text-neutral-700">
-                <input
-                  type="checkbox"
-                  checked={allowWrite}
-                  onChange={(e) => setAllowWrite(e.target.checked)}
-                  className="h-3.5 w-3.5"
-                />
-                允许写库
-              </label>
-            </div>
-            <div>
-              <Label hint="Ctrl/⌘ + Enter 发送">问题</Label>
-              <Textarea
-                rows={4}
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') submit();
-                }}
-                placeholder="例：帮我读一下这个项目的任务书，然后算一版分区看看够不够"
-              />
-            </div>
-            <p className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
-              {[
-                '读一下这个项目的任务书，算一版分区',
-                '把这个项目的分区和体块排一下，报一下数字',
-                '这台项目现在缺什么？',
-              ].map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => setQuestion(q)}
-                  className="underline underline-offset-2 hover:text-neutral-800"
-                >
-                  {q}
-                </button>
-              ))}
-            </p>
-            <div className="flex items-center gap-2">
-              <Button variant="primary" onClick={submit} disabled={!question.trim() || run.isPending}>
-                {run.isPending ? '运行中…' : '运行'}
-              </Button>
-              {history.length ? (
-                <Button variant="ghost" onClick={() => { setHistory([]); setResult(null); }}>
-                  清空对话
-                </Button>
-              ) : null}
-              {aiBlocked && ai ? <span className="text-xs text-amber-700">{ai.hint}</span> : null}
-            </div>
-            {run.error ? <ErrorNote error={run.error} /> : null}
-          </div>
-        </Card>
+  const invalidateProjectArtifacts = (pid: number | null) => {
+    if (!pid) return;
+    for (const key of ['overview', 'site', 'zonings', 'massings', 'chain', 'cases', 'debates', 'styles']) {
+      void qc.invalidateQueries({ queryKey: [key, pid] });
+    }
+  };
 
-        {result ? (
+  const handleNewSession = async () => {
+    const created = await createSession.mutateAsync({
+      projectId: activeProjectId,
+      title: '新对话',
+      allowWrite,
+    });
+    setActiveSessionId(created.id);
+    setStreamError(null);
+    setLiveSteps([]);
+  };
+
+  const submitPrompt = async (promptOverride?: string) => {
+    const clean = (promptOverride ?? question).trim();
+    if (!clean || running) return;
+    setRunning(true);
+    setStreamError(null);
+    setLiveSteps([]);
+    setPendingUserText(clean);
+
+    const ac = new AbortController();
+    abortRef.current = ac;
+
+    try {
+      let sid = activeSessionId;
+      if (!sid) {
+        const created = await createSession.mutateAsync({
+          projectId: activeProjectId,
+          title: '新对话',
+          allowWrite,
+        });
+        sid = created.id;
+        setActiveSessionId(sid);
+      }
+
+      const history = (sessionDetail.data?.messages ?? []).map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+
+      await streamAgent(
+        {
+          projectId: activeProjectId,
+          sessionId: sid,
+          question: clean,
+          allowWrite,
+          allowOfflineTools: aiBlocked ? allowOfflineTools : false,
+          stage: attachedStage ?? undefined,
+          history,
+        },
+        (evt) => {
+          if (evt.type === 'step') {
+            setLiveSteps((prev) => [...prev, evt.step]);
+          } else if (evt.type === 'error') {
+            setStreamError(new Error(evt.error));
+          }
+        },
+        ac.signal,
+      );
+
+      if (!promptOverride) setQuestion('');
+      void qc.invalidateQueries({ queryKey: ['agentSessions'] });
+      if (sid) void qc.invalidateQueries({ queryKey: ['agentSession', sid] });
+      if (allowWrite) invalidateProjectArtifacts(activeProjectId);
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setStreamError(err);
+      }
+    } finally {
+      abortRef.current = null;
+      setPendingUserText(null);
+      setLiveSteps([]);
+      setRunning(false);
+    }
+  };
+
+  const filteredSessions = (sessions.data ?? []).filter((s) =>
+    sessionFilter.trim()
+      ? s.title.toLowerCase().includes(sessionFilter.trim().toLowerCase()) ||
+        (s.last_preview ?? '').toLowerCase().includes(sessionFilter.trim().toLowerCase())
+      : true,
+  );
+
+  const messages = sessionDetail.data?.messages ?? [];
+  const stageMap = overview.data?.stages;
+  const doneCount = useMemo(
+    () => STAGES.filter((s) => stageMap?.[s.key] === 'done').length,
+    [stageMap],
+  );
+  const AttachedStageBody = attachedStage ? STAGE_VIEWS[attachedStage] : null;
+  const attachedMeta = attachedStage ? STAGES.find((s) => s.key === attachedStage) : null;
+
+  return (
+    <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3 px-4 py-5 sm:px-6 sm:py-6">
+      <PageHead
+        eyebrow="PRIMARY AGENT WORKSPACE"
+        title="Agent 主工作台"
+        description="由 Agent 统一调度设计任务；10 阶段流程作为附属产物栏附着在下方，随时点开微调或对照。"
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setShowToolsModal((v) => !v)}
+            >
+              {showToolsModal ? '隐藏能力契约' : `能力清单 (${tools.data?.tools.length ?? 0})`}
+            </Button>
+            {activeProjectId ? (
+              <Button
+                size="sm"
+                variant={attachedStage ? 'primary' : 'secondary'}
+                onClick={() => setAttachedStage((cur) => (cur ? null : 'site'))}
+              >
+                {attachedStage ? '收起附属阶段面板' : '展开 10 阶段附属面板'}
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+
+      {/* 附属 10 阶段工作流条：Agent 统领下的一目了然状态 + 点击展开附属手调面板 */}
+      {activeProjectId ? (
+        <section
+          aria-label="附属 10 阶段流程条"
+          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 shadow-card"
+        >
+          <span className="mr-1 shrink-0 text-[11px] font-semibold text-muted">
+            附属 10 阶段 ({doneCount}/{STAGES.length})
+          </span>
+          {STAGES.map((stage) => {
+            const isDone = stageMap?.[stage.key] === 'done';
+            const isOpen = attachedStage === stage.key;
+            return (
+              <button
+                key={stage.key}
+                type="button"
+                onClick={() => setAttachedStage((cur) => (cur === stage.key ? null : stage.key))}
+                aria-pressed={isOpen}
+                title={`${stage.index}. ${stage.label}（${isDone ? '已有产物' : '待生成'}）`}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  isOpen
+                    ? 'border-accent bg-accent text-surface'
+                    : 'border-line bg-surface-2 text-ink hover:border-line-strong'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isOpen ? 'bg-surface' : isDone ? 'bg-success' : 'bg-faint/50'
+                  }`}
+                />
+                <span className="num opacity-70">{stage.index}</span>
+                <span>{stage.label}</span>
+              </button>
+            );
+          })}
+          <span className="flex-1" />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={running}
+              onClick={() =>
+                void submitPrompt('自动推进项目核心流程：核验场地、落库分区、生成体块并做风格评估')
+              }
+            >
+              ⚡ 一键自动推进
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={running}
+              onClick={() => void submitPrompt('这个项目现在缺什么？盘点全 10 阶段进度')}
+            >
+              诊断缺口
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* 可折叠的 Agent 工具与安全边界卡 */}
+      {showToolsModal ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          <Card>
+            <CardHead title="Agent 可调用工具" note={`${tools.data?.tools.length ?? 0} 个确定性工具`} />
+            <ul className="grid max-h-56 gap-1 overflow-auto p-3 sm:grid-cols-2">
+              {(tools.data?.tools ?? []).map((t) => (
+                <li key={t.name} className="rounded-lg border border-line bg-surface-2 p-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[11px] font-semibold text-ink">{t.name}</span>
+                    <span className={`rounded px-1 text-[9.5px] leading-4 ${TIER_TONE[t.tier] ?? ''}`}>
+                      {TIER_LABEL[t.tier] ?? t.tier}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[10.5px] text-muted">{t.description}</p>
+                </li>
+              ))}
+            </ul>
+          </Card>
+          <Card>
+            <CardHead title="明确排除的能力边界" note="保证 Agent 只操作业务产物，不改写算法常量与源码" />
+            <ul className="divide-y divide-line">
+              {(tools.data?.forbidden ?? []).map((f) => (
+                <li key={f.what} className="px-3 py-2 text-[11px]">
+                  <div className="font-medium text-ink">{f.what}</div>
+                  <div className="text-muted">{f.reason}</div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
+      ) : null}
+
+      {/* 主工作区布局：左侧会话列表 + 中央 Agent 主控 + 可选右侧附属阶段面板 */}
+      <div
+        className={`grid min-h-0 flex-1 gap-4 ${
+          attachedStage && activeProjectId
+            ? 'lg:grid-cols-[14rem_minmax(0,1fr)_minmax(380px,46%)]'
+            : 'lg:grid-cols-[15rem_minmax(0,1fr)]'
+        }`}
+      >
+        {/* 左栏：持久化会话列表 */}
+        <aside className="grid min-w-0 content-start gap-3">
           <Card>
             <CardHead
-              title="结果"
-              note={`${result.rounds} 轮 · ${result.steps.length} 次工具调用 · 模型 ${result.model}`}
+              title="会话历史"
+              note={`${sessions.data?.length ?? 0} 个`}
               actions={
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  title="复制轨迹"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(traceText(result));
-                    } catch {
-                      /* clipboard 不可用时静默失败，与全站复制按钮一致 */
-                    }
-                  }}
-                >
-                  复制轨迹
+                <Button size="sm" variant="primary" onClick={() => void handleNewSession()} disabled={createSession.isPending}>
+                  + 新建
                 </Button>
               }
             />
-            <div className="grid gap-3 p-4">
-              {result.offline ? (
-                <Callout tone="warn" title="离线模式">
-                  这次没有连接真实模型：它不会操作工具，也不会给出真实结论。
-                </Callout>
-              ) : null}
-              <div className="whitespace-pre-wrap rounded-md border border-neutral-200 bg-neutral-50 p-3 text-sm leading-relaxed">
-                {result.reply}
-              </div>
-              {result.steps.length ? (
-                <div>
-                  <Label>执行轨迹</Label>
-                  <ul className="rounded-md border border-neutral-200">
-                    {result.steps.map((s, i) => (
-                      <StepRow key={`${s.round}-${i}`} step={s} />
-                    ))}
-                  </ul>
-                </div>
+            <div className="grid gap-2 p-3">
+              <Input
+                aria-label="搜索历史会话"
+                value={sessionFilter}
+                onChange={(e) => setSessionFilter(e.target.value)}
+                placeholder="筛选对话…"
+                className="h-8 text-xs"
+              />
+              {filteredSessions.length ? (
+                <ul className="grid max-h-[56vh] gap-1 overflow-auto">
+                  {filteredSessions.map((s) => {
+                    const active = s.id === activeSessionId;
+                    return (
+                      <li
+                        key={s.id}
+                        className={`group flex items-start gap-1.5 rounded-lg border px-2.5 py-2 transition-colors ${
+                          active
+                            ? 'border-accent bg-accent-soft/60 text-ink'
+                            : 'border-transparent hover:bg-surface-2'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setActiveSessionId(s.id)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="flex items-center gap-1 text-xs font-medium">
+                            {s.pinned ? <span className="text-[10px]">📌</span> : null}
+                            <span className="truncate">{s.title}</span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[10.5px] text-faint">
+                            {s.last_preview || `${s.message_count ?? 0} 条消息`}
+                          </div>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-75 group-hover:opacity-100">
+                          <button
+                            type="button"
+                            title={s.pinned ? '取消置顶' : '置顶会话'}
+                            onClick={() =>
+                              updateSession.mutate({ id: s.id, patch: { pinned: !s.pinned } })
+                            }
+                            className="rounded px-1 py-0.5 text-[10px] text-muted hover:bg-surface hover:text-ink"
+                          >
+                            {s.pinned ? '松开' : '顶'}
+                          </button>
+                          <button
+                            type="button"
+                            title="删除会话"
+                            onClick={async () => {
+                              const ok = await askConfirm({
+                                title: '删除对话记录',
+                                message: `删除会话「${s.title}」？所有历史消息与工具轨迹一并清空。`,
+                                confirmLabel: '删除',
+                                tone: 'danger',
+                              });
+                              if (!ok) return;
+                              await deleteSession.mutateAsync(s.id);
+                              if (activeSessionId === s.id) setActiveSessionId(null);
+                            }}
+                            className="rounded px-1 py-0.5 text-[11px] text-muted hover:bg-surface hover:text-danger"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               ) : (
-                <Callout tone="info">这次没有调用任何工具。</Callout>
+                <p className="py-6 text-center text-[11.5px] text-faint">暂无历史对话，发一条指令即可建档</p>
               )}
             </div>
           </Card>
+        </aside>
+
+        {/* 中央：Agent 主对话与工具编排流 */}
+        <section className="grid min-w-0 content-start gap-4">
+          <Card>
+            <CardHead
+              title={sessionDetail.data?.title || '新对话'}
+              note={aiBlocked ? (allowOfflineTools ? '离线确定性工具路由' : '离线模式') : `已接入 ${ai?.model ?? ''}`}
+            />
+            <div className="grid gap-3 p-4">
+              <div className="grid max-h-[54vh] gap-3 overflow-auto pr-1">
+                {messages.length === 0 && !pendingUserText ? (
+                  <div className="rounded-xl border border-dashed border-line bg-surface-2 px-4 py-8 text-center text-xs text-muted">
+                    选好项目后直接发指令（如「一键自动推进」或「算一版分区和风格」）。生成完成后可在上方或卡片里点开任意附属阶段继续精调。
+                  </div>
+                ) : null}
+
+                {messages.map((m) => {
+                  const touchedStages = Array.from(
+                    new Set(
+                      m.steps
+                        .filter((s) => s.ok)
+                        .map((s) => TOOL_TO_STAGE[s.tool])
+                        .filter((key): key is string => Boolean(key)),
+                    ),
+                  );
+                  return (
+                    <div
+                      key={m.id}
+                      className={`min-w-0 rounded-xl border p-3 ${
+                        m.role === 'user'
+                          ? 'ml-4 border-line-strong bg-surface-2'
+                          : 'border-line bg-surface'
+                      }`}
+                    >
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-faint">
+                        <span className="font-semibold text-ink">
+                          {m.role === 'user' ? '设计师' : `Agent · ${m.model || 'assistant'}`}
+                        </span>
+                        {m.role === 'assistant' ? (
+                          <div className="flex items-center gap-2">
+                            <span>{m.rounds} 轮 · {m.steps.length} 工具</span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(formatAgentTrace(m.content, m.steps));
+                                  notify({ tone: 'ok', title: '已复制对话与工具轨迹' });
+                                } catch {
+                                  /* ignore */
+                                }
+                              }}
+                              className="text-muted hover:text-ink"
+                            >
+                              复制轨迹
+                            </button>
+                            {activeProjectId ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  appendChain.mutate(
+                                    {
+                                      kind: 'note',
+                                      title: 'Agent 推导结论摘录',
+                                      body: m.content.slice(0, 1200),
+                                    },
+                                    {
+                                      onSuccess: () => notify({ tone: 'ok', title: '已存入第 8 阶段思维链' }),
+                                    },
+                                  )
+                                }
+                                className="text-accent hover:underline"
+                              >
+                                存进思维链
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="break-words whitespace-pre-wrap text-sm leading-relaxed text-ink">{m.content}</div>
+
+                      {m.role === 'assistant' && activeProjectId && touchedStages.length ? (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10.5px] text-muted">查看附属产出面板：</span>
+                          {touchedStages.map((sKey) => {
+                            const st = STAGES.find((x) => x.key === sKey);
+                            if (!st) return null;
+                            return (
+                              <button
+                                key={sKey}
+                                type="button"
+                                onClick={() => setAttachedStage(sKey)}
+                                className="rounded-md border border-line-strong bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-ink hover:border-accent hover:text-accent"
+                              >
+                                {st.index}. {st.label} ↗
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+
+                      {m.role === 'assistant' && m.steps.length ? (
+                        <ul className="mt-2.5 rounded-lg border border-line bg-surface-2/50">
+                          {m.steps.map((s, idx) => (
+                            <AgentStepRow key={`${m.id}-${s.round}-${idx}`} step={s} />
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  );
+                })}
+
+                {pendingUserText ? (
+                  <div className="ml-6 rounded-xl border border-line-strong bg-surface-2 p-3">
+                    <div className="mb-1 text-[10.5px] font-semibold text-ink">设计师</div>
+                    <div className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{pendingUserText}</div>
+                  </div>
+                ) : null}
+
+                {running ? (
+                  <div className="rounded-xl border border-line bg-surface p-3">
+                    <div className="mb-2 flex items-center justify-between text-xs text-muted">
+                      <span>正在调度工具链…</span>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => {
+                          abortRef.current?.abort();
+                          notify({ tone: 'warn', title: '已中止当前运行' });
+                        }}
+                      >
+                        停止运行
+                      </Button>
+                    </div>
+                    {liveSteps.length ? (
+                      <ul className="rounded-lg border border-line bg-surface-2/50">
+                        {liveSteps.map((s, idx) => (
+                          <AgentStepRow key={`live-${s.round}-${idx}`} step={s} />
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="text-[11px] text-faint">正在等待首步响应…</div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+
+              {streamError ? <ErrorNote error={streamError} /> : null}
+
+              <div className="border-t border-line pt-3">
+                <div className="mb-3 flex flex-wrap items-end gap-3">
+                  <div className="w-56">
+                    <Label>工作项目</Label>
+                    <Select
+                      value={selectedProject}
+                      onChange={(e) => {
+                        setSelectedProject((e.target as HTMLSelectElement).value);
+                        setAttachedStage(null);
+                      }}
+                      options={[
+                        { value: '', label: '（不指定）' },
+                        ...(projects.data ?? []).map((p) => ({ value: String(p.id), label: p.name })),
+                      ]}
+                    />
+                  </div>
+                  <label className="flex items-center gap-1.5 pb-1.5 text-xs text-ink">
+                    <input
+                      type="checkbox"
+                      checked={allowWrite}
+                      onChange={(e) => setAllowWrite(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-accent"
+                    />
+                    允许落库生成产物
+                  </label>
+                  {aiBlocked ? (
+                    <label className="flex items-center gap-1.5 pb-1.5 text-xs text-ink">
+                      <input
+                        type="checkbox"
+                        checked={allowOfflineTools}
+                        onChange={(e) => setAllowOfflineTools(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-accent"
+                      />
+                      离线确定性工具路由
+                    </label>
+                  ) : null}
+                </div>
+
+                <div>
+                  <Label hint="Ctrl/⌘ + Enter 发送">下达设计指令</Label>
+                  <Textarea
+                    rows={3}
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') void submitPrompt();
+                    }}
+                    placeholder="例：先帮我自动推进分区和体块，然后检查 24m 高度日照与可导出格式"
+                  />
+                </div>
+                <p className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-muted">
+                  {[
+                    '自动推进核心流程：场地、分区、体块与风格',
+                    '这个项目现在缺什么？',
+                    '读一下场地和任务书，算一版分区',
+                    '算一下 24m 建筑冬至日照影长',
+                  ].map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => setQuestion(q)}
+                      className="underline underline-offset-2 hover:text-ink"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Button variant="primary" onClick={() => void submitPrompt()} disabled={!question.trim() || running}>
+                    {running ? '执行中…' : '运行'}
+                  </Button>
+                  {aiBlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => openAuth('login')}
+                      className="text-xs text-accent hover:underline"
+                    >
+                      {allowOfflineTools ? '当前使用本机确定性工具；登录/配 Key 解锁大模型 →' : '未连接大模型：去登录或配 Key →'}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          {aiBlocked && !allowOfflineTools && ai ? (
+            <Callout tone="warn" title="离线模式（未启用工具路由）">
+              {ai.hint}。你也可以勾选上方的「离线确定性工具路由」，免 Key 直接调度本地 23 个确定性内核工具。
+            </Callout>
+          ) : null}
+        </section>
+
+        {/* 右栏：附属 10 阶段工作面板（点击顶部任意阶段或消息内按钮即在此展开，边对话边手调） */}
+        {attachedStage && activeProjectId ? (
+          <aside
+            aria-label="附属阶段微调面板"
+            className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2 px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div className="eyebrow">
+                  ATTACHED STAGE {attachedMeta ? String(attachedMeta.index).padStart(2, '0') : ''}
+                </div>
+                <div className="truncate text-xs font-semibold text-ink">
+                  附属阶段 · {attachedMeta?.label ?? attachedStage}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="切换附属阶段"
+                  value={attachedStage}
+                  onChange={(e) => setAttachedStage(e.target.value)}
+                  className="h-7 rounded-md border border-line-strong bg-surface px-2 text-xs text-ink outline-none focus:border-accent"
+                >
+                  {STAGES.map((s) => (
+                    <option key={s.key} value={s.key}>
+                      {s.index}. {s.label}
+                    </option>
+                  ))}
+                </select>
+                <a
+                  href={projectPath(activeProjectId, attachedStage)}
+                  className="text-[11px] font-medium text-accent hover:underline"
+                >
+                  全屏 ↗
+                </a>
+                <button
+                  type="button"
+                  aria-label="关闭右侧附属面板"
+                  onClick={() => setAttachedStage(null)}
+                  className="rounded px-1.5 py-0.5 text-sm text-muted hover:bg-surface hover:text-ink"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+            <div className="max-h-[76vh] flex-1 overflow-auto p-3.5">
+              {AttachedStageBody ? <AttachedStageBody projectId={activeProjectId} /> : null}
+            </div>
+          </aside>
         ) : null}
       </div>
-
-      <aside className="grid content-start gap-3">
-        <Card>
-          <CardHead title="可用工具" note={`${tools.data?.tools.length ?? 0} 个`} />
-          <ul className="divide-y divide-neutral-100">
-            {(tools.data?.tools ?? []).map((t) => (
-              <li key={t.name} className="px-3 py-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-[11px] text-neutral-800">{t.name}</span>
-                  <span className={`rounded px-1 text-[10px] leading-4 ${TIER_TONE[t.tier] ?? ''}`}>
-                    {TIER_LABEL[t.tier] ?? t.tier}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-500">{t.description}</p>
-              </li>
-            ))}
-          </ul>
-        </Card>
-
-        <Card>
-          <CardHead title="不放进去的东西" note="不是拒绝，是根本没有入口" />
-          <ul className="divide-y divide-neutral-100">
-            {(tools.data?.forbidden ?? []).map((f) => (
-              <li key={f.what} className="px-3 py-2">
-                <div className="text-[11px] font-medium text-neutral-800">{f.what}</div>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-500">{f.reason}</p>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      </aside>
+      {dialog}
     </main>
   );
 }

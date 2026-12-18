@@ -2,7 +2,7 @@
 //
 // /meta 是前端**所有**下拉框、标签、分组表的唯一来源。少返回一项，
 // 对应界面的选项就整片空白，而且不会报错 —— 这类缺陷只能靠逐项断言拦住。
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Inject, Optional } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ASSET_KINDS,
@@ -15,10 +15,11 @@ import {
   ZONE_KINDS,
   listComponentTypes,
 } from '@archai/core';
-import { Inject } from '@nestjs/common';
 import type { AppConfig } from '../../config.js';
 import { CONFIG } from '../db/db.tokens.js';
 import { DEBATE_DIMENSIONS } from '../debate/debate-dims.js';
+import { AI_SVC } from '../ai/ai.tokens.js';
+import type { AiService } from '../ai/ai.service.js';
 
 
 import { APP_VERSION } from '../../version.js';
@@ -28,17 +29,22 @@ const VERSION = APP_VERSION;
 @ApiTags('meta')
 @Controller()
 export class MetaController {
-  constructor(@Inject(CONFIG) private readonly config: AppConfig) {}
+  constructor(
+    @Inject(CONFIG) private readonly config: AppConfig,
+    @Optional() @Inject(AI_SVC) private readonly ai?: AiService,
+  ) {}
 
   @Get('health')
   @ApiOperation({ summary: '健康检查：版本、运行时长、数据库与数据目录' })
   health() {
+    const status = this.ai?.status();
     return {
       ok: true,
       version: VERSION,
       uptime: Math.round(process.uptime()),
-      // ai 状态由 P5 的 Agent 层提供；现在明确报 mock，不假装已接入。
-      ai: { provider: 'mock', offline: true },
+      ai: status
+        ? { provider: status.provider, offline: status.provider === 'mock' || !status.ready, model: status.model }
+        : { provider: 'mock', offline: true },
       db: 'sqlite',
       // 数据实际落在哪：设置页要能显示真路径，而不是写死 server/data。
       dataDir: this.config.dataDir,

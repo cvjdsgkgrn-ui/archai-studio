@@ -7,10 +7,12 @@ import { useMemo } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, fetchSiteLayerAsset } from './api.js';
 import type {
-  AgentResult,
+  AgentSessionDetail,
+  AgentSessionSummary,
   AgentToolsResponse,
   Asset,
   Attachment,
+  AuthSession,
   Case,
   ChainEntry,
   Debate,
@@ -19,6 +21,7 @@ import type {
   Meta,
   Project,
   ProjectOverview,
+  PublicSettings,
   Site,
   SiteAsset,
   SiteDxfImport,
@@ -46,6 +49,10 @@ const qk = {
   assets: (id: number) => ['assets', id] as const,
   attachments: (id: number) => ['attachments', id] as const,
   agentTools: ['agentTools'] as const,
+  agentSessions: (projectId: number | null) => ['agentSessions', projectId] as const,
+  agentSession: (sessionId: number) => ['agentSession', sessionId] as const,
+  settings: ['settings'] as const,
+  authSession: ['authSession'] as const,
 };
 
 export function useMeta() {
@@ -619,13 +626,177 @@ export function useDeleteAttachment(projectId: number | null) {
   });
 }
 
-export function useRunAgent() {
+export function useSettings() {
+  return useQuery({
+    queryKey: qk.settings,
+    queryFn: () => api.get<PublicSettings>('/settings'),
+    staleTime: 30_000,
+  });
+}
+
+export function useAuthSession() {
+  return useQuery({
+    queryKey: qk.authSession,
+    queryFn: () => api.get<AuthSession>('/auth/session'),
+    staleTime: 30_000,
+    retry: 0,
+  });
+}
+
+export function useSendCode() {
+  return useMutation({
+    mutationFn: (input: { email: string; gatewayUrl?: string }) =>
+      api.post<{ ok: boolean; sent: boolean; devCode?: string }>('/auth/send-code', input),
+  });
+}
+
+export function useRegisterAuth() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: {
-      projectId: number | null;
-      question: string;
-      allowWrite?: boolean;
-      history?: { role: 'user' | 'assistant'; content: string }[];
-    }) => api.post<AgentResult>('/agent/run', input),
+      email: string;
+      password: string;
+      code: string;
+      termsAccepted: boolean;
+      displayName?: string;
+      gatewayUrl?: string;
+    }) => api.post<AuthSession>('/auth/register', input),
+    onSuccess: (session) => {
+      qc.setQueryData(qk.authSession, session);
+      void qc.invalidateQueries({ queryKey: qk.settings });
+      void qc.invalidateQueries({ queryKey: qk.health });
+      void qc.invalidateQueries({ queryKey: qk.agentTools });
+    },
+  });
+}
+
+export function useLoginAuth() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { email: string; password: string; gatewayUrl?: string }) =>
+      api.post<AuthSession>('/auth/login', input),
+    onSuccess: (session) => {
+      qc.setQueryData(qk.authSession, session);
+      void qc.invalidateQueries({ queryKey: qk.settings });
+      void qc.invalidateQueries({ queryKey: qk.health });
+      void qc.invalidateQueries({ queryKey: qk.agentTools });
+    },
+  });
+}
+
+export function useRedeemCode() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { code: string; gatewayUrl?: string }) =>
+      api.post<AuthSession>('/auth/redeem', input),
+    onSuccess: (session) => {
+      qc.setQueryData(qk.authSession, session);
+      void qc.invalidateQueries({ queryKey: qk.settings });
+      void qc.invalidateQueries({ queryKey: qk.health });
+      void qc.invalidateQueries({ queryKey: qk.agentTools });
+    },
+  });
+}
+
+export function useUpdateProfile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { displayName?: string; gatewayUrl?: string }) =>
+      api.patch<AuthSession>('/auth/profile', input),
+    onSuccess: (session) => {
+      qc.setQueryData(qk.authSession, session);
+      void qc.invalidateQueries({ queryKey: qk.settings });
+    },
+  });
+}
+
+export function useGuestAuth() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { displayName?: string } = {}) =>
+      api.post<AuthSession>('/auth/guest', input),
+    onSuccess: (session) => {
+      qc.setQueryData(qk.authSession, session);
+      void qc.invalidateQueries({ queryKey: qk.settings });
+      void qc.invalidateQueries({ queryKey: qk.health });
+      void qc.invalidateQueries({ queryKey: qk.agentTools });
+    },
+  });
+}
+
+export function useLogoutAuth() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<AuthSession>('/auth/logout', {}),
+    onSuccess: (session) => {
+      qc.setQueryData(qk.authSession, session);
+      void qc.invalidateQueries({ queryKey: qk.settings });
+      void qc.invalidateQueries({ queryKey: qk.health });
+      void qc.invalidateQueries({ queryKey: qk.agentTools });
+    },
+  });
+}
+
+export function useDuplicateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { id: number; name?: string }) =>
+      api.post<Project>(`/projects/${input.id}/duplicate`, input.name ? { name: input.name } : {}),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+export function useAgentSessions(projectId: number | null) {
+  return useQuery({
+    queryKey: qk.agentSessions(projectId),
+    queryFn: () =>
+      api.get<AgentSessionSummary[]>(
+        `/agent/sessions${projectId ? `?projectId=${projectId}` : ''}`,
+      ),
+  });
+}
+
+export function useAgentSession(sessionId: number | null) {
+  return useQuery({
+    queryKey: qk.agentSession(sessionId ?? 0),
+    queryFn: () => api.get<AgentSessionDetail>(`/agent/sessions/${sessionId}`),
+    enabled: Boolean(sessionId),
+  });
+}
+
+export function useCreateAgentSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { projectId?: number | null; title?: string; allowWrite?: boolean } = {}) =>
+      api.post<AgentSessionSummary>('/agent/sessions', input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['agentSessions'] });
+    },
+  });
+}
+
+export function useUpdateAgentSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      id: number;
+      patch: { title?: string; pinned?: boolean; allowWrite?: boolean; projectId?: number | null };
+    }) => api.patch<AgentSessionSummary>(`/agent/sessions/${input.id}`, input.patch),
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ['agentSessions'] });
+      void qc.invalidateQueries({ queryKey: qk.agentSession(vars.id) });
+    },
+  });
+}
+
+export function useDeleteAgentSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.del<{ deleted: boolean }>(`/agent/sessions/${id}`),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['agentSessions'] });
+    },
   });
 }

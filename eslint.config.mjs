@@ -13,6 +13,7 @@ export default tseslint.config(
       'client/**',
       'test/**',
       'desktop/**',
+      'desktop-tauri/**',
       'bridge/**',
       'outbox/**',
       'docs/**',

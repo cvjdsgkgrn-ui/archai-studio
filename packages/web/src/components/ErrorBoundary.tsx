@@ -36,7 +36,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
             <button
               type="button"
               onClick={() => location.reload()}
-              className="h-9 rounded-[9px] border border-accent bg-accent px-3.5 text-[12px] font-semibold text-white hover:bg-accent-strong"
+              className="h-9 rounded-[9px] border border-accent bg-accent px-3.5 text-[12px] font-semibold text-surface hover:bg-accent-strong"
             >
               重新加载
             </button>

@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Callout } from '../../components/Callout.js';
+import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Select, Textarea } from '../../components/Field.js';
 import { ZoneCanvas, zoneStyle } from '../../components/ZoneCanvas.js';
@@ -372,6 +373,7 @@ export function ZoneEditor({
   kindOptions: { key: string; label: string }[];
 }) {
   const update = useUpdateZoning(projectId);
+  const { askConfirm, dialog } = useConfirmDialog();
   const [zones, setZones] = useState<Zone[]>(zoning.zones);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [snap, setSnap] = useState(true);
@@ -471,13 +473,13 @@ export function ZoneEditor({
     setSelectedIds([id]);
   };
 
-  const deleteSelected = () => {
+  const deleteSelected = async () => {
     if (!selectedZones.length) return;
     const message =
       selectedZones.length === 1
         ? `删除「${selectedZones[0]!.label}」这块分区？保存后才会写回。`
         : `删除所选的 ${selectedZones.length} 块分区？保存后才会写回。`;
-    if (!confirm(message)) return;
+    if (!(await askConfirm({ title: '删除选中分区', message, confirmLabel: '删除' }))) return;
     pushHistory();
     const ids = new Set(selectedZones.map((z) => z.id));
     setZones(zones.filter((z) => !ids.has(z.id)));
@@ -703,6 +705,7 @@ export function ZoneEditor({
       ) : null}
 
       {update.error ? <ErrorNote error={update.error} /> : null}
+      {dialog}
     </div>
   );
 }

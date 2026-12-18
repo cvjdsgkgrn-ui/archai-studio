@@ -1,0 +1,103 @@
+name: build-tauri
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['refactor/app-architecture']
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
+      - run: npm run verify
+      - run: npm install --no-audit --no-fund
+        working-directory: desktop-tauri
+      - run: npm run build
+        working-directory: desktop-tauri
+      - run: npm run smoke
+        working-directory: desktop-tauri
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archai-tauri-macos-arm64-dmg
+          path: desktop-tauri/src-tauri/target/release/bundle/dmg/*.dmg
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: npm ci
+      - run: npm run build
+      - run: npm run verify
+      - run: npm install --no-audit --no-fund
+        working-directory: desktop-tauri
+      - if: matrix.arch == 'arm64'
+        name: Ensure MSVC ARM64 libraries
+        shell: pwsh
+        run: |
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $arm64Libs = Get-ChildItem "$vsPath\VC\Tools\MSVC\*\lib\arm64" -ErrorAction SilentlyContinue
+          if (-not $arm64Libs) {
+            Write-Host "Installing Microsoft.VisualStudio.Component.VC.Tools.ARM64..."
+            $p = Start-Process -FilePath "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" -ArgumentList @(
+              "modify", "--installPath", "`"$vsPath`"",
+              "--add", "Microsoft.VisualStudio.Component.VC.Tools.ARM64",
+              "--quiet", "--norestart", "--wait"
+            ) -PassThru -Wait
+            if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "vs setup exit $($p.ExitCode)" }
+          } else {
+            Write-Host "Found MSVC ARM64 libs: $($arm64Libs.FullName)"
+          }
+      - run: node scripts/build-bundle.mjs --target=${{ matrix.target }} --arch=${{ matrix.arch }}
+        working-directory: desktop-tauri
+      - if: matrix.arch == 'x64'
+        run: npm run smoke
+        working-directory: desktop-tauri
+      - name: Verify PE target architecture (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          $expected = if ('${{ matrix.arch }}' -eq 'arm64') { 0xaa64 } else { 0x8664 }
+          $files = @(
+            "desktop-tauri/src-tauri/target/${{ matrix.target }}/release/archai-studio-desktop.exe",
+            "desktop-tauri/src-tauri/resources/bin/node.exe",
+            "desktop-tauri/src-tauri/resources/node_modules/better-sqlite3/prebuilds/win32-${{ matrix.arch }}.node"
+          )
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { throw "Missing artifact: $f" }
+            $bytes = [System.IO.File]::ReadAllBytes($f)
+            $peOffset = [BitConverter]::ToUInt32($bytes, 0x3c)
+            $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            Write-Host ("{0}: PE machine=0x{1:x4}" -f $f, $machine)
+            if ($machine -ne $expected) { throw "Unexpected PE machine for $f" }
+          }
+          $nsis = Get-ChildItem "desktop-tauri/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe"
+          if (-not $nsis) { throw "Missing NSIS installer" }
+          $nsis | ForEach-Object { Write-Host ("NSIS: {0} ({1} bytes)" -f $_.Name, $_.Length) }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archai-tauri-windows-${{ matrix.arch }}-nsis
+          path: desktop-tauri/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe

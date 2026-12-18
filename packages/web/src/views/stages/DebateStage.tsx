@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
 import { Callout } from '../../components/Callout.js';
+import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input } from '../../components/Field.js';
 import { useCreateDebate, useDebates, useDeleteDebate } from '../../lib/queries.js';
@@ -14,6 +15,7 @@ export function DebateStage({ projectId }: { projectId: number }) {
   const create = useCreateDebate(projectId);
   const remove = useDeleteDebate(projectId);
   const [direction, setDirection] = useState('');
+  const { askConfirm, dialog } = useConfirmDialog();
 
   const submit = () => {
     const clean = direction.trim();
@@ -91,8 +93,13 @@ export function DebateStage({ projectId }: { projectId: number }) {
                     <Button
                       size="sm"
                       variant="danger"
-                      onClick={() => {
-                        if (confirm('删除这条辩论？')) remove.mutate(d.id);
+                      onClick={async () => {
+                        const ok = await askConfirm({
+                          title: '删除辩论',
+                          message: '删除这条辩论？',
+                          confirmLabel: '删除',
+                        });
+                        if (ok) remove.mutate(d.id);
                       }}
                     >
                       删除
@@ -117,13 +124,13 @@ export function DebateStage({ projectId }: { projectId: number }) {
                       </div>
                       <div className="grid gap-1.5 px-3 py-2 text-xs leading-relaxed">
                         <div className="flex gap-1.5">
-                          <span className="shrink-0 rounded bg-emerald-100 px-1 text-[10px] leading-5 text-emerald-800">
+                          <span className="shrink-0 rounded bg-success-soft px-1 text-[10px] leading-5 text-success">
                             支持
                           </span>
                           <span className="text-neutral-700">{r.pro}</span>
                         </div>
                         <div className="flex gap-1.5">
-                          <span className="shrink-0 rounded bg-red-100 px-1 text-[10px] leading-5 text-red-800">
+                          <span className="shrink-0 rounded bg-danger-soft px-1 text-[10px] leading-5 text-danger">
                             反对
                           </span>
                           <span className="text-neutral-700">{r.con}</span>
@@ -141,6 +148,7 @@ export function DebateStage({ projectId }: { projectId: number }) {
         })
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
+      {dialog}
     </div>
   );
 }

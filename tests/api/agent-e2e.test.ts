@@ -88,4 +88,73 @@ describe('P5 Agent API', () => {
     // 通用「服务器内部错误」会让前端无从提示，必须给出可照做的原文
     expect((body as { error: string }).error).toBe('问题不能为空');
   });
+
+  it('会话持久化 + allowOfflineTools 离线确定性工具执行 + SSE 流 + 克隆项目', async () => {
+    const createdProj = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: 'Agent 全流程项目',
+      brief: '美术馆，展厅 800㎡，报告厅 240㎡，门厅 200㎡',
+      site: '基地 60m×40m，南侧临街',
+      site_data: { width: 60, depth: 40 },
+    });
+    expect(createdProj.status).toBe(201);
+    const projectId = (createdProj.body as { id: number }).id;
+
+    // 新建持久化会话
+    const sessRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/sessions', {
+      projectId,
+      title: '新对话',
+    });
+    expect(sessRes.status).toBe(201);
+    const sessionId = (sessRes.body as { id: number }).id;
+
+    // 离线确定性工具路由：算分区 + 查进度 + 风格，同时持久化到会话
+    const runRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId,
+      sessionId,
+      question: '这个项目现在缺什么，帮我算一版分区和风格',
+      allowOfflineTools: true,
+    });
+    expect(runRes.status).toBe(201);
+    const runBody = runRes.body as {
+      model: string;
+      sessionId: number;
+      steps: { tool: string; ok: boolean }[];
+      reply: string;
+    };
+    expect(runBody.model).toBe('offline-deterministic');
+    expect(runBody.sessionId).toBe(sessionId);
+    expect(runBody.steps.some((s) => s.tool === 'get_overview' && s.ok)).toBe(true);
+    expect(runBody.steps.some((s) => s.tool === 'compute_zoning' && s.ok)).toBe(true);
+    expect(runBody.steps.some((s) => s.tool === 'compute_style' && s.ok)).toBe(true);
+
+    // 查回会话消息与自动命名标题
+    const gotSess = await inject(app as NestFastifyApplication, 'GET', `/api/v1/agent/sessions/${sessionId}`);
+    expect(gotSess.status).toBe(200);
+    const detail = gotSess.body as { title: string; messages: { role: string }[] };
+    expect(detail.title).toContain('这个项目现在缺什么');
+    expect(detail.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+
+    // SSE 流式执行
+    const streamRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/stream', {
+      projectId,
+      sessionId,
+      question: '算一下 24m 建筑冬至日照影长',
+      allowOfflineTools: true,
+    });
+    expect(streamRes.status).toBe(200);
+    expect(streamRes.payload).toContain('event: start');
+    expect(streamRes.payload).toContain('event: step');
+    expect(streamRes.payload).toContain('compute_shadow');
+    expect(streamRes.payload).toContain('event: done');
+
+    // 克隆项目
+    const dupRes = await inject(
+      app as NestFastifyApplication,
+      'POST',
+      `/api/v1/projects/${projectId}/duplicate`,
+      {},
+    );
+    expect(dupRes.status).toBe(201);
+    expect((dupRes.body as { name: string }).name).toContain('(副本)');
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { INestApplication } from '@nestjs/common';
@@ -66,6 +66,62 @@ describe('备份与成果包', () => {
     expect(names).not.toContain('secrets.json');
     expect(names).not.toContain('settings.json');
     expect(names.filter((n) => /secret|token|key/i.test(n))).toEqual([]);
+
+    const checked = await inject(app as NestFastifyApplication, 'POST', '/api/v1/backup/check', {
+      dataBase64: raw.toString('base64'),
+    });
+    expect(checked.statusCode).toBe(201);
+    const checkBody = checked.body as { ok: boolean; problems: string[]; sqliteBytes: number };
+    expect(checkBody.ok).toBe(true);
+    expect(checkBody.problems).toEqual([]);
+    expect(checkBody.sqliteBytes).toBeGreaterThan(0);
+
+    const badCheck = await inject(app as NestFastifyApplication, 'POST', '/api/v1/backup/check', {
+      dataBase64: Buffer.from('not-a-zip').toString('base64'),
+    });
+    expect(badCheck.statusCode).toBe(201);
+    expect((badCheck.body as { ok: boolean }).ok).toBe(false);
+  });
+
+  it('POST /backup/restore 安全还原数据库与底图资产，并在还原前自动保护备份', async () => {
+    const p1 = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: '快照前项目',
+      brief: '应被还原回来',
+    });
+    expect(p1.statusCode).toBe(201);
+    const snap = await inject(app as NestFastifyApplication, 'GET', '/api/v1/backup');
+    expect(snap.statusCode).toBe(200);
+
+    // 破坏性写入：再新建一个项目，然后用旧备份还原，它应当消失。
+    const p2 = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: '快照后新增项目',
+      brief: '还原后不应存在',
+    });
+    expect(p2.statusCode).toBe(201);
+
+    // 非法备份必须 400 拒绝，且不改活库。
+    const badRestore = await inject(app as NestFastifyApplication, 'POST', '/api/v1/backup/restore', {
+      dataBase64: Buffer.from('corrupt').toString('base64'),
+    });
+    expect(badRestore.statusCode).toBe(400);
+
+    const restored = await inject(app as NestFastifyApplication, 'POST', '/api/v1/backup/restore', {
+      dataBase64: snap.raw.toString('base64'),
+    });
+    expect(restored.statusCode).toBe(201);
+    const rBody = restored.body as {
+      ok: boolean;
+      safetyBackup: string;
+      restored: { projects: number };
+    };
+    expect(rBody.ok).toBe(true);
+    expect(existsSync(rBody.safetyBackup)).toBe(true);
+
+    const list = await inject(app as NestFastifyApplication, 'GET', '/api/v1/projects');
+    expect(list.statusCode).toBe(200);
+    const names = (list.body as { name: string }[]).map((p) => p.name);
+    expect(names).toContain('快照前项目');
+    expect(names).not.toContain('快照后新增项目');
   });
 
   it('备份包含 site-assets，成果包包含场地索引与底图文件', async () => {

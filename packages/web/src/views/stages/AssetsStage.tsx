@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
+import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Select, Textarea } from '../../components/Field.js';
 import {
@@ -23,6 +24,7 @@ export function AssetsStage({ projectId }: { projectId: number }) {
   const removeAsset = useDeleteAsset(projectId);
   const upload = useUploadAttachment(projectId);
   const removeAttachment = useDeleteAttachment(projectId);
+  const { askConfirm, dialog } = useConfirmDialog();
 
   const [name, setName] = useState('');
   const [kind, setKind] = useState('image');
@@ -144,7 +146,20 @@ export function AssetsStage({ projectId }: { projectId: number }) {
                         复制
                       </Button>
                     ) : null}
-                    <Button size="sm" variant="ghost" onClick={() => removeAsset.mutate(a.id)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="删除素材"
+                      onClick={async () => {
+                        const ok = await askConfirm({
+                          title: '删除素材',
+                          message: `删除素材「${a.name}」？删后不可恢复。`,
+                          confirmLabel: '删除',
+                          tone: 'danger',
+                        });
+                        if (ok) removeAsset.mutate(a.id);
+                      }}
+                    >
                       ×
                     </Button>
                   </li>
@@ -174,7 +189,20 @@ export function AssetsStage({ projectId }: { projectId: number }) {
                       {f.name}
                     </a>
                     <span className="text-[10px] text-neutral-400">{(f.size / 1024).toFixed(0)} KB</span>
-                    <Button size="sm" variant="ghost" onClick={() => removeAttachment.mutate(f.id)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="删除附件"
+                      onClick={async () => {
+                        const ok = await askConfirm({
+                          title: '删除附件',
+                          message: `删除附件「${f.name}」？磁盘原文件也会清理。`,
+                          confirmLabel: '删除',
+                          tone: 'danger',
+                        });
+                        if (ok) removeAttachment.mutate(f.id);
+                      }}
+                    >
                       ×
                     </Button>
                   </li>
@@ -191,6 +219,7 @@ export function AssetsStage({ projectId }: { projectId: number }) {
       )}
       {removeAsset.error ? <ErrorNote error={removeAsset.error} /> : null}
       {removeAttachment.error ? <ErrorNote error={removeAttachment.error} /> : null}
+      {dialog}
     </div>
   );
 }

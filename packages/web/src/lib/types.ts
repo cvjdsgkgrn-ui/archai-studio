@@ -243,9 +243,49 @@ export interface Health {
   ok: boolean;
   version: string;
   uptime: number;
-  ai: { provider: string; offline: boolean };
+  ai: { provider: string; offline: boolean; model?: string };
   db: string;
   dataDir: string;
+}
+
+interface WalletInfo {
+  plan: string;
+  balance: number;
+  status: string;
+  dailyCap: number;
+  dailyUsed: number;
+  maxConcurrency: number;
+}
+
+export interface AuthSession {
+  mode: 'guest' | 'gateway';
+  loggedIn: boolean;
+  email: string;
+  displayName: string;
+  avatarText: string;
+  plan: string;
+  activatedAt: string;
+  hasToken: boolean;
+  gatewayUrl: string;
+  machineId: string;
+  wallet: WalletInfo | null;
+  walletError: string | null;
+}
+
+export interface PublicSettings {
+  ai: {
+    provider: string;
+    baseUrl: string;
+    model: string;
+    temperature: number;
+    timeoutMs: number;
+    maxTokens: number;
+    hasKey: boolean;
+  };
+  gateway: { baseUrl: string; useGatewayKey: boolean; model: string; hasKey: boolean };
+  account: { baseUrl: string; plan: string; activatedAt: string; hasToken: boolean; mode?: string; email?: string; displayName?: string };
+  ui: { theme: string; density: string; showGrid: boolean };
+  style: { enabledDims: string[] };
 }
 
 interface AgentTool {
@@ -276,4 +316,39 @@ export interface AgentResult {
   rounds: number;
   offline: boolean;
   model: string;
+  sessionId?: number;
 }
+
+export interface AgentSessionSummary {
+  id: number;
+  project_id: number | null;
+  title: string;
+  allow_write: number;
+  pinned: number;
+  created_at: string;
+  updated_at: string;
+  message_count?: number;
+  last_preview?: string;
+}
+
+interface AgentMessage {
+  id: number;
+  session_id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  steps: AgentStep[];
+  rounds: number;
+  offline: boolean;
+  model: string;
+  created_at: string;
+}
+
+export interface AgentSessionDetail extends AgentSessionSummary {
+  messages: AgentMessage[];
+}
+
+export type AgentStreamEvent =
+  | { type: 'start'; sessionId?: number; offline: boolean; model: string }
+  | { type: 'step'; step: AgentStep }
+  | { type: 'done'; result: AgentResult }
+  | { type: 'error'; error: string };

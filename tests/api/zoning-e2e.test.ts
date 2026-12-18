@@ -190,4 +190,31 @@ describe('P4 分区模块 · 端到端', () => {
     const note = zoneFillNote(patched.body.zones, 1000);
     expect(patched.body.legacy_note).toBe(note);
   });
+
+  it('第 1 阶段场地修改后，空参生成分区直接沿用场地边界尺寸与净面积', async () => {
+    const pRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: '场地联动项目',
+      brief: '小剧场。观众厅 400㎡。',
+      site: '基地 60×40m，南侧临街',
+      site_data: { width: 60, depth: 40 },
+    });
+    const pid = (pRes.body as { id: number }).id;
+
+    // 显式更新第 1 阶段场地为 50×30（1500 ㎡）
+    const sitePatch = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/projects/${pid}/site`, {
+      boundary: [
+        { x: 0, y: 0 },
+        { x: 50, y: 0 },
+        { x: 50, y: 30 },
+        { x: 0, y: 30 },
+      ],
+    });
+    expect(sitePatch.status).toBe(200);
+
+    const zRes = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${pid}/zonings`, {});
+    expect(zRes.status).toBe(201);
+    expect(zRes.body.site_w).toBe(50);
+    expect(zRes.body.site_d).toBe(30);
+    expect(zRes.body.site_area).toBe(1500);
+  });
 });

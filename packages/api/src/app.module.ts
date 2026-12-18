@@ -20,6 +20,7 @@ import { PackageModule } from './modules/package/package.module.js';
 import { UpdateModule } from './modules/update/update.module.js';
 import { BackcheckModule } from './modules/backcheck/backcheck.module.js';
 import { DeepenModule } from './modules/deepen/deepen.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { DeepenModule } from './modules/deepen/deepen.module.js';
     ChainModule,
     MassingModule,
     SettingsModule,
+    AuthModule,
     AssetModule,
     AttachmentModule,
     StyleModule,

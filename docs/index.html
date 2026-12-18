@@ -38,12 +38,12 @@
   "alternateName": "建筑方案工作台",
   "applicationCategory": "DesignApplication",
   "operatingSystem": "macOS, Windows",
-  "description": "建筑学课设用的本地方案推导工具。八阶段工作流：任务书、案例、辩论、功能分区、体块、风格、思维链、素材。面积层高体块全部确定性计算。",
+  "description": "建筑学课设用的本地方案推导工具。十阶段工作流：场地、任务书、案例、辩论、功能分区、体块、风格、思维链、素材、深化。面积层高体块全部确定性计算。",
   "url": "https://archaistudio.cn/",
   "downloadUrl": "https://archaistudio.cn/",
-  "softwareVersion": "1.3.1",
+  "softwareVersion": "1.2.0",
   "datePublished": "2026-10-29",
-  "dateModified": "2026-11-30",
+  "dateModified": "2026-12-18",
   "offers": {
     "@type": "Offer",
     "price": "0",
@@ -197,7 +197,7 @@ h1{font-family:var(--serif); font-size:clamp(38px,6vw,60px); line-height:1.08; f
 .btn-dl .sub{font-weight:400; font-size:12.5px; opacity:.72; margin-left:2px}
 
 .btn-dl.primary{background:var(--ink); color:var(--paper); border:1.5px solid var(--ink)}
-.btn-dl.primary:hover{transform:translateY(-2px); box-shadow:0 10px 24px -12px rgba(0,0,0,.5); background:#000; border-color:#000}
+.btn-dl.primary:hover{transform:translateY(-2px); box-shadow:0 10px 24px -12px rgba(0,0,0,.5); opacity:.88}
 
 .btn-dl.ghost{background:transparent; color:var(--ink); border:1.5px solid var(--line2)}
 .btn-dl.ghost:hover{border-color:var(--accent); color:var(--accent); transform:translateY(-2px)}
@@ -470,38 +470,41 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <div class="wrap">
 
 <div class="hero">
-  <p class="eyebrow">v1.3.1 · MIT 开源 · 免费 · 更新于 2026-12-11</p>
-  <h1>建筑课设的方案推导工作台</h1>
+  <p class="eyebrow">v1.2.0 · Tauri v2 轻量桌面版 · MIT 开源 · 更新于 2026-12-18</p>
+  <h1>Agent 驱动的建筑方案推导工作台</h1>
   <p class="lede">
-    读任务书 → 排分区 → 立体块 → 导出建模。<b>面积、层高、体块全部由代码算出</b>，
-    AI 只做判断和措辞。项目数据存在本机；用在线 AI 时只有你主动发出的那段文字会经过网络。
+    以 <b>Agent 工作台</b>统领 10 阶段设计流水线（场地 → 任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材 → 深化）。
+    <b>面积、层高、体块全部由代码算出</b>，项目数据存在本机；无外网 Key 也能离线调用确定性工具。
   </p>
 
   <ul class="hero-points">
-    <li>排功能不用从零试，先定关系再分面积</li>
+    <li>Agent 一键推进场地、分区、体块与风格评分，附属十阶段面板随时点开微调</li>
     <li>体块出来就能导 OBJ / DXF / IFC 进建模软件</li>
-    <li>每条推导都留痕，答辩时能说清方案怎么来的</li>
-    <li>不用注册也能用全部功能 —— 需要 AI 时填自己的 Key，或离线跑</li>
+    <li>支持整库备份校验与热备份安全还原，多轮对话持久化保存</li>
+    <li>本机游客免登录即用，也支持邮箱验证码登录 / 激活码兑换与全局命令面板（⌘K）</li>
   </ul>
 
   <div class="dls">
-    <a class="btn-dl primary" href="downloads/ArchAI%20Studio-1.3.1-arm64.dmg" download>
+    <a class="btn-dl primary" href="downloads/ArchAI%20Studio-1.2.0-arm64.dmg" download>
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      <span>下载 macOS 版</span>
+      <span>下载 macOS 版 (1.2.0)</span>
     </a>
-    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.3.1-x64.exe" download>
+    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.2.0-x64.exe" download>
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      <span>下载 Windows 版</span>
+      <span>Windows x64 版 (1.2.0)</span>
+    </a>
+    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.2.0-arm64.exe" download>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>Windows ARM64 版 (1.2.0)</span>
     </a>
   </div>
-  <p class="dl-hint">macOS · Apple 芯片 M1–M4 · 129 MB（Intel 版见下方）　　·　　Windows · x64 架构 · 122 MB</p>
-  <p class="faint" style="font-size:12.5px;margin-top:8px">不需要注册。在线账号功能暂未开放，装了直接用。</p>
+  <p class="dl-hint">macOS · Apple 芯片 M1–M4 · 49 MB（Tauri v2）　·　Windows · x64（Intel/AMD）与 ARM64（骁龙设备）双架构安装包</p>
+  <p class="faint" style="font-size:12.5px;margin-top:8px">默认本机游客直接开启创作；需云端额度时可在右上角使用邮箱验证码登录或兑换激活码。</p>
 
   <ul class="dl-arch">
-    <li><b>x64</b>（绝大多数 Windows 电脑，Intel / AMD）—— 上面的按钮就是这个。装完桌面和开始菜单都有 <code>ArchAI Studio</code>。</li>
-    <li><b>arm64</b>（骁龙 X Elite / X Plus 这类 ARM 版 Windows）—— 1.3.1 只出了 x64，ARM 版 Windows 请用 x64 包（走系统模拟层）。</li>
-    <li><b>不想装</b>—— 1.3.1 暂未出免安装 zip，请用安装版。</li>
-    <li>装错了架构不会报错，只是双击没反应 —— 按 <code>设置 → 系统 → 系统信息</code> 里的「系统类型」选：显示 x64 就下 x64，显示 ARM 就下 arm64。</li>
+    <li><b>Windows x64</b>（绝大多数台式机/笔记本，Intel / AMD）—— 中间按钮。</li>
+    <li><b>Windows ARM64</b>（骁龙 X Elite / X Plus 等原生 ARM 设备）—— 右侧按钮，原生 ARM64 编译。</li>
+    <li><b>不想区分或不确定</b>—— 按 <code>设置 → 系统 → 系统信息</code> 里的「系统类型」选：显示基于 x64 的处理器就下 x64，显示基于 ARM 的处理器就下 arm64。</li>
   </ul>
   <p class="dl-hint" style="margin-top:-8px">直接发给别人：<code>https://archaistudio.cn</code>　·　装不上就进 <a href="#community" style="color:var(--accent)">QQ 群 1090949083</a></p>
 
@@ -548,8 +551,8 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   <h2><span class="n">02</span>三个约束</h2>
   <div class="feats">
     <div class="feat">
-      <h3>零第三方依赖</h3>
-      <p>只用 Node 内置模块（node:http / node:sqlite / node:test）。没有 node_modules 要装。</p>
+      <h3>核心算法确定性</h3>
+      <p>分区、体块、指标与 OBJ / DXF / IFC 导出全部确定性计算、无外部求解器，桌面端内置服务开箱即用。</p>
     </div>
     <div class="feat">
       <h3>数据不出本机</h3>
@@ -582,14 +585,14 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
     <li>双击 exe 安装，装完桌面和开始菜单都有入口。</li>
     <li>SmartScreen 弹窗点「更多信息」→「仍要运行」。</li>
   </ol>
-  <p class="sub" style="margin:14px 0 0">不想装就直接解压免安装 zip，双击里面的 <code>ArchAI Studio.exe</code>，删目录等于卸载。</p>
+  <p class="sub" style="margin:14px 0 0">历史版本提供免安装 zip 时，解压后双击 <code>ArchAI Studio.exe</code> 即可，删目录等于卸载（1.3.1 请使用上方安装版）。</p>
   <p class="sub" style="margin:10px 0 0">装错了架构不会报错，只是双击没有反应 —— 换另一个包重装即可，先「设置 → 应用 → 已安装的应用」里卸掉。</p>
 </section>
 
 <section>
   <h2><span class="n">04</span>开始用</h2>
-  <p class="sub">装完双击打开，浏览器会自动打开一个本地页面。左上角新建项目，按八阶段往下走。</p>
-  <pre><code>任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材</code></pre>
+  <p class="sub">装完双击打开应用，左上角新建项目，按十阶段往下走。</p>
+  <pre><code>场地 → 任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材 → 深化</code></pre>
   <p class="sub" style="margin-top:18px">
     顶栏的 <b>Agent</b> 可以直接说人话，比如「把这个项目的分区和体块排一下，报一下数字」。
     它需要接一个 OpenAI 兼容的模型才能用；不接也能用全部其他功能，Agent 会显示「离线示例」。
@@ -662,6 +665,26 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <section id="changelog">
   <h2><span class="n">06</span>更新日志</h2>
   <p class="sub">每个版本改了什么、修了什么。按时间倒序。</p>
+
+  <div class="log">
+    <div class="log-head">
+      <span class="log-ver">1.2.0</span>
+      <span class="log-date">2026-12-18</span>
+    </div>
+
+    <h3 class="log-h3">核心升级</h3>
+    <ul class="log-list">
+      <li><b>Tauri v2 轻量桌面版（macOS + Windows x64 / ARM64）</b>｜由 Electron 迁移为 Tauri v2 原生壳，内嵌 Node 服务端边车与本地 SQLite，macOS 包瘦身至 ~49 MB；新增 Windows x64 与原生 Windows ARM64 双架构 NSIS 安装包。</li>
+      <li><b>Agent 主工作台 + 附属十阶段双轨架构</b>｜左栏首位与项目卡片默认直达 Agent 工作台，新增全十阶段 <b>23 个确定性工具</b>、SSE 实时流式执行、离线确定性工具路由与「⚡ 一键自动推进」；SQLite 升级至 Schema v6 持久化多轮会话与工具轨迹；顶部保留完整 10 阶段附属进度条并支持右侧分屏联动微调，各阶段亦可 <code>⌘J</code> 呼出侧抽屉协作。</li>
+      <li><b>全流程打通与纸面主题</b>｜修复第 1 阶段场地 → 第 2 阶段任务书边界与净面积口径联动；恢复默认暖米黄纸面主题（<code>#f2efe6</code>）；所有危险操作改用应用内可控确认弹窗。</li>
+      <li><b>桌面效率工具与账号体系</b>｜新增全局命令面板（<code>⌘K</code>）、顶部通知中心与 Toast 反馈、快捷键指南（<code>?</code>）、方案模板库与一键克隆、项目搜索排序与实时画布网格/密度开关；接入邮箱验证码登录/注册、激活码兑换与本机游客免登录模式，修复密钥覆写风险。</li>
+    </ul>
+
+    <h3 class="log-h3">测试与验证</h3>
+    <ul class="log-list">
+      <li>全仓类型检查、<code>eslint --max-warnings=0</code> 与 <code>knip</code> 全 0；自动化测试通过 <b>562 项</b>（后端 76 文件 495 项 + 前端 20 文件 67 项）；macOS Tauri 安装包完成服务与页面冒烟校验，Chromium 全流程走查 0 报错。完整说明见 <a href="release-1.2.0.md">release-1.2.0.md</a>。</li>
+    </ul>
+  </div>
 
   <div class="log">
     <div class="log-head">
@@ -833,13 +856,15 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   <h2><span class="n">07</span>校验码</h2>
   <p class="sub">想确认下载完整的话，在终端里比对：</p>
   <pre><code># macOS
-shasum -a 256 ArchAI\ Studio-1.3.1-arm64.dmg
+shasum -a 256 ArchAI\ Studio-1.2.0-arm64.dmg
 
-# Windows（PowerShell）
-Get-FileHash 'ArchAI Studio Setup 1.3.1-x64.exe' -Algorithm SHA256</code></pre>
+# Windows（PowerShell，x64 / arm64）
+Get-FileHash 'ArchAI Studio Setup 1.2.0-x64.exe' -Algorithm SHA256
+Get-FileHash 'ArchAI Studio Setup 1.2.0-arm64.exe' -Algorithm SHA256</code></pre>
   <div class="sha">
-    dmg (macOS arm64) &nbsp;&nbsp;e6ad62cf56dfa838449cb693d15c5ef79d65481558395557c81b8f15d9ba7bf2<br>
-    exe x64 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;8c4fc1e8157bfdf19fcf9c3e500e071e305c64eacc65d45372089a5be2997be7
+    dmg (macOS arm64 1.2.0) &nbsp;&nbsp;&nbsp;&nbsp;7d90155bb8704ab6762871a940d67af0bbf0d1c3cfd4e3f7cd95b5d7283d48bc<br>
+    exe (Windows x64 1.2.0) &nbsp;&nbsp;&nbsp;&nbsp;PENDING_WIN_X64_SHA256<br>
+    exe (Windows arm64 1.2.0) &nbsp;&nbsp;PENDING_WIN_ARM64_SHA256
   </div>
 </section>
 

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { navigate, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
-import { useHealth } from '../lib/queries.js';
+import { useAuthSession, useHealth, useLogoutAuth } from '../lib/queries.js';
+import { useWorkspaceUi } from './Notifications.js';
 
 /** 品牌标记：一个「剖面里的房子」，与旧的屋顶图标区分开。 */
 function BrandMark() {
@@ -40,8 +41,8 @@ function SettingsIcon() {
 }
 
 const ITEMS: { name: Route['name']; label: string; icon: () => React.ReactElement }[] = [
-  { name: 'projects', label: '项目', icon: ProjectsIcon },
   { name: 'agent', label: 'Agent', icon: AgentIcon },
+  { name: 'projects', label: '项目', icon: ProjectsIcon },
   { name: 'settings', label: '设置', icon: SettingsIcon },
 ];
 
@@ -49,7 +50,7 @@ const ITEMS: { name: Route['name']; label: string; icon: () => React.ReactElemen
  * 左侧主导航轨。
  *
  * 只放「跨项目的全局入口」：项目、Agent、设置。
- * 项目内部的八个阶段属于上下文导航，放在阶段侧栏里，不塞进这条轨道。
+ * 项目内部的十个阶段属于上下文导航，放在阶段侧栏里，不塞进这条轨道。
  */
 export function AppRail({ route }: { route: Route }) {
   const activeName = route.name === 'project' ? 'projects' : route.name;
@@ -91,7 +92,7 @@ export function AppRail({ route }: { route: Route }) {
             }
             className={`grid h-11 w-11 place-items-center rounded-[10px] transition-colors ${
               active
-                ? 'bg-accent/20 text-white shadow-[inset_0_0_0_1px_rgba(96,165,250,0.22)]'
+                ? 'bg-accent text-surface shadow-sm'
                 : 'text-muted hover:bg-accent-soft hover:text-ink'
             }`}
           >
@@ -117,6 +118,9 @@ function AccountButton() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const health = useHealth();
+  const session = useAuthSession();
+  const logout = useLogoutAuth();
+  const { openAuth, notify } = useWorkspaceUi();
 
   // 点外面关掉。用 pointerdown 而不是 click：要赶在别的 click 处理之前收起来。
   useEffect(() => {
@@ -136,37 +140,59 @@ function AccountButton() {
   }, [open]);
 
   const offline = Boolean(health.data?.ai?.offline);
+  const auth = session.data;
+  const loggedIn = Boolean(auth?.loggedIn);
+  const avatarText = auth?.avatarText || 'GA';
+  const displayName = auth?.displayName || '本地用户';
 
   return (
     <div ref={box} className="relative">
       <button
         type="button"
-        aria-label="本地账户"
+        aria-label={loggedIn ? `已登录账户 ${displayName}` : '本地账户'}
         aria-expanded={open}
         aria-haspopup="menu"
-        title="本地账户"
+        title={loggedIn ? `${displayName}（${auth?.plan || '已登录'}）` : '本地账户 / 登录'}
         onClick={() => setOpen((value) => !value)}
-        className={`grid h-8 w-8 place-items-center rounded-full border border-line-strong bg-surface text-[11px] font-bold text-muted transition-colors hover:border-accent hover:text-ink ${
-          open ? 'ring-2 ring-accent/40' : ''
-        }`}
+        className={`relative grid h-8 w-8 place-items-center rounded-full border text-[11px] font-bold transition-colors ${
+          loggedIn
+            ? 'border-accent bg-accent text-surface'
+            : 'border-line-strong bg-surface text-muted hover:border-accent hover:text-ink'
+        } ${open ? 'ring-2 ring-accent/40' : ''}`}
       >
-        GA
+        {avatarText}
+        {loggedIn ? (
+          <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-rail bg-success" />
+        ) : null}
       </button>
 
       {open ? (
         <div
           role="menu"
           aria-label="本地账户菜单"
-          className="absolute bottom-11 left-1 z-30 w-60 rounded-xl border border-line bg-surface p-3 text-ink shadow-float"
+          className="absolute bottom-11 left-1 z-30 w-64 rounded-xl border border-line bg-surface p-3 text-ink shadow-float"
         >
           <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 place-items-center rounded-full bg-accent-soft text-[12px] font-bold text-accent-strong">
-              GA
+            <span
+              className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-[12px] font-bold ${
+                loggedIn ? 'bg-accent text-surface' : 'bg-accent-soft text-accent-strong'
+              }`}
+            >
+              {avatarText}
             </span>
             <div className="min-w-0">
-              <div className="truncate text-[12.5px] font-semibold">本地用户</div>
-              <div className="text-[10.5px] text-muted">
-                数据只在这台机器 · {health.data ? `v${health.data.version}` : '版本未知'}
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[12.5px] font-semibold">{displayName}</span>
+                {auth?.plan ? (
+                  <span className="rounded bg-surface-2 px-1 py-0.5 text-[9.5px] font-medium text-muted">
+                    {auth.plan}
+                  </span>
+                ) : null}
+              </div>
+              <div className="truncate text-[10.5px] text-muted">
+                {loggedIn
+                  ? auth?.email || '网关激活账号'
+                  : `数据只在这台机器 · ${health.data ? `v${health.data.version}` : '版本未知'}`}
               </div>
             </div>
           </div>
@@ -174,31 +200,76 @@ function AccountButton() {
           <div className="my-2.5 h-px bg-line" />
 
           <div className="grid gap-1">
-            <div className="flex items-center justify-between px-1 py-1 text-[11.5px]">
+            <div className="flex items-center justify-between px-1 py-0.5 text-[11.5px]">
               <span className="text-muted">本地服务</span>
               <span className={health.error ? 'text-danger' : 'text-success'}>
                 {health.isPending ? '连接中…' : health.error ? '未连接' : '已连接'}
               </span>
             </div>
-            <div className="flex items-center justify-between px-1 py-1 text-[11.5px]">
+            <div className="flex items-center justify-between px-1 py-0.5 text-[11.5px]">
               <span className="text-muted">AI 提供方</span>
               <span className={offline ? 'text-warning' : 'text-ink'}>{offline ? '离线模式' : '已配置'}</span>
             </div>
+            {auth?.wallet ? (
+              <div className="flex items-center justify-between px-1 py-0.5 text-[11.5px]">
+                <span className="text-muted">网关额度</span>
+                <span className="num font-medium text-ink">{auth.wallet.balance}</span>
+              </div>
+            ) : null}
           </div>
 
           <div className="my-2.5 h-px bg-line" />
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              navigate({ name: 'settings' });
-            }}
-            className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] hover:bg-surface-2"
-          >
-            账户与 AI 设置 →
-          </button>
+          <div className="grid gap-1">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                openAuth(loggedIn ? 'profile' : 'login');
+              }}
+              className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] font-medium hover:bg-surface-2"
+            >
+              {loggedIn ? '账号与额度详情 →' : '登录 / 注册账号 →'}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                openAuth('redeem');
+              }}
+              className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] hover:bg-surface-2"
+            >
+              兑换激活码
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                navigate({ name: 'settings' });
+              }}
+              className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] hover:bg-surface-2"
+            >
+              账户与 AI 设置 →
+            </button>
+            {loggedIn ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  logout.mutate(undefined, {
+                    onSuccess: () => notify({ tone: 'info', title: '已退出账号登录' }),
+                  });
+                }}
+                className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] text-danger hover:bg-danger-soft"
+              >
+                退出登录（切回游客）
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

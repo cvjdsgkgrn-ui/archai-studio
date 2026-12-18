@@ -598,7 +598,7 @@ export function DeepenStage({ projectId }: { projectId: number }) {
           <a
             href={`/api/v1/projects/${projectId}/deepen/markdown${gridQuery}`}
             download
-            className="inline-flex h-9 shrink-0 items-center justify-center rounded-[9px] border border-accent bg-accent px-3.5 text-[12px] font-semibold text-white shadow-[0_4px_10px_rgba(37,99,235,0.16)] transition-colors duration-150 hover:border-accent-strong hover:bg-accent-strong"
+            className="inline-flex h-9 shrink-0 items-center justify-center rounded-[9px] border border-accent bg-accent px-3.5 text-[12px] font-semibold text-surface shadow-card transition-colors duration-150 hover:border-accent-strong hover:bg-accent-strong"
           >
             下载作业单
           </a>

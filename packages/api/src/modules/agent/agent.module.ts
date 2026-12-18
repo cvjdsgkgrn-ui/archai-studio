@@ -1,16 +1,30 @@
 import { Module } from '@nestjs/common';
 import { AgentController } from './agent.controller.js';
-import { agentExecutorProvider, agentRunnerProvider } from './agent.providers.js';
+import { agentExecutorProvider, agentRepoProvider, agentRunnerProvider } from './agent.providers.js';
 import { AiModule } from '../ai/ai.module.js';
 import { ProjectModule } from '../project/project.module.js';
 import { ZoningModule } from '../zoning/zoning.module.js';
 import { MassingModule } from '../massing/massing.module.js';
 import { ChainModule } from '../chain/chain.module.js';
+import { SiteModule } from '../site/site.module.js';
+import { CaseModule } from '../case/case.module.js';
+import { DebateModule } from '../debate/debate.module.js';
+import { MemoModule } from '../memo/memo.module.js';
 
 @Module({
-  imports: [AiModule, ProjectModule, ZoningModule, MassingModule, ChainModule],
+  imports: [
+    AiModule,
+    ProjectModule,
+    ZoningModule,
+    MassingModule,
+    ChainModule,
+    SiteModule,
+    CaseModule,
+    DebateModule,
+    MemoModule,
+  ],
   controllers: [AgentController],
-  providers: [agentExecutorProvider, agentRunnerProvider],
-  exports: [agentExecutorProvider, agentRunnerProvider],
+  providers: [agentRepoProvider, agentExecutorProvider, agentRunnerProvider],
+  exports: [agentRepoProvider, agentExecutorProvider, agentRunnerProvider],
 })
 export class AgentModule {}
