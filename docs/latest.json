@@ -1,6 +1,6 @@
 {
   "version": "1.2.0",
-  "publishedAt": "2026-12-18T06:35:00Z",
+  "publishedAt": "2026-12-18T07:10:00Z",
   "pageUrl": "https://archaistudio.cn/",
   "notes": "v1.2.0：Tauri v2 轻量桌面版（macOS + Windows x64/arm64）、Agent 主工作台与全十阶段 23 工具流式闭环、多轮会话持久化（SQLite v6）、邮箱验证码登录/激活码兑换/游客模式、全局命令面板 (⌘K)、快捷键面板 (?)、方案模板与项目克隆、米黄纸面主题恢复与实时画布密度调节。",
   "mac": {
@@ -12,15 +12,15 @@
   },
   "win": {
     "name": "ArchAI Studio Setup 1.2.0-x64.exe",
-    "size": 0,
-    "sha256": "",
+    "size": 27990259,
+    "sha256": "3d86de7553eefc908c2a93d6be97feb4e448a757b9d576784c613c7a30af35ea",
     "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.0-x64.exe",
     "arch": "x64"
   },
   "winArm64": {
     "name": "ArchAI Studio Setup 1.2.0-arm64.exe",
-    "size": 0,
-    "sha256": "",
+    "size": 23795003,
+    "sha256": "af248c24203a495f81d4475ef36e2a77eccce520ba3186c9376d03d443e0afec",
     "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.0-arm64.exe",
     "arch": "arm64"
   }

@@ -45,3 +45,13 @@
 - 根目录严格校验链路通过：`tsc -b`、`tsc --noEmit`、`eslint packages --max-warnings=0`、`knip` 零孤立文件。
 - **自动化测试通过**：后端 Vitest **76 个测试文件 / 495 项测试** + 前端 Vitest **20 个测试文件 / 67 项测试**（共 562 项），覆盖 Schema v6 迁移、Auth 网关端到端、Agent 工具链与 SSE 流式执行、2D/3D 几何算法与打包产物契约。
 - macOS Tauri `.dmg` 完成安装后端健康检查与页面渲染冒烟验证；Chromium 端到端走查验证了项目列表、登录弹窗、命令面板与 Agent 分屏全流程 0 控制台报错。
+
+---
+
+## 六、安装包与校验信息（v1.2.0）
+
+| 平台与架构 | 文件名 | 大小（字节） | SHA256 |
+|---|---|---|---|
+| macOS Apple 芯片（arm64） | `ArchAI Studio-1.2.0-arm64.dmg` | 51,212,014 | `692f7c676fae2f35009b8ea1f9880704de6b87ee18b62cd883848edc5a3abe24` |
+| Windows x64（Intel / AMD） | `ArchAI Studio Setup 1.2.0-x64.exe` | 27,990,259 | `3d86de7553eefc908c2a93d6be97feb4e448a757b9d576784c613c7a30af35ea` |
+| Windows ARM64（骁龙设备） | `ArchAI Studio Setup 1.2.0-arm64.exe` | 23,795,003 | `af248c24203a495f81d4475ef36e2a77eccce520ba3186c9376d03d443e0afec` |
