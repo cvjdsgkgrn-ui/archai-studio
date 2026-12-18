@@ -7,20 +7,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const tauriDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const releaseBin = path.join(
-  tauriDir,
-  'src-tauri',
-  'target',
-  'release',
-  process.platform === 'win32' ? 'archai-studio-desktop.exe' : 'archai-studio-desktop',
-);
-const debugBin = path.join(
-  tauriDir,
-  'src-tauri',
-  'target',
-  'debug',
-  process.platform === 'win32' ? 'archai-studio-desktop.exe' : 'archai-studio-desktop',
-);
+const targetArg = process.argv.find((arg) => arg.startsWith('--target='))?.slice('--target='.length);
+const exeName = process.platform === 'win32' ? 'archai-studio-desktop.exe' : 'archai-studio-desktop';
+const targetedReleaseBin = targetArg
+  ? path.join(tauriDir, 'src-tauri', 'target', targetArg, 'release', exeName)
+  : null;
+const releaseBin = path.join(tauriDir, 'src-tauri', 'target', 'release', exeName);
+const debugBin = path.join(tauriDir, 'src-tauri', 'target', 'debug', exeName);
 const appBin = path.join(
   tauriDir,
   'src-tauri',
@@ -34,7 +27,7 @@ const appBin = path.join(
   'archai-studio-desktop',
 );
 
-const bin = [appBin, releaseBin, debugBin].find((p) => existsSync(p));
+const bin = [targetedReleaseBin, appBin, releaseBin, debugBin].find((p) => p && existsSync(p));
 if (!bin) {
   console.error('找不到 Tauri 构建产物，请先运行 npm run build 或 cargo build');
   process.exit(1);

@@ -81,7 +81,7 @@ jobs:
       - run: node scripts/build-bundle.mjs --target=${{ matrix.target }} --arch=${{ matrix.arch }}
         working-directory: desktop-tauri
       - if: matrix.arch == 'x64'
-        run: npm run smoke
+        run: node scripts/smoke.mjs --target=${{ matrix.target }}
         working-directory: desktop-tauri
       - name: Verify PE target architecture (${{ matrix.arch }})
         shell: pwsh
