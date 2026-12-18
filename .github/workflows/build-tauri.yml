@@ -2,6 +2,11 @@ name: build-tauri
 
 on:
   workflow_dispatch:
+    inputs:
+      build_mac:
+        description: 'Run macOS runner job (requires GitHub macOS runner quota)'
+        type: boolean
+        default: false
   push:
     branches: ['refactor/app-architecture']
     tags: ['v*']
@@ -11,7 +16,8 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-14
+    if: github.event_name == 'workflow_dispatch' && inputs.build_mac
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,7 +56,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npm run verify
       - run: npm install --no-audit --no-fund

@@ -10,8 +10,6 @@ name: build-installers
 #   3. 装 native 依赖后打包 —— better-sqlite3 由 extraResources 单独搬进 Resources
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
 
 jobs:
   mac:
