@@ -66,7 +66,7 @@ export function AppRail({ route }: { route: Route }) {
         type="button"
         aria-label="回到项目列表"
         onClick={() => navigate({ name: 'projects' })}
-        className="mb-4 grid h-10 w-10 place-items-center rounded-xl bg-ink text-surface shadow-[0_2px_8px_rgba(28,27,24,0.18)]"
+        className="mb-3 grid h-10 w-10 place-items-center rounded-xl bg-ink text-surface shadow-[0_2px_8px_rgba(28,27,24,0.18)] transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
       >
         <BrandMark />
       </button>
@@ -90,13 +90,22 @@ export function AppRail({ route }: { route: Route }) {
                     : { name: 'projects' },
               )
             }
-            className={`grid h-11 w-11 place-items-center rounded-[10px] transition-colors ${
+            className={`group relative flex w-11 flex-col items-center justify-center gap-0.5 rounded-[10px] py-2 transition-all duration-150 sm:w-[54px] ${
               active
                 ? 'bg-accent text-surface shadow-sm'
-                : 'text-muted hover:bg-accent-soft hover:text-ink'
+                : 'text-muted hover:bg-accent-soft/80 hover:text-ink'
             }`}
           >
+            {active ? (
+              <span
+                aria-hidden="true"
+                className="absolute -left-2 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-accent sm:-left-2.5"
+              />
+            ) : null}
             <Icon />
+            <span className="hidden text-[9.5px] font-medium leading-none tracking-tight sm:block">
+              {item.label}
+            </span>
           </button>
         );
       })}

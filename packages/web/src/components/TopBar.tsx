@@ -180,6 +180,9 @@ export function TopBar({ route }: { route: Route }) {
           ) : null}
         </div>
 
+        {/* 分隔线：工具区与账户/状态区 */}
+        <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-line sm:inline-block" />
+
         {/* 账号状态胶囊 */}
         <button
           type="button"
@@ -190,9 +193,9 @@ export function TopBar({ route }: { route: Route }) {
           <span className="grid h-4 w-4 place-items-center rounded-full bg-accent text-[8.5px] font-bold text-surface">
             {auth?.avatarText || 'GA'}
           </span>
-          <span className="max-w-20 truncate">{auth?.loggedIn ? auth.displayName : '登录 / 游客'}</span>
+          <span className="max-w-20 truncate font-medium">{auth?.loggedIn ? auth.displayName : '登录 / 游客'}</span>
           {auth?.wallet ? (
-            <span className="hidden text-muted sm:inline">· {auth.wallet.balance}</span>
+            <span className="num hidden text-muted sm:inline">· {auth.wallet.balance}</span>
           ) : null}
         </button>
 
@@ -201,10 +204,16 @@ export function TopBar({ route }: { route: Route }) {
           className={`inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[10.5px] ${status.tone}`}
           title={health.error ? String(health.error instanceof Error ? health.error.message : health.error) : status.text}
         >
-          <i className={`h-1.5 w-1.5 rounded-full ${status.dot}`} />
+          <i
+            className={`h-1.5 w-1.5 rounded-full ${status.dot} ${
+              !health.isPending && !health.error && !health.data?.ai.offline ? 'animate-pulse' : ''
+            }`}
+          />
           {status.text}
         </span>
-        {health.data ? <span className="hidden text-[10.5px] text-faint sm:inline">v{health.data.version}</span> : null}
+        {health.data ? (
+          <span className="num hidden text-[10.5px] text-faint sm:inline">v{health.data.version}</span>
+        ) : null}
       </div>
     </header>
   );

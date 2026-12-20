@@ -23,16 +23,7 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
   return (
     <div
       data-density={density}
-      className="flex min-h-screen bg-canvas text-ink"
-      style={
-        showGrid
-          ? {
-              backgroundImage:
-                'linear-gradient(to right, rgba(28,27,24,0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(28,27,24,0.045) 1px, transparent 1px)',
-              backgroundSize: '24px 24px',
-            }
-          : undefined
-      }
+      className={`flex min-h-screen bg-canvas text-ink ${showGrid ? 'bg-paper-grid' : ''}`}
     >
       <AppRail route={route} />
       <div className="flex min-w-0 flex-1 flex-col">

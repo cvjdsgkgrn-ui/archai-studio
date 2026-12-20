@@ -198,11 +198,17 @@ export function AgentView({ projectId }: { projectId: number | null }) {
     () => STAGES.filter((s) => stageMap?.[s.key] === 'done').length,
     [stageMap],
   );
+  const donePercent = Math.round((doneCount / STAGES.length) * 100);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const AttachedStageBody = attachedStage ? STAGE_VIEWS[attachedStage] : null;
   const attachedMeta = attachedStage ? STAGES.find((s) => s.key === attachedStage) : null;
 
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, liveSteps.length, pendingUserText]);
+
   return (
-    <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3 px-4 py-5 sm:px-6 sm:py-6">
+    <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3.5 px-4 py-5 sm:px-6 sm:py-6">
       <PageHead
         eyebrow="PRIMARY AGENT WORKSPACE"
         title="Agent 主工作台"
@@ -229,61 +235,84 @@ export function AgentView({ projectId }: { projectId: number | null }) {
         }
       />
 
-      {/* 附属 10 阶段工作流条：Agent 统领下的一目了然状态 + 点击展开附属手调面板 */}
+      {/* 附属 10 阶段工作流条：顶部进度概览 + 阶段快捷胶囊 + 一键调度 */}
       {activeProjectId ? (
         <section
           aria-label="附属 10 阶段流程条"
-          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 shadow-card"
+          className="flex flex-col gap-2.5 rounded-xl border border-line bg-surface px-3.5 py-2.5 shadow-card"
         >
-          <span className="mr-1 shrink-0 text-[11px] font-semibold text-muted">
-            附属 10 阶段 ({doneCount}/{STAGES.length})
-          </span>
-          {STAGES.map((stage) => {
-            const isDone = stageMap?.[stage.key] === 'done';
-            const isOpen = attachedStage === stage.key;
-            return (
-              <button
-                key={stage.key}
-                type="button"
-                onClick={() => setAttachedStage((cur) => (cur === stage.key ? null : stage.key))}
-                aria-pressed={isOpen}
-                title={`${stage.index}. ${stage.label}（${isDone ? '已有产物' : '待生成'}）`}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                  isOpen
-                    ? 'border-accent bg-accent text-surface'
-                    : 'border-line bg-surface-2 text-ink hover:border-line-strong'
-                }`}
-              >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="num text-[11px] font-semibold text-ink">
+                附属 10 阶段 ({doneCount}/{STAGES.length})
+              </span>
+              <div className="hidden h-1.5 w-28 overflow-hidden rounded-full bg-surface-2 sm:block">
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    isOpen ? 'bg-surface' : isDone ? 'bg-success' : 'bg-faint/50'
-                  }`}
+                  className="block h-full rounded-full bg-accent transition-[width] duration-300"
+                  style={{ width: `${donePercent}%` }}
                 />
-                <span className="num opacity-70">{stage.index}</span>
-                <span>{stage.label}</span>
-              </button>
-            );
-          })}
-          <span className="flex-1" />
+              </div>
+              <span className="num hidden text-[10.5px] text-faint sm:inline">{donePercent}%</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={running}
+                onClick={() =>
+                  void submitPrompt('自动推进项目核心流程：核验场地、落库分区、生成体块并做风格评估')
+                }
+              >
+                ⚡ 一键自动推进
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={running}
+                onClick={() => void submitPrompt('这个项目现在缺什么？盘点全 10 阶段进度')}
+              >
+                诊断缺口
+              </Button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={running}
-              onClick={() =>
-                void submitPrompt('自动推进项目核心流程：核验场地、落库分区、生成体块并做风格评估')
-              }
-            >
-              ⚡ 一键自动推进
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={running}
-              onClick={() => void submitPrompt('这个项目现在缺什么？盘点全 10 阶段进度')}
-            >
-              诊断缺口
-            </Button>
+            {STAGES.map((stage) => {
+              const st = stageMap?.[stage.key] ?? 'pending';
+              const isDone = st === 'done';
+              const isNeedsHuman = st === 'needs-human';
+              const isOpen = attachedStage === stage.key;
+              return (
+                <button
+                  key={stage.key}
+                  type="button"
+                  onClick={() => setAttachedStage((cur) => (cur === stage.key ? null : stage.key))}
+                  aria-pressed={isOpen}
+                  title={`${stage.index}. ${stage.label}（${isDone ? '已有产物' : isNeedsHuman ? '待人工确认' : '待生成'}）`}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-all duration-150 ${
+                    isOpen
+                      ? 'border-accent bg-accent text-surface shadow-sm'
+                      : isDone
+                        ? 'border-line bg-surface-2/80 text-ink hover:border-line-strong'
+                        : 'border-line/70 bg-surface text-muted hover:border-line-strong hover:text-ink'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isOpen
+                        ? 'bg-surface'
+                        : isDone
+                          ? 'bg-success'
+                          : isNeedsHuman
+                            ? 'bg-warning'
+                            : 'bg-faint/40'
+                    }`}
+                  />
+                  <span className="num text-[10px] opacity-65">{stage.index}</span>
+                  <span>{stage.label}</span>
+                </button>
+              );
+            })}
           </div>
         </section>
       ) : null}
@@ -375,7 +404,7 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                             {s.last_preview || `${s.message_count ?? 0} 条消息`}
                           </div>
                         </button>
-                        <div className="flex shrink-0 items-center gap-0.5 opacity-75 group-hover:opacity-100">
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
                           <button
                             type="button"
                             title={s.pinned ? '取消置顶' : '置顶会话'}
@@ -424,10 +453,13 @@ export function AgentView({ projectId }: { projectId: number | null }) {
               note={aiBlocked ? (allowOfflineTools ? '离线确定性工具路由' : '离线模式') : `已接入 ${ai?.model ?? ''}`}
             />
             <div className="grid gap-3 p-4">
-              <div className="grid max-h-[54vh] gap-3 overflow-auto pr-1">
+              <div className="flex max-h-[56vh] flex-col gap-3 overflow-auto pr-1">
                 {messages.length === 0 && !pendingUserText ? (
-                  <div className="rounded-xl border border-dashed border-line bg-surface-2 px-4 py-8 text-center text-xs text-muted">
-                    选好项目后直接发指令（如「一键自动推进」或「算一版分区和风格」）。生成完成后可在上方或卡片里点开任意附属阶段继续精调。
+                  <div className="rounded-xl border border-dashed border-line bg-surface-2/70 px-5 py-9 text-center">
+                    <div className="text-[13px] font-semibold text-ink">一句话派活，轨迹全程可核对</div>
+                    <p className="mx-auto mt-1.5 max-w-md text-[12px] leading-relaxed text-muted">
+                      选好项目后直接发指令（如「一键自动推进」或「算一版分区和风格」）。生成完成后可在上方或卡片里点开任意附属阶段继续精调。
+                    </p>
                   </div>
                 ) : null}
 
@@ -440,22 +472,27 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                         .filter((key): key is string => Boolean(key)),
                     ),
                   );
+                  const isUser = m.role === 'user';
                   return (
                     <div
                       key={m.id}
-                      className={`min-w-0 rounded-xl border p-3 ${
-                        m.role === 'user'
-                          ? 'ml-4 border-line-strong bg-surface-2'
-                          : 'border-line bg-surface'
+                      className={`min-w-0 rounded-xl border p-3.5 ${
+                        isUser
+                          ? 'ml-auto w-full max-w-[85%] border-line-strong bg-surface-2'
+                          : 'w-full border-line bg-surface shadow-[0_1px_2px_rgba(28,27,24,0.03)]'
                       }`}
                     >
                       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-faint">
-                        <span className="font-semibold text-ink">
-                          {m.role === 'user' ? '设计师' : `Agent · ${m.model || 'assistant'}`}
+                        <span className="flex items-center gap-1.5 font-semibold text-ink">
+                          <span
+                            aria-hidden="true"
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${isUser ? 'bg-muted' : 'bg-accent'}`}
+                          />
+                          {isUser ? '设计师' : `Agent · ${m.model || 'assistant'}`}
                         </span>
-                        {m.role === 'assistant' ? (
+                        {!isUser ? (
                           <div className="flex items-center gap-2">
-                            <span>{m.rounds} 轮 · {m.steps.length} 工具</span>
+                            <span className="num">{m.rounds} 轮 · {m.steps.length} 工具</span>
                             <button
                               type="button"
                               onClick={async () => {
@@ -466,7 +503,7 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                                   /* ignore */
                                 }
                               }}
-                              className="text-muted hover:text-ink"
+                              className="rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-surface-2 hover:text-ink"
                             >
                               复制轨迹
                             </button>
@@ -485,7 +522,7 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                                     },
                                   )
                                 }
-                                className="text-accent hover:underline"
+                                className="rounded px-1.5 py-0.5 font-medium text-accent transition-colors hover:bg-accent-soft/70"
                               >
                                 存进思维链
                               </button>
@@ -493,11 +530,13 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                           </div>
                         ) : null}
                       </div>
-                      <div className="break-words whitespace-pre-wrap text-sm leading-relaxed text-ink">{m.content}</div>
+                      <div className="break-words whitespace-pre-wrap text-[13.5px] leading-relaxed text-ink">
+                        {m.content}
+                      </div>
 
-                      {m.role === 'assistant' && activeProjectId && touchedStages.length ? (
-                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10.5px] text-muted">查看附属产出面板：</span>
+                      {!isUser && activeProjectId && touchedStages.length ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-2.5">
+                          <span className="text-[10.5px] text-muted">附属产出：</span>
                           {touchedStages.map((sKey) => {
                             const st = STAGES.find((x) => x.key === sKey);
                             if (!st) return null;
@@ -506,7 +545,7 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                                 key={sKey}
                                 type="button"
                                 onClick={() => setAttachedStage(sKey)}
-                                className="rounded-md border border-line-strong bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-ink hover:border-accent hover:text-accent"
+                                className="rounded-md border border-line-strong bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-ink transition-colors hover:border-accent hover:bg-accent hover:text-surface"
                               >
                                 {st.index}. {st.label} ↗
                               </button>
@@ -515,7 +554,7 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                         </div>
                       ) : null}
 
-                      {m.role === 'assistant' && m.steps.length ? (
+                      {!isUser && m.steps.length ? (
                         <ul className="mt-2.5 rounded-lg border border-line bg-surface-2/50">
                           {m.steps.map((s, idx) => (
                             <AgentStepRow key={`${m.id}-${s.round}-${idx}`} step={s} />
@@ -527,16 +566,19 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                 })}
 
                 {pendingUserText ? (
-                  <div className="ml-6 rounded-xl border border-line-strong bg-surface-2 p-3">
+                  <div className="ml-auto w-full max-w-[85%] rounded-xl border border-line-strong bg-surface-2 p-3.5">
                     <div className="mb-1 text-[10.5px] font-semibold text-ink">设计师</div>
-                    <div className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{pendingUserText}</div>
+                    <div className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-ink">{pendingUserText}</div>
                   </div>
                 ) : null}
 
                 {running ? (
-                  <div className="rounded-xl border border-line bg-surface p-3">
+                  <div className="rounded-xl border border-line bg-surface p-3.5">
                     <div className="mb-2 flex items-center justify-between text-xs text-muted">
-                      <span>正在调度工具链…</span>
+                      <span className="inline-flex items-center gap-2">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+                        正在调度工具链…
+                      </span>
                       <Button
                         size="sm"
                         variant="danger"
@@ -559,11 +601,12 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                     )}
                   </div>
                 ) : null}
+                <div ref={scrollEndRef} />
               </div>
 
               {streamError ? <ErrorNote error={streamError} /> : null}
 
-              <div className="border-t border-line pt-3">
+              <div className="border-t border-line pt-3.5">
                 <div className="mb-3 flex flex-wrap items-end gap-3">
                   <div className="w-56">
                     <Label>工作项目</Label>
@@ -579,7 +622,7 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                       ]}
                     />
                   </div>
-                  <label className="flex items-center gap-1.5 pb-1.5 text-xs text-ink">
+                  <label className="flex cursor-pointer items-center gap-1.5 pb-1.5 text-xs text-ink">
                     <input
                       type="checkbox"
                       checked={allowWrite}
@@ -589,7 +632,7 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                     允许落库生成产物
                   </label>
                   {aiBlocked ? (
-                    <label className="flex items-center gap-1.5 pb-1.5 text-xs text-ink">
+                    <label className="flex cursor-pointer items-center gap-1.5 pb-1.5 text-xs text-ink">
                       <input
                         type="checkbox"
                         checked={allowOfflineTools}
@@ -613,7 +656,7 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                     placeholder="例：先帮我自动推进分区和体块，然后检查 24m 高度日照与可导出格式"
                   />
                 </div>
-                <p className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-muted">
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   {[
                     '自动推进核心流程：场地、分区、体块与风格',
                     '这个项目现在缺什么？',
@@ -624,13 +667,13 @@ export function AgentView({ projectId }: { projectId: number | null }) {
                       key={q}
                       type="button"
                       onClick={() => setQuestion(q)}
-                      className="underline underline-offset-2 hover:text-ink"
+                      className="rounded-full border border-line bg-surface-2/80 px-2.5 py-1 text-[11px] text-muted transition-colors hover:border-line-strong hover:bg-surface hover:text-ink"
                     >
                       {q}
                     </button>
                   ))}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2.5">
                   <Button variant="primary" onClick={() => void submitPrompt()} disabled={!question.trim() || running}>
                     {running ? '执行中…' : '运行'}
                   </Button>
