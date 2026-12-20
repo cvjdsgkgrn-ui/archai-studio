@@ -205,6 +205,53 @@ describe('P4 体块模块 · 端到端', () => {
     expect(res.body.error).toBe('这个分区属于别的项目，不能在当前项目里生成体块');
   });
 
+  it('不规则多边形分区生成体块后，OBJ/DXF 按真实 6 顶点多边形导出', async () => {
+    const lZones = [
+      {
+        id: 'zl1',
+        label: 'L形主楼',
+        kind: 'volume',
+        floors: 2,
+        x: 0,
+        y: 0,
+        w: 50,
+        h: 50,
+        polygon: [
+          { x: 0, y: 0 },
+          { x: 50, y: 0 },
+          { x: 50, y: 25 },
+          { x: 25, y: 25 },
+          { x: 25, y: 50 },
+          { x: 0, y: 50 },
+        ],
+      },
+    ];
+    const zRes = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/zonings/${zoningId}`, {
+      zones: lZones,
+    });
+    expect(zRes.status).toBe(200);
+
+    const mRes = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${projectId}/massings`, {
+      zoning_id: zoningId,
+      name: 'L形体块',
+    });
+    expect(mRes.status).toBe(201);
+    expect(mRes.body.blocks[0].polygon).toHaveLength(6);
+
+    const mId = mRes.body.id;
+    const objRes = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${mId}/obj`);
+    expect(objRes.status).toBe(200);
+    expect(objRes.payload).toContain('多边形（6 顶点）');
+
+    const dxfRes = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${mId}/dxf`);
+    expect(dxfRes.status).toBe(200);
+    expect(dxfRes.payload).toContain('90\n6\n70\n1');
+
+    const ifcRes = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${mId}/ifc`);
+    expect(ifcRes.status).toBe(200);
+    expect(ifcRes.payload).toContain('IFCAREAMEASURE(');
+  });
+
   it('DELETE 后 GET 404，文案一致', async () => {
     const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
     const id = list.body[0].id;

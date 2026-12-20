@@ -1,4 +1,4 @@
-import { pointInSite } from '@archai/core';
+import { footprintOf, gfaOf, pointInSite } from '@archai/core';
 import { lazy, Suspense, useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
@@ -75,7 +75,7 @@ function Exports({ massing }: { massing: Massing }) {
         OBJ 用米（SketchUp / Rhino / Blender），DXF 用毫米（AutoCAD / 中望 / 浩辰），IFC4 用米（Revit / ArchiCAD）。单位不一致是刻意的。
       </p>
       <p className="text-[11px] text-neutral-400">
-        DXF 只出平面图：每层一个闭合矩形，按「体块-层 / 楼板-层」分图层，z 恒 0。
+        DXF 只出平面图：每层一个闭合多边形（矩形或异形轮廓），按「体块-层 / 楼板-层」分图层，z 恒 0。
         要看三维体量请用 IFC4 或 OBJ —— DXF 里没有真正的实体，塞进去的只是一堆面片。
       </p>
     </div>
@@ -263,6 +263,14 @@ function BlockEditor({
               <tr key={b.id} className="border-b border-neutral-100">
                 <td className="py-1 pr-2 font-medium text-neutral-800">
                   {b.label}
+                  {b.polygon && b.polygon.length >= 3 ? (
+                    <span
+                      className="ml-1 rounded bg-surface-2 px-1 py-0.5 text-[9.5px] font-normal text-muted"
+                      title={`多边形轮廓（${b.polygon.length} 顶点）`}
+                    >
+                      异形
+                    </span>
+                  ) : null}
                   {outside(b) ? (
                     <span className="ml-1 text-[10px] text-warning" title="角点落在场地边界外">
                       ⚠
@@ -273,7 +281,7 @@ function BlockEditor({
                   {b.mW}×{b.mD}
                 </td>
                 <td className="py-1 pr-2 whitespace-nowrap tabular-nums text-neutral-600">
-                  {Math.round(b.mW * b.mD)} ㎡
+                  {Math.round(footprintOf(b, 0).area)} ㎡
                 </td>
                 <td className="py-1 pr-2">
                   <input
@@ -302,7 +310,9 @@ function BlockEditor({
                     : b.mH}
                 </td>
                 <td className="py-1 pr-2 whitespace-nowrap tabular-nums text-neutral-600">
-                  {Math.round(b.mW * b.mD * (layers[b.id] ?? b.layers))} ㎡
+                  {Math.round(
+                    gfaOf({ ...b, layers: layers[b.id] ?? b.layers }).actual,
+                  )} ㎡
                 </td>
                 <td className="py-1 pr-2 tabular-nums text-neutral-600">{b.baseElev}</td>
                 <td className="py-1 pr-2 text-neutral-500">{b.levelName ?? b.levelId ?? '—'}</td>

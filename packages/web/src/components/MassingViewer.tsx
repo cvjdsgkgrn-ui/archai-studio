@@ -35,16 +35,34 @@ function blockHeight(b: MassingBlock): number {
   return sum > 0 ? sum : Math.max(b.mH, b.layers * b.floorH);
 }
 
+function blockVolume(b: MassingBlock): number {
+  let vol = 0;
+  for (let i = 0; i < b.layers; i += 1) {
+    const fp = footprintOf(b, i);
+    const fh = b.heights?.[i] ?? b.floorH;
+    vol += fp.area * fh;
+  }
+  return vol;
+}
+
+/** 由米制 2D 多边形（X 东、Y→世界 Z）沿 Y 轴向上挤出单层实体。 */
+function extrudePolygonFloor(polygon: readonly { x: number; y: number }[], fh: number): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  polygon.forEach((p, idx) => {
+    if (idx === 0) shape.moveTo(p.x, -p.y);
+    else shape.lineTo(p.x, -p.y);
+  });
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: fh, bevelEnabled: false });
+  // ExtrudeGeometry 沿 +Z 挤出，绕 X 旋 -90° 后 +Z 变为 +Y（向上），(x, -y) 映射到世界 (x, z)。
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
 /**
  * 每层一条水平轮廓线，体块才看得出楼层，而不是一块实心色。
  *
- * 轮廓按「该层实际轮廓」画：首层全尺寸，退台层内缩、悬挑层外扩，和剖面 / 逐层 OBJ 一致。
- * 坐标基准换算：块的锚点摆在 (ox + mW/2, baseElev + h/2, oy + mD/2)
- * （见下方 floors.position.set），即场景原点是场地西南角，X 沿场地宽、Z 沿场地进深。
- * 楼层线是锚点的子对象，所以局部坐标 = 场地米制坐标 − 锚点：
- *   x0 = fp.ox − (ox + mW/2) = insets.w − mW/2，x1 = fp.ox + fp.w − (ox + mW/2) = mW/2 − insets.e
- *   z0 = fp.oy − (oy + mD/2) = insets.n − mD/2，z1 = mD/2 − insets.s
- * 下面统一用 fp 写，不手抄 insets，免得和 core 的裁剪/取整口径分叉。
+ * 轮廓按「该层实际轮廓」画：支持矩形与多边形体块，退台层内缩、悬挑层外扩，和剖面 / 逐层 OBJ 一致。
  */
 function floorLines(b: MassingBlock, height: number): THREE.BufferGeometry {
   const positions: number[] = [];
@@ -55,22 +73,17 @@ function floorLines(b: MassingBlock, height: number): THREE.BufferGeometry {
   const anchorX = b.ox + b.mW / 2;
   const anchorZ = b.oy + b.mD / 2;
   for (let i = 0; i <= b.layers; i += 1) {
-    // 第 i 圈线画在第 i 层楼面（= 层底）上，跟着这一层的轮廓走。
-    // 顶圈（i === layers）没有「上一层」，沿用最后一层的轮廓，屋顶线才落在真屋顶上，
-    // 而不是退回到首层的全尺寸包络。
     const fp = footprintOf(b, Math.max(0, Math.min(i, b.layers - 1)));
-    const x0 = fp.ox - anchorX;
-    const x1 = fp.ox + fp.w - anchorX;
-    const z0 = fp.oy - anchorZ;
-    const z1 = fp.oy + fp.d - anchorZ;
     const y0 = y + 0.01;
-    // 四条边首尾相接：LineSegments 不吃闭合回路，得自己把最后一段接回起点。
-    const corners: [number, number][] = [
-      [x0, z0],
-      [x1, z0],
-      [x1, z1],
-      [x0, z1],
-    ];
+    const corners: [number, number][] =
+      fp.polygon && fp.polygon.length >= 3
+        ? fp.polygon.map((p) => [p.x - anchorX, p.y - anchorZ])
+        : [
+            [fp.ox - anchorX, fp.oy - anchorZ],
+            [fp.ox + fp.w - anchorX, fp.oy - anchorZ],
+            [fp.ox + fp.w - anchorX, fp.oy + fp.d - anchorZ],
+            [fp.ox - anchorX, fp.oy + fp.d - anchorZ],
+          ];
     corners.forEach(([px, pz], k) => {
       const next = corners[(k + 1) % corners.length] ?? corners[0]!;
       positions.push(px, y0, pz, next[0], y0, next[1]);
@@ -279,15 +292,21 @@ export function MassingViewer({
       });
       edgeMaterials.push(edgeMaterial);
 
-      // 逐层退台：每层一个小 box 自下而上叠，实体轮廓才和楼层线 / 剖面 / 逐层 OBJ 同一套几何。
-      // 整块直筒会让 insets 内缩的层在实体上看不出来，只剩一圈悬空的台阶线。
+      // 逐层退台：矩形体块用 BoxGeometry，多边形体块用 ExtrudeGeometry 沿真实轮廓挤出。
       let layerBase = b.baseElev;
       for (let i = 0; i < b.layers; i += 1) {
-        const fp = footprintOf(b, i); // 该层实际轮廓：w/d/ox/oy
-        const fh = b.heights?.[i] ?? b.floorH; // 该层层高
-        const geo = new THREE.BoxGeometry(fp.w, fh, fp.d);
+        const fp = footprintOf(b, i);
+        const fh = b.heights?.[i] ?? b.floorH;
+        const hasPoly = Boolean(fp.polygon && fp.polygon.length >= 3);
+        const geo: THREE.BufferGeometry = hasPoly
+          ? extrudePolygonFloor(fp.polygon!, fh)
+          : new THREE.BoxGeometry(fp.w, fh, fp.d);
         const mesh = new THREE.Mesh(geo, volumeMaterial);
-        mesh.position.set(fp.ox + fp.w / 2, layerBase + fh / 2, fp.oy + fp.d / 2);
+        if (hasPoly) {
+          mesh.position.set(0, layerBase, 0);
+        } else {
+          mesh.position.set(fp.ox + fp.w / 2, layerBase + fh / 2, fp.oy + fp.d / 2);
+        }
         // 每层都带 blockId：射线打到这块的任意一层都算选中它，拾取口径不变。
         mesh.userData.blockId = b.id;
         mesh.userData.baseY = b.baseElev;
@@ -370,12 +389,21 @@ export function MassingViewer({
       for (let i = 0; i < b.layers; i += 1) {
         const fp = footprintOf(b, i);
         const fh = b.heights?.[i] ?? b.floorH;
-        const geo = new THREE.EdgesGeometry(
-          new THREE.BoxGeometry(fp.w + 0.03, fh + 0.03, fp.d + 0.03),
-        );
-        const wrap = new THREE.LineSegments(geo, outlineMaterial);
-        wrap.position.set(fp.ox + fp.w / 2, layerBase + fh / 2, fp.oy + fp.d / 2);
-        box.add(wrap);
+        if (fp.polygon && fp.polygon.length >= 3) {
+          const src = extrudePolygonFloor(fp.polygon, fh + 0.03);
+          const geo = new THREE.EdgesGeometry(src);
+          src.dispose();
+          const wrap = new THREE.LineSegments(geo, outlineMaterial);
+          wrap.position.set(0, layerBase - 0.015, 0);
+          box.add(wrap);
+        } else {
+          const src = new THREE.BoxGeometry(fp.w + 0.03, fh + 0.03, fp.d + 0.03);
+          const geo = new THREE.EdgesGeometry(src);
+          src.dispose();
+          const wrap = new THREE.LineSegments(geo, outlineMaterial);
+          wrap.position.set(fp.ox + fp.w / 2, layerBase + fh / 2, fp.oy + fp.d / 2);
+          box.add(wrap);
+        }
         layerBase += fh;
       }
       blockGroup.add(box);
@@ -520,11 +548,18 @@ export function MassingViewer({
 
           {selected ? (
             <div className="pointer-events-none absolute bottom-2 left-2 rounded-lg border border-line bg-surface/92 px-2.5 py-1.5 shadow-card backdrop-blur">
-              <div className="text-[12px] font-semibold text-ink">{selected.label}</div>
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                <span>{selected.label}</span>
+                {selected.polygon && selected.polygon.length >= 3 ? (
+                  <span className="rounded bg-surface-2 px-1 py-0.5 text-[9.5px] font-medium text-muted">
+                    多边形 · {selected.polygon.length} 顶点
+                  </span>
+                ) : null}
+              </div>
               <div className="num mt-0.5 text-[10.5px] text-muted">
-                占地 {selected.mW}×{selected.mD} m · {selected.layers} 层 · 总高{' '}
-                {blockHeight(selected).toFixed(1)} m · 体积{' '}
-                {(selected.mW * selected.mD * blockHeight(selected)).toLocaleString('en-US', {
+                占地 {Math.round(footprintOf(selected, 0).area)} ㎡（框 {selected.mW}×{selected.mD} m）·{' '}
+                {selected.layers} 层 · 总高 {blockHeight(selected).toFixed(1)} m · 体积{' '}
+                {blockVolume(selected).toLocaleString('en-US', {
                   maximumFractionDigits: 0,
                 })}{' '}
                 m³

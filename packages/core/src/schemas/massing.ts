@@ -1,6 +1,6 @@
 // 体块域：分区抬起成立的米制灰盒。
 import { z } from 'zod';
-import { IdSchema, MetersSchema, AreaSchema, IsoTimeSchema } from './common.js';
+import { IdSchema, MetersSchema, AreaSchema, PointSchema, IsoTimeSchema } from './common.js';
 import { COMPONENT_KIND_KEYS } from './enums.js';
 
 /** 每一层的四边收进量（米）：正数收进，负数悬挑。 */
@@ -36,6 +36,7 @@ export const BlockSchema = z.object({
   slabThickness: z.number().min(0.1).max(0.6).default(0.2),
   color: z.string().max(20).default('#c3ccd4'),
   note: z.string().max(200).default(''),
+  polygon: z.array(PointSchema).min(3).optional(),
 });
 
 export type Block = z.infer<typeof BlockSchema>;

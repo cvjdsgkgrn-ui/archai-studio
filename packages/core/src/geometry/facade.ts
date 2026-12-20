@@ -6,6 +6,8 @@
 //
 // 一条规矩：表皮是**派生视图**，不改体块。宽深高全部来自 footprintOf / floorsOf。
 import { footprintOf, floorsOf, type MassingBlock } from './massing.js';
+import { ensureCcw } from './polygon-prism.js';
+import type { XY } from '../site/geometry.js';
 
 /** 默认参数：与那轮实验收敛后的值一致，改一个数字就能看出差别。 */
 export const FACADE_DEFAULTS = Object.freeze({
@@ -216,14 +218,78 @@ export interface FacadeResult {
   fins: number;
 }
 
-/** 给一个体块生成表皮面片。 */
+/** 沿多边形单条外墙边 (p0 -> p1) 生成鳍片；CCW 绕向下外法线为 (dy/L, -dx/L)。 */
+function finsForEdge(
+  block: MassingBlock,
+  floor: ReturnType<typeof floorsOf>[number],
+  p0: XY,
+  p1: XY,
+  p: FacadeParams,
+  out: Quad[],
+): void {
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const span = Math.hypot(dx, dy);
+  if (span < 0.05) return;
+
+  const base = num(block.baseElev, 0);
+  const totalH = num(block.mH, floorsOf(block).reduce((s, f) => s + f.height, 0));
+  const ux = dx / span;
+  const uy = dy / span;
+  const nx = uy;
+  const ny = -ux;
+  const count = Math.max(1, Math.floor(span / p.sp));
+
+  for (let i = 0; i < count; i += 1) {
+    const t0 = (i / count) * span;
+    const t1 = ((i + 1) / count) * span;
+    const a0 = { x: p0.x + ux * t0, y: p0.y + uy * t0 };
+    const a1 = { x: p0.x + ux * t1, y: p0.y + uy * t1 };
+    const zBottom = base + floor.bottom;
+    const zTopA = base + Math.min(floor.top, totalH * topRatio(a0.x, a0.y, p));
+    const zTopB = base + Math.min(floor.top, totalH * topRatio(a1.x, a1.y, p));
+    if (zTopA <= zBottom + 0.05 && zTopB <= zBottom + 0.05) continue;
+
+    const seg = 1.1;
+    const zs: number[] = [];
+    for (let z = zBottom; z < Math.max(zTopA, zTopB); z += seg) zs.push(z);
+    zs.push(Math.max(zTopA, zTopB));
+
+    for (let k = 0; k < zs.length - 1; k += 1) {
+      const zb = zs[k]!;
+      const zt = zs[k + 1]!;
+      const dA = depthAt(a0.x, a0.y, zb - base, totalH, p);
+      const dB = depthAt(a1.x, a1.y, zb - base, totalH, p);
+      const dAt = depthAt(a0.x, a0.y, zt - base, totalH, p);
+      const dBt = depthAt(a1.x, a1.y, zt - base, totalH, p);
+
+      const outA: Pt3 = { x: a0.x + nx * dA, y: a0.y + ny * dA, z: zb };
+      const outB: Pt3 = { x: a1.x + nx * dB, y: a1.y + ny * dB, z: zb };
+      const outAt: Pt3 = { x: a0.x + nx * dAt, y: a0.y + ny * dAt, z: zt };
+      const outBt: Pt3 = { x: a1.x + nx * dBt, y: a1.y + ny * dBt, z: zt };
+
+      out.push(quad(outA, outB, outBt, outAt));
+      out.push(quad(outAt, outBt, { x: a1.x, y: a1.y, z: zt }, { x: a0.x, y: a0.y, z: zt }));
+    }
+  }
+}
+
+/** 给一个体块生成表皮面片：矩形体块走四向立面，多边形体块沿每条实际外墙边生成。 */
 export function buildFacade(block: MassingBlock, params?: Partial<FacadeParams> | null): FacadeResult {
   const p = normalizeParams(params);
   const out: Quad[] = [];
   const floors = floorsOf(block);
   for (const floor of floors) {
-    for (const face of ['S', 'N', 'E', 'W'] as const) {
-      finsForFace(block, floor, face, p, out);
+    const fp = footprintOf(block, floor.index);
+    if (fp.polygon && fp.polygon.length >= 3) {
+      const ccw = ensureCcw(fp.polygon);
+      for (let i = 0; i < ccw.length; i += 1) {
+        finsForEdge(block, floor, ccw[i]!, ccw[(i + 1) % ccw.length]!, p, out);
+      }
+    } else {
+      for (const face of ['S', 'N', 'E', 'W'] as const) {
+        finsForFace(block, floor, face, p, out);
+      }
     }
   }
   return {

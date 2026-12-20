@@ -4,6 +4,7 @@
 import { round } from '../schemas/common.js';
 import { levelsOf } from './levels.js';
 import { footprintOf, type MassingBlock } from './massing.js';
+import type { XY } from '../site/geometry.js';
 
 export const SECTION_DIRECTIONS = [
   { key: 'ns', label: '南北向剖面', axis: 'x', note: '沿 x 切线，看 y-z 平面：能看高差与退台' },
@@ -75,30 +76,78 @@ interface SlabHit {
   cutWidth: number;
 }
 
+/** 扫描线求交：计算切线（x = at 或 y = at）穿过任意简单多边形（含 L/U 形）的所有实体区间。 */
+function intersectPolygonWithCut(
+  poly: readonly XY[],
+  axis: string,
+  at: number,
+): { min: number; max: number }[] {
+  const hits: number[] = [];
+  const n = poly.length;
+  for (let i = 0; i < n; i += 1) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % n]!;
+    if (axis === 'x') {
+      if ((a.x <= at && b.x > at) || (b.x <= at && a.x > at)) {
+        const t = (at - a.x) / (b.x - a.x);
+        hits.push(a.y + t * (b.y - a.y));
+      }
+    } else if ((a.y <= at && b.y > at) || (b.y <= at && a.y > at)) {
+      const t = (at - a.y) / (b.y - a.y);
+      hits.push(a.x + t * (b.x - a.x));
+    }
+  }
+  hits.sort((u, v) => u - v);
+  const spans: { min: number; max: number }[] = [];
+  for (let i = 0; i + 1 < hits.length; i += 2) {
+    const lo = hits[i]!;
+    const hi = hits[i + 1]!;
+    if (hi - lo > 1e-4) spans.push({ min: lo, max: hi });
+  }
+  return spans;
+}
+
 /**
- * 一个体块在某层被切线切到没有：返回该层在切面法向上的区间与切面内的宽度。
+ * 一个体块在某层被切线切到的全部实体区间（矩形最多 1 段，U 形/凹多边形可切出多段）。
  * 切线在 x 上 → 切面内量的是 z（进深），法向是 x。
  */
-function slabAt(block: MassingBlock, index: number, cut: SectionCut): SlabHit | null {
+function slabsAt(block: MassingBlock, index: number, cut: SectionCut): SlabHit[] {
   const fp = footprintOf(block, index);
+  if (fp.polygon && fp.polygon.length >= 3) {
+    const spans = intersectPolygonWithCut(fp.polygon, cut.axis, cut.at);
+    const cutWidth =
+      cut.axis === 'x'
+        ? Math.max(0, Math.min(cut.at - fp.ox, fp.ox + fp.w - cut.at))
+        : Math.max(0, Math.min(cut.at - fp.oy, fp.oy + fp.d - cut.at));
+    return spans.map((s) => ({
+      innerMin: s.min,
+      innerMax: s.max,
+      innerSize: s.max - s.min,
+      cutWidth,
+    }));
+  }
   // 半开区间：切线正好落在两块公共边界上时只算左边那块。
   // 用闭区间会让相邻两块在缝上一齐被判「切到」，剖面里凭空多出重叠的一块。
   if (cut.axis === 'x') {
-    if (cut.at < fp.ox || cut.at >= fp.ox + fp.w) return null;
-    return {
-      innerMin: fp.oy,
-      innerMax: fp.oy + fp.d,
-      innerSize: fp.d,
-      cutWidth: Math.min(cut.at - fp.ox, fp.ox + fp.w - cut.at),
-    };
+    if (cut.at < fp.ox || cut.at >= fp.ox + fp.w) return [];
+    return [
+      {
+        innerMin: fp.oy,
+        innerMax: fp.oy + fp.d,
+        innerSize: fp.d,
+        cutWidth: Math.min(cut.at - fp.ox, fp.ox + fp.w - cut.at),
+      },
+    ];
   }
-  if (cut.at < fp.oy || cut.at >= fp.oy + fp.d) return null;
-  return {
-    innerMin: fp.ox,
-    innerMax: fp.ox + fp.w,
-    innerSize: fp.w,
-    cutWidth: Math.min(cut.at - fp.oy, fp.oy + fp.d - cut.at),
-  };
+  if (cut.at < fp.oy || cut.at >= fp.oy + fp.d) return [];
+  return [
+    {
+      innerMin: fp.ox,
+      innerMax: fp.ox + fp.w,
+      innerSize: fp.w,
+      cutWidth: Math.min(cut.at - fp.oy, fp.oy + fp.d - cut.at),
+    },
+  ];
 }
 
 export interface SectionSlice {
@@ -142,29 +191,32 @@ export function sliceBlocks(
     const levels = levelsOf(block, site);
     const slices: SectionSlice[] = [];
     for (const floor of levels) {
-      const hit = slabAt(block, floor.index, cut);
-      if (!hit) continue;
+      const hits = slabsAt(block, floor.index, cut);
+      if (!hits.length) continue;
       const insets = block.insets?.[floor.index];
-      slices.push({
-        blockId: block.id,
-        blockLabel: block.label,
-        floor: floor.index + 1,
-        x0: round(hit.innerMin, 2),
-        x1: round(hit.innerMax, 2),
-        width: round(hit.innerSize, 2),
-        bottom: round(floor.elevation, 2),
-        top: round(floor.top, 2),
-        height: round(floor.height, 2),
-        label: floor.label,
-        // ⚠️ 旧实现的 bug（照抄，未修）：levelsOf 返回的字段叫 `level`，
-        // 旧 section.mjs 读的是 `floor.levelKind`，所以这里永远是 undefined。
-        // 搬迁阶段先保持字节/字段一致；修它要单独一次变更 + 回归，
-        // 否则「搬迁」和「改行为」混在一起，出问题分不清是谁引起的。
-        levelKind: (floor as unknown as { levelKind?: string }).levelKind as string,
-        embedDepth: floor.embedDepth,
-        netHeight: floor.netHeight,
-        setback: insets ? Object.values(insets).some((v) => Number(v) > 0.01) : false,
-      });
+      const hasSetback = insets ? Object.values(insets).some((v) => Number(v) > 0.01) : false;
+      for (const hit of hits) {
+        slices.push({
+          blockId: block.id,
+          blockLabel: block.label,
+          floor: floor.index + 1,
+          x0: round(hit.innerMin, 2),
+          x1: round(hit.innerMax, 2),
+          width: round(hit.innerSize, 2),
+          bottom: round(floor.elevation, 2),
+          top: round(floor.top, 2),
+          height: round(floor.height, 2),
+          label: floor.label,
+          // ⚠️ 旧实现的 bug（照抄，未修）：levelsOf 返回的字段叫 `level`，
+          // 旧 section.mjs 读的是 `floor.levelKind`，所以这里永远是 undefined。
+          // 搬迁阶段先保持字节/字段一致；修它要单独一次变更 + 回归，
+          // 否则「搬迁」和「改行为」混在一起，出问题分不清是谁引起的。
+          levelKind: (floor as unknown as { levelKind?: string }).levelKind as string,
+          embedDepth: floor.embedDepth,
+          netHeight: floor.netHeight,
+          setback: hasSetback,
+        });
+      }
     }
     if (slices.length) {
       const footprint = { ...block, ...footprintOf(block, 0) };

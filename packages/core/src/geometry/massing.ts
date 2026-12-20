@@ -16,6 +16,13 @@ import {
 import type { StoredLevel } from './levelstore.js';
 import { buildProperties, psetsSummary } from './properties.js';
 import { type ClampAdjustment, nearlyEqual, recordAdjustment } from './adjustments.js';
+import { polygonArea, polygonCentroid, type XY } from '../site/geometry.js';
+import {
+  ensureCcw,
+  insetPolygon,
+  normalizeBlockPolygon,
+  triangulatePolygon,
+} from './polygon-prism.js';
 
 const LAYERS_BY_LABEL: readonly { kw: readonly string[]; layers: number }[] = [
   { kw: ['剧场', '剧院'], layers: 4 },
@@ -65,6 +72,7 @@ export interface ZoningLike {
     color?: string;
     note?: string;
     baseElev?: number;
+    polygon?: readonly XY[];
   }[];
 }
 
@@ -121,6 +129,7 @@ export interface DerivedBlock {
   note: string;
   heights: number[];
   mH: number;
+  polygon?: XY[];
 }
 
 export function deriveBlocks(zoning: ZoningLike): { site: SiteInfo; blocks: DerivedBlock[] } {
@@ -139,6 +148,14 @@ export function deriveBlocks(zoning: ZoningLike): { site: SiteInfo; blocks: Deri
     const layers = Math.max(1, Number(zone.floors) || defaultLayers(zone));
     const baseElev = Number(zone.baseElev) || 0;
     const heights = normalizeHeights(null, layers, 3.6);
+    const rawPoly =
+      Array.isArray(zone.polygon) && zone.polygon.length >= 3
+        ? zone.polygon.map((p) => ({
+            x: (p.x / 100) * site.width,
+            y: (p.y / 100) * site.depth,
+          }))
+        : undefined;
+    const polygon = rawPoly ? normalizeBlockPolygon(rawPoly, site) : undefined;
     return {
       id: zone.id || `b${i + 1}`,
       zone_id: zone.id || '',
@@ -156,6 +173,7 @@ export function deriveBlocks(zoning: ZoningLike): { site: SiteInfo; blocks: Deri
       note: zone.note || '',
       heights,
       mH: round(heights.reduce((sum, h) => sum + h, 0), 1),
+      ...(polygon ? { polygon } : {}),
     };
   });
   return { site, blocks };
@@ -172,18 +190,49 @@ export function normalizeInsets(input: unknown, layers = 1): { n: number; s: num
   });
 }
 
-/** 某层实际轮廓：首层轮廓减去该层四边收进量。 */
+function baseFootprintArea(block: { mW?: number; mD?: number; polygon?: readonly XY[] }): number {
+  if (Array.isArray(block?.polygon) && block.polygon.length >= 3) {
+    return polygonArea(block.polygon);
+  }
+  return (Number(block?.mW) || 0) * (Number(block?.mD) || 0);
+}
+
+/** 某层实际轮廓：首层轮廓减去该层四边收进量；带 polygon 时同步退台并按真实多边形算面积。 */
 export function footprintOf(
-  block: { mW?: number; mD?: number; ox?: number; oy?: number; insets?: unknown },
+  block: { mW?: number; mD?: number; ox?: number; oy?: number; insets?: unknown; polygon?: readonly XY[] },
   index = 0,
-): { w: number; d: number; ox: number; oy: number; area: number } {
+): { w: number; d: number; ox: number; oy: number; area: number; polygon?: XY[] } {
   const insets = Array.isArray(block?.insets) && block.insets[index]
     ? (block.insets[index] as Record<string, number>)
     : { n: 0, s: 0, e: 0, w: 0 };
-  const w = Math.max(0.5, (Number(block?.mW) || 0) - (Number(insets.w) || 0) - (Number(insets.e) || 0));
-  const d = Math.max(0.5, (Number(block?.mD) || 0) - (Number(insets.n) || 0) - (Number(insets.s) || 0));
-  const ox = (Number(block?.ox) || 0) + (Number(insets.w) || 0);
-  const oy = (Number(block?.oy) || 0) + (Number(insets.n) || 0);
+  const baseW = Number(block?.mW) || 0;
+  const baseD = Number(block?.mD) || 0;
+  const baseOx = Number(block?.ox) || 0;
+  const baseOy = Number(block?.oy) || 0;
+  const w = Math.max(0.5, baseW - (Number(insets.w) || 0) - (Number(insets.e) || 0));
+  const d = Math.max(0.5, baseD - (Number(insets.n) || 0) - (Number(insets.s) || 0));
+  const ox = baseOx + (Number(insets.w) || 0);
+  const oy = baseOy + (Number(insets.n) || 0);
+  if (Array.isArray(block?.polygon) && block.polygon.length >= 3) {
+    const poly = insetPolygon(
+      block.polygon,
+      { ox: baseOx, oy: baseOy, mW: baseW, mD: baseD },
+      {
+        n: Number(insets.n) || 0,
+        s: Number(insets.s) || 0,
+        e: Number(insets.e) || 0,
+        w: Number(insets.w) || 0,
+      },
+    );
+    return {
+      w: round(w, 2),
+      d: round(d, 2),
+      ox: round(ox, 2),
+      oy: round(oy, 2),
+      area: round(polygonArea(poly), 2),
+      polygon: poly,
+    };
+  }
   return { w: round(w, 2), d: round(d, 2), ox: round(ox, 2), oy: round(oy, 2), area: round(w * d, 2) };
 }
 
@@ -193,11 +242,12 @@ export function gfaOf(block: {
   mD?: number;
   layers?: number;
   insets?: unknown;
+  polygon?: readonly XY[];
 }): { actual: number; prism: number; diff: number; setback: boolean } {
   const floors = Math.max(1, Number(block?.layers) || 1);
   let actual = 0;
   for (let i = 0; i < floors; i += 1) actual += footprintOf(block, i).area;
-  const prism = (Number(block?.mW) || 0) * (Number(block?.mD) || 0) * floors;
+  const prism = baseFootprintArea(block) * floors;
   return {
     actual: round(actual, 2),
     prism: round(prism, 2),
@@ -398,6 +448,7 @@ export function normalizeBlocksWithAdjustments(blocks: unknown, site: SiteInfo):
     const note = rawNote.slice(0, 200);
     if (rawNote.length > 200) report('note', rawNote, note, '备注最长 200 字');
 
+    const polygon = normalizeBlockPolygon(b.polygon, site);
     return {
       id,
       zone_id: String(b.zone_id || ''),
@@ -418,6 +469,7 @@ export function normalizeBlocksWithAdjustments(blocks: unknown, site: SiteInfo):
       slabThickness: round(clamp(Number(b.slabThickness) || DEFAULT_SLAB, 0.1, 0.6), 2),
       color: String(b.color || '#c3ccd4'),
       note,
+      ...(polygon ? { polygon } : {}),
     } as MassingBlock;
   });
   return { blocks: out, adjustments };
@@ -433,9 +485,42 @@ export interface MassingBlock extends DerivedBlock {
   slabThickness?: number;
 }
 
+/** 将任意简单多边形（含 L 形等凹多边形）沿 [y0, y1] 挤出为闭合水密棱柱，法线朝外。 */
+function appendPolygonPrismObj(
+  lines: string[],
+  offset: number,
+  poly: readonly XY[],
+  y0: number,
+  y1: number,
+): number {
+  const ccw = ensureCcw(poly);
+  const n = ccw.length;
+  for (const p of ccw) {
+    lines.push(`v ${p.x.toFixed(2)} ${y0.toFixed(2)} ${p.y.toFixed(2)}`);
+  }
+  for (const p of ccw) {
+    lines.push(`v ${p.x.toFixed(2)} ${y1.toFixed(2)} ${p.y.toFixed(2)}`);
+  }
+  const tris = triangulatePolygon(ccw);
+  // 底面法线 -y（(x,z) 平面 CCW）
+  for (const [a, b, c] of tris) {
+    lines.push(`f ${offset + a + 1} ${offset + b + 1} ${offset + c + 1}`);
+  }
+  // 顶面法线 +y（反转绕向）
+  for (const [a, b, c] of tris) {
+    lines.push(`f ${offset + n + a + 1} ${offset + n + c + 1} ${offset + n + b + 1}`);
+  }
+  // 侧面四角面，外法线指向棱柱外部
+  for (let i = 0; i < n; i += 1) {
+    const next = (i + 1) % n;
+    lines.push(`f ${offset + i + 1} ${offset + n + i + 1} ${offset + n + next + 1} ${offset + next + 1}`);
+  }
+  return offset + 2 * n;
+}
+
 /**
- * 逐层出块：每层按实际轮廓出 8 顶点 6 面。
- * 退台后各层轮廓不同，这是唯一能量出真实逐层尺寸的方式；代价是面数 = 层数 × 6。
+ * 逐层出块：矩形体块每层出 8 顶点 6 面；多边形体块按真实轮廓三角化顶底盖并挤出闭合棱柱。
+ * 退台后各层轮廓不同，这是唯一能量出真实逐层尺寸的方式。
  */
 export function buildObjPerFloor(blocks: readonly MassingBlock[], site: SiteInfo, name = 'massing'): string {
   const lines = objHeader(site, name, '逐层出块（每层按实际轮廓出 8 顶点 6 面）');
@@ -444,25 +529,32 @@ export function buildObjPerFloor(blocks: readonly MassingBlock[], site: SiteInfo
     const floors = levelsOf(b, site);
     for (const floor of floors) {
       const fp = footprintOf(b, floor.index);
-      const x0 = fp.ox;
-      const x1 = fp.ox + fp.w;
-      const z0 = fp.oy;
-      const z1 = fp.oy + fp.d;
       const y0 = floor.elevation;
       const y1 = floor.top;
       const setback = fp.w < b.mW - 0.01 || fp.d < b.mD - 0.01;
       lines.push(`o ${safeObjName(b.label)}_F${floor.index + 1}${setback ? '_退台' : ''}`);
-      lines.push(
-        `# 第 ${floor.index + 1} 层：${fp.w.toFixed(2)} × ${fp.d.toFixed(2)} m，层高 ${floor.height.toFixed(2)} m，楼面 ${y0.toFixed(2)} m，${floor.label}`,
-      );
-      for (const [x, y, z] of [
-        [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
-        [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
-      ] as const) {
-        lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+      if (fp.polygon && fp.polygon.length >= 3) {
+        lines.push(
+          `# 第 ${floor.index + 1} 层：多边形（${fp.polygon.length} 顶点），面积 ${fp.area.toFixed(2)} m²，层高 ${floor.height.toFixed(2)} m，楼面 ${y0.toFixed(2)} m，${floor.label}`,
+        );
+        offset = appendPolygonPrismObj(lines, offset, fp.polygon, y0, y1);
+      } else {
+        const x0 = fp.ox;
+        const x1 = fp.ox + fp.w;
+        const z0 = fp.oy;
+        const z1 = fp.oy + fp.d;
+        lines.push(
+          `# 第 ${floor.index + 1} 层：${fp.w.toFixed(2)} × ${fp.d.toFixed(2)} m，层高 ${floor.height.toFixed(2)} m，楼面 ${y0.toFixed(2)} m，${floor.label}`,
+        );
+        for (const [x, y, z] of [
+          [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+          [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+        ] as const) {
+          lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+        }
+        for (const f of OBJ_FACES) lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
+        offset += 8;
       }
-      for (const f of OBJ_FACES) lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
-      offset += 8;
       lines.push('');
     }
   }
@@ -470,17 +562,13 @@ export function buildObjPerFloor(blocks: readonly MassingBlock[], site: SiteInfo
 }
 
 /**
- * 整体包络：退台信息全丢，只保留「首层轮廓 + 总高」的一个 8 点 6 面。
- * 保住旧导入约定（体块永远 8 顶点），代价是量不出退台；GFA 只能用首层 × 层数。
+ * 整体包络：退台信息全丢，只保留「首层轮廓 + 总高」的一个闭合体。
+ * 矩形体块保住 8 顶点 6 面旧约定；多边形体块按首层真实轮廓整高挤出。
  */
 export function buildObjEnvelope(blocks: readonly MassingBlock[], site: SiteInfo, name = 'massing'): string {
   const lines = objHeader(site, name, '整体包络（每块 8 顶点 6 面，丢弃退台）');
   let offset = 4;
   for (const b of blocks) {
-    const x0 = b.ox;
-    const x1 = b.ox + b.mW;
-    const z0 = b.oy;
-    const z1 = b.oy + b.mD;
     const y0 = Number(b.baseElev) || 0;
     const h = y0 + b.mH;
     const gfa = gfaOf(b);
@@ -488,14 +576,22 @@ export function buildObjEnvelope(blocks: readonly MassingBlock[], site: SiteInfo
     if (gfa.setback) {
       lines.push(`# 注意：这块有退台，包络取首层轮廓；实际 GFA ${gfa.actual} m²，包络折算 ${gfa.prism} m²`);
     }
-    for (const [x, y, z] of [
-      [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
-      [x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1],
-    ] as const) {
-      lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+    if (b.polygon && b.polygon.length >= 3) {
+      offset = appendPolygonPrismObj(lines, offset, b.polygon, y0, h);
+    } else {
+      const x0 = b.ox;
+      const x1 = b.ox + b.mW;
+      const z0 = b.oy;
+      const z1 = b.oy + b.mD;
+      for (const [x, y, z] of [
+        [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+        [x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1],
+      ] as const) {
+        lines.push(`v ${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
+      }
+      for (const f of OBJ_FACES) lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
+      offset += 8;
     }
-    for (const f of OBJ_FACES) lines.push(`f ${f.map((i) => i + offset + 1).join(' ')}`);
-    offset += 8;
     lines.push('');
   }
   return lines.join('\n');
@@ -561,17 +657,26 @@ export function buildAxo(blocks: readonly MassingBlock[], site: SiteInfo, name =
   // 先算包围盒，再统一缩放
   const probe: { x: number; y: number }[] = [];
   for (const b of blocks) {
-    for (const [x, y, z] of [
-      [b.ox, Number(b.baseElev) || 0, b.oy],
-      [b.ox + b.mW, Number(b.baseElev) || 0, b.oy],
-      [b.ox, Number(b.baseElev) || 0, b.oy + b.mD],
-      [b.ox + b.mW, Number(b.baseElev) || 0, b.oy + b.mD],
-      [b.ox, (Number(b.baseElev) || 0) + b.mH, b.oy],
-      [b.ox + b.mW, (Number(b.baseElev) || 0) + b.mH, b.oy],
-      [b.ox, (Number(b.baseElev) || 0) + b.mH, b.oy + b.mD],
-      [b.ox + b.mW, (Number(b.baseElev) || 0) + b.mH, b.oy + b.mD],
-    ] as const) {
-      probe.push(project(x, y, z));
+    const yb = Number(b.baseElev) || 0;
+    const yt = yb + b.mH;
+    if (b.polygon && b.polygon.length >= 3) {
+      for (const p of b.polygon) {
+        probe.push(project(p.x, yb, p.y));
+        probe.push(project(p.x, yt, p.y));
+      }
+    } else {
+      for (const [x, y, z] of [
+        [b.ox, yb, b.oy],
+        [b.ox + b.mW, yb, b.oy],
+        [b.ox, yb, b.oy + b.mD],
+        [b.ox + b.mW, yb, b.oy + b.mD],
+        [b.ox, yt, b.oy],
+        [b.ox + b.mW, yt, b.oy],
+        [b.ox, yt, b.oy + b.mD],
+        [b.ox + b.mW, yt, b.oy + b.mD],
+      ] as const) {
+        probe.push(project(x, y, z));
+      }
     }
   }
   for (const [x, z] of [
@@ -604,10 +709,6 @@ export function buildAxo(blocks: readonly MassingBlock[], site: SiteInfo, name =
   const order = [...blocks].sort((a, b) => a.ox + a.oy - (b.ox + b.oy));
   const parts = order
     .map((b) => {
-      const x0 = b.ox;
-      const x1 = b.ox + b.mW;
-      const z0 = b.oy;
-      const z1 = b.oy + b.mD;
       const yb = Number(b.baseElev) || 0;
       const h = yb + b.mH;
       const pts = (arr: readonly (readonly [number, number, number])[]): string =>
@@ -618,6 +719,62 @@ export function buildAxo(blocks: readonly MassingBlock[], site: SiteInfo, name =
           })
           .join(' ');
 
+      if (b.polygon && b.polygon.length >= 3) {
+        const ccw = ensureCcw(b.polygon);
+        const visibleEdges: { a: XY; b: XY; nx: number; nz: number; depth: number }[] = [];
+        for (let i = 0; i < ccw.length; i += 1) {
+          const p1 = ccw[i]!;
+          const p2 = ccw[(i + 1) % ccw.length]!;
+          const nx = p2.y - p1.y;
+          const nz = -(p2.x - p1.x);
+          if (nx + nz > 1e-6) {
+            visibleEdges.push({
+              a: p1,
+              b: p2,
+              nx,
+              nz,
+              depth: (p1.x + p2.x) / 2 + (p1.y + p2.y) / 2,
+            });
+          }
+        }
+        visibleEdges.sort((e1, e2) => e1.depth - e2.depth);
+        const sidePolys = visibleEdges.map((edge) => {
+          const quad = pts([
+            [edge.a.x, yb, edge.a.y],
+            [edge.b.x, yb, edge.b.y],
+            [edge.b.x, h, edge.b.y],
+            [edge.a.x, h, edge.a.y],
+          ]);
+          const fill = edge.nx > edge.nz ? shade(b.color, -18) : b.color;
+          return `<polygon points="${quad}" fill="${fill}" stroke="#41413a" stroke-width="0.9" opacity="0.94"/>`;
+        });
+        const top = pts(ccw.map((p) => [p.x, h, p.y] as const));
+        const floorLines: string[] = [];
+        for (const floor of levelsOf(b, site).slice(0, -1)) {
+          const y = floor.top;
+          for (const edge of visibleEdges) {
+            const s1 = toScreen(project(edge.a.x, y, edge.a.y));
+            const s2 = toScreen(project(edge.b.x, y, edge.b.y));
+            floorLines.push(
+              `<line x1="${s1.x.toFixed(1)}" y1="${s1.y.toFixed(1)}" x2="${s2.x.toFixed(1)}" y2="${s2.y.toFixed(1)}" stroke="#5b5b52" stroke-width="0.5" opacity="0.45"/>`,
+            );
+          }
+        }
+        const center = polygonCentroid(ccw) ?? { x: b.ox + b.mW / 2, y: b.oy + b.mD / 2 };
+        const anchor = toScreen(project(center.x, h + 0.4, center.y));
+        const big = baseFootprintArea(b) > (site.width * site.depth) / 90;
+        return `<g>
+      ${sidePolys.join('\n      ')}
+      <polygon points="${top}" fill="${shade(b.color, 16)}" stroke="#41413a" stroke-width="0.9"/>
+      ${floorLines.join('')}
+      ${big ? `<text x="${anchor.x.toFixed(1)}" y="${anchor.y.toFixed(1)}" text-anchor="middle" font-size="11" fill="#23231f" font-family="PingFang SC, sans-serif">${escapeXml(b.label)} · ${b.layers}F</text>` : ''}
+    </g>`;
+      }
+
+      const x0 = b.ox;
+      const x1 = b.ox + b.mW;
+      const z0 = b.oy;
+      const z1 = b.oy + b.mD;
       const top = pts([[x0, h, z0], [x1, h, z0], [x1, h, z1], [x0, h, z1]]);
       // 观察者在 +x / +z 一侧，看得见的是近侧两面：x=x1 与 z=z1。
       const nearX = pts([[x1, yb, z0], [x1, yb, z1], [x1, h, z1], [x1, h, z0]]);
@@ -710,7 +867,7 @@ export function buildRules(
   name = '',
   levels: readonly StoredLevel[] = [],
 ): MassingRules {
-  const footprint = blocks.reduce((s, b) => s + b.mW * b.mD, 0);
+  const footprint = blocks.reduce((s, b) => s + baseFootprintArea(b), 0);
   // GFA 口径已定：各层实际 footprint 累加（#18）。包络口径另存，便于对照。
   const gfa = blocks.reduce((s, b) => s + gfaOf(b).actual, 0);
   const gfaEnvelope = blocks.reduce((s, b) => s + gfaOf(b).prism, 0);
@@ -776,6 +933,7 @@ export function buildRules(
       }),
       setback: round(b.mH * 0.1 + 1, 1),
       note: b.note || '',
+      ...(b.polygon?.length ? { polygon: b.polygon } : {}),
     })),
     heightOrder: order.map((b) => b.label),
     hints: constraintHints({ site: site as never, blocks: blocks as never }),

@@ -11,6 +11,7 @@
 //
 // 单位写米（.METRE.），和 OBJ 同口径。
 import { footprintOf, floorsOf, type MassingBlock } from '../geometry/massing.js';
+import { ensureCcw } from '../geometry/polygon-prism.js';
 
 const SCHEMA = 'IFC4';
 const B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
@@ -173,7 +174,15 @@ export function toIfc(
       const z = base + floor.bottom;
       const mmElev = Math.round(z * 1000);
 
-      const corners: [number, number][] = [[0, 0], [fp.w, 0], [fp.w, fp.d], [0, fp.d], [0, 0]];
+      const hasPoly = Boolean(fp.polygon && fp.polygon.length >= 3);
+      const corners: [number, number][] = hasPoly
+        ? (() => {
+            const ccw = ensureCcw(fp.polygon!);
+            const rel: [number, number][] = ccw.map((c) => [c.x - fp.ox, c.y - fp.oy]);
+            rel.push(rel[0]!);
+            return rel;
+          })()
+        : [[0, 0], [fp.w, 0], [fp.w, fp.d], [0, fp.d], [0, 0]];
       const pts = corners.map((c) => add('IFCCARTESIANPOINT((' + f(c[0]) + ',' + f(c[1]) + '))'));
       const poly = add('IFCPOLYLINE((' + pts.map((p) => '#' + p).join(',') + '))');
       const profile = add('IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#' + poly + ')');
@@ -202,9 +211,14 @@ export function toIfc(
       const p2 = add("IFCPROPERTYSINGLEVALUE('width',$,IFCLENGTHMEASURE(" + f(fp.w) + '),$)');
       const p3 = add("IFCPROPERTYSINGLEVALUE('depth',$,IFCLENGTHMEASURE(" + f(fp.d) + '),$)');
       const p4 = add("IFCPROPERTYSINGLEVALUE('floors',$,IFCINTEGER(" + floors.length + '),$)');
+      const psetProps = ['#' + p1, '#' + p2, '#' + p3, '#' + p4];
+      if (hasPoly) {
+        const p5 = add("IFCPROPERTYSINGLEVALUE('area',$,IFCAREAMEASURE(" + f(fp.area) + '),$)');
+        psetProps.push('#' + p5);
+      }
       const pset = add(
         "IFCPROPERTYSET('" + guid('pset-' + block.id + '-' + floor.index) + "', $," + str('Pset_Archai') +
-          ',$,(#' + p1 + ',#' + p2 + ',#' + p3 + ',#' + p4 + '))',
+          ',$,(' + psetProps.join(',') + '))',
       );
       add(
         "IFCRELDEFINESBYPROPERTIES('" + guid('rel-pset-' + block.id + '-' + floor.index) +

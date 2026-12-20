@@ -13,6 +13,7 @@
 // 一条硬要求：LWPOLYLINE 必须带 100 AcDbEntity 与 100 AcDbPolyline 两个子类标记。
 // 少写任一个，AutoCAD 能容忍，ezdxf 直接报 missing 'AcDbPolyline' subclass。
 import { footprintOf, floorsOf, type MassingBlock } from '../geometry/massing.js';
+import type { XY } from '../site/geometry.js';
 
 /**
  * 图层命名：A-MASS-<楼层> / A-SLAB-<楼层> / A-SITE。
@@ -94,6 +95,24 @@ function poly(x0: number, y0: number, x1: number, y1: number, layer: string): st
   ].join('\n');
 }
 
+/** 任意顶点数的闭合多边形（用于 L 形/不规则分区推导的体块）。z 恒 0。 */
+function polyPoints(pts: readonly XY[], layer: string): string {
+  const lines = [
+    pair(0, 'LWPOLYLINE'),
+    pair(100, 'AcDbEntity'),
+    pair(8, layer),
+    pair(100, 'AcDbPolyline'),
+    pair(90, pts.length),
+    pair(70, 1),
+    pair(38, 0),
+    pair(39, 0),
+  ];
+  for (const p of pts) {
+    lines.push(pair(10, num(p.x)), pair(20, num(p.y)));
+  }
+  return lines.join('\n');
+}
+
 export interface DxfSite {
   w?: number;
   d?: number;
@@ -171,10 +190,15 @@ export function toDxf(
     for (const floor of floorsOf(block)) {
       const fp = footprintOf(block, floor.index);
       const key = `F${levelIndex(floorElevations, base + Math.round(floor.bottom * 1000)) + 1}`;
-      const x1 = fp.ox + fp.w;
-      const y1 = fp.oy + fp.d;
-      out.push(poly(fp.ox, fp.oy, x1, y1, `${LAYER_MASS}-${key}`));
-      out.push(poly(fp.ox, fp.oy, x1, y1, `${LAYER_SLAB}-${key}`));
+      if (fp.polygon && fp.polygon.length >= 3) {
+        out.push(polyPoints(fp.polygon, `${LAYER_MASS}-${key}`));
+        out.push(polyPoints(fp.polygon, `${LAYER_SLAB}-${key}`));
+      } else {
+        const x1 = fp.ox + fp.w;
+        const y1 = fp.oy + fp.d;
+        out.push(poly(fp.ox, fp.oy, x1, y1, `${LAYER_MASS}-${key}`));
+        out.push(poly(fp.ox, fp.oy, x1, y1, `${LAYER_SLAB}-${key}`));
+      }
     }
   }
 

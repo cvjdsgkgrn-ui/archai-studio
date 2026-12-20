@@ -117,6 +117,7 @@ export interface MassingBlock {
   note: string;
   levelId?: string;
   levelName?: string;
+  polygon?: { x: number; y: number }[];
 }
 
 export interface Massing {
