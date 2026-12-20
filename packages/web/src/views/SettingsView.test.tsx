@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsView } from './SettingsView.js';
 
@@ -34,16 +34,6 @@ vi.mock('../lib/queries.js', () => ({
     isPending: false,
     error: null,
   }),
-  useAuthSession: () => ({
-    data: {
-      mode: 'guest',
-      loggedIn: false,
-      displayName: '本地建筑师',
-      avatarText: 'GA',
-      gatewayUrl: 'https://api.archaistudio.cn/v1',
-      wallet: null,
-    },
-  }),
 }));
 
 const SAMPLE_SETTINGS = {
@@ -54,11 +44,11 @@ const SAMPLE_SETTINGS = {
   style: { enabledDims: [] },
 };
 
-function renderSettings() {
+function renderSettings(section?: 'ai' | 'appearance' | 'data' | 'system') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <SettingsView />
+      <SettingsView section={section} />
     </QueryClientProvider>,
   );
 }
@@ -70,6 +60,25 @@ beforeEach(() => {
 });
 
 describe('SettingsView', () => {
+  it('按二级分类切换内容，且不再重复渲染账号登录卡片', async () => {
+    renderSettings();
+    const sideNav = await screen.findByRole('navigation', { name: '设置分类' });
+
+    // 默认停留在「AI 与模型」
+    expect(screen.getByText('AI 接入')).toBeInTheDocument();
+    expect(screen.queryByText('工作台账号与登录')).not.toBeInTheDocument();
+
+    // 切到「外观与界面」
+    fireEvent.click(within(sideNav).getByRole('button', { name: /外观与界面/ }));
+    expect(screen.getByText('主题与排版')).toBeInTheDocument();
+    expect(screen.queryByText('AI 接入')).not.toBeInTheDocument();
+
+    // 切到「系统与关于」
+    fireEvent.click(within(sideNav).getByRole('button', { name: /系统与关于/ }));
+    expect(screen.getByText('运行状态与诊断')).toBeInTheDocument();
+    expect(screen.getByText('应用内更新')).toBeInTheDocument();
+  });
+
   it('保存设置时立即应用界面主题', async () => {
     renderSettings();
     const saveBtn = await screen.findByRole('button', { name: '保存设置' });
@@ -81,7 +90,7 @@ describe('SettingsView', () => {
     });
   });
 
-  it('从备份还原：先校验再确认，最后调用 /backup/restore 并展示安全备份路径', async () => {
+  it('从备份还原：切换到数据与备份后先校验再确认，最后调用 /backup/restore 并展示安全备份路径', async () => {
     mocks.post
       .mockResolvedValueOnce({
         ok: true,
@@ -95,7 +104,7 @@ describe('SettingsView', () => {
         safetyBackup: '/tmp/archai/backups/pre-restore.sqlite',
         restored: { projects: 3, uploads: 2, siteAssets: 1, sqliteBytes: 20480 },
       });
-    renderSettings();
+    renderSettings('data');
     const input = (await screen.findByLabelText('选择要还原的备份 zip 文件')) as HTMLInputElement;
     const file = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'backup.zip', {
       type: 'application/zip',

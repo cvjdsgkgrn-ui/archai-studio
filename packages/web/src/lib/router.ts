@@ -7,9 +7,23 @@
 
 import { STAGES } from '@archai/core';
 
+export type SettingsSection = 'ai' | 'appearance' | 'data' | 'system';
+
+export const SETTINGS_SECTION_META: Record<SettingsSection, { label: string; shortDesc: string }> = {
+  ai: { label: 'AI 与模型', shortDesc: '出口、参数与本机网关' },
+  appearance: { label: '外观与界面', shortDesc: '主题、密度与画布网格' },
+  data: { label: '数据与备份', shortDesc: '整库导出、校验与还原' },
+  system: { label: '系统与关于', shortDesc: '运行状态、诊断与更新' },
+};
+
+function parseSettingsSection(raw: string | undefined): SettingsSection {
+  if (raw === 'ai' || raw === 'appearance' || raw === 'data' || raw === 'system') return raw;
+  return 'ai';
+}
+
 export type Route =
   | { name: 'projects' }
-  | { name: 'settings' }
+  | { name: 'settings'; section?: SettingsSection }
   | { name: 'agent'; projectId: number | null }
   | { name: 'project'; projectId: number; stage: string };
 
@@ -45,7 +59,9 @@ export function parseRoute(hash: string = ''): Route {
   if (!raw) return { name: 'projects' };
   const parts = raw.split('/').filter(Boolean);
 
-  if (parts[0] === 'settings') return { name: 'settings' };
+  if (parts[0] === 'settings') {
+    return { name: 'settings', section: parseSettingsSection(parts[1]) };
+  }
   if (parts[0] === 'agent') {
     const id = parts[1] ? Number(parts[1]) : null;
     return { name: 'agent', projectId: id && Number.isInteger(id) ? id : null };
@@ -63,7 +79,7 @@ function routeToHash(route: Route): string {
     case 'projects':
       return '#/';
     case 'settings':
-      return '#/settings';
+      return route.section && route.section !== 'ai' ? `#/settings/${route.section}` : '#/settings';
     case 'agent':
       return route.projectId ? `#/agent/${route.projectId}` : '#/agent';
     case 'project':

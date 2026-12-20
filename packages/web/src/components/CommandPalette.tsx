@@ -72,11 +72,32 @@ export function CommandPalette({ route }: { route: Route }) {
         run: () => navigate({ name: 'agent', projectId: route.name === 'project' ? route.projectId : null }),
       },
       {
-        id: 'nav-settings',
-        group: '快捷导航与操作',
-        label: '打开系统设置与备份',
-        hint: 'Settings',
-        run: () => navigate({ name: 'settings' }),
+        id: 'nav-settings-ai',
+        group: '设置',
+        label: '设置 · AI 与模型',
+        hint: '出口、模型参数与本机网关',
+        run: () => navigate({ name: 'settings', section: 'ai' }),
+      },
+      {
+        id: 'nav-settings-appearance',
+        group: '设置',
+        label: '设置 · 外观与界面',
+        hint: '主题、密度与画布网格',
+        run: () => navigate({ name: 'settings', section: 'appearance' }),
+      },
+      {
+        id: 'nav-settings-data',
+        group: '设置',
+        label: '设置 · 数据与备份',
+        hint: '整库备份、校验与安全还原',
+        run: () => navigate({ name: 'settings', section: 'data' }),
+      },
+      {
+        id: 'nav-settings-system',
+        group: '设置',
+        label: '设置 · 系统与关于',
+        hint: '运行状态、诊断与更新检查',
+        run: () => navigate({ name: 'settings', section: 'system' }),
       },
       {
         id: 'act-auth',
@@ -186,39 +207,62 @@ export function CommandPalette({ route }: { route: Route }) {
           </button>
         </div>
 
-        <ul className="max-h-80 overflow-auto p-1.5">
+        <div className="max-h-80 overflow-auto p-2">
           {items.length ? (
-            items.map((item, idx) => {
-              const active = idx === cursor;
+            (() => {
+              const groups: { title: string; entries: { item: CommandItem; idx: number }[] }[] = [];
+              const map = new Map<string, { title: string; entries: { item: CommandItem; idx: number }[] }>();
+              items.forEach((item, idx) => {
+                let g = map.get(item.group);
+                if (!g) {
+                  g = { title: item.group, entries: [] };
+                  map.set(item.group, g);
+                  groups.push(g);
+                }
+                g.entries.push({ item, idx });
+              });
               return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onMouseEnter={() => setCursor(idx)}
-                    onClick={() => exec(item)}
-                    className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
-                      active ? 'bg-accent text-surface' : 'text-ink hover:bg-surface-2'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-medium">{item.label}</div>
-                      {item.hint ? (
-                        <div className={`truncate text-[10.5px] ${active ? 'text-surface/75' : 'text-muted'}`}>
-                          {item.hint}
-                        </div>
-                      ) : null}
+                <div className="grid gap-2.5">
+                  {groups.map((g) => (
+                    <div key={g.title}>
+                      <div className="px-2.5 pb-1 text-[10px] font-semibold tracking-[0.1em] text-faint">
+                        {g.title}
+                      </div>
+                      <ul className="grid gap-0.5">
+                        {g.entries.map(({ item, idx }) => {
+                          const active = idx === cursor;
+                          return (
+                            <li key={item.id}>
+                              <button
+                                type="button"
+                                onMouseEnter={() => setCursor(idx)}
+                                onClick={() => exec(item)}
+                                className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                                  active ? 'bg-accent text-surface' : 'text-ink hover:bg-surface-2'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium">{item.label}</div>
+                                  {item.hint ? (
+                                    <div className={`truncate text-[10.5px] ${active ? 'text-surface/75' : 'text-muted'}`}>
+                                      {item.hint}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
-                    <span className={`shrink-0 text-[10px] ${active ? 'text-surface/80' : 'text-faint'}`}>
-                      {item.group}
-                    </span>
-                  </button>
-                </li>
+                  ))}
+                </div>
               );
-            })
+            })()
           ) : (
-            <li className="px-3 py-8 text-center text-xs text-faint">没有匹配「{query}」的项目或命令</li>
+            <div className="px-3 py-8 text-center text-xs text-faint">没有匹配「{query}」的项目或命令</div>
           )}
-        </ul>
+        </div>
       </div>
     </div>
   );

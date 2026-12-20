@@ -27,4 +27,12 @@ describe('router', () => {
     expect(lastStage(42)).toBe('massing');
     expect(parseRoute('#/p/42')).toEqual({ name: 'project', projectId: 42, stage: 'massing' });
   });
+
+  it('parseRoute 支持设置页二级分类并在未知分类时回落到 ai', async () => {
+    const { parseRoute } = await import('./router.js');
+    expect(parseRoute('#/settings')).toEqual({ name: 'settings', section: 'ai' });
+    expect(parseRoute('#/settings/data')).toEqual({ name: 'settings', section: 'data' });
+    expect(parseRoute('#/settings/system')).toEqual({ name: 'settings', section: 'system' });
+    expect(parseRoute('#/settings/unknown')).toEqual({ name: 'settings', section: 'ai' });
+  });
 });

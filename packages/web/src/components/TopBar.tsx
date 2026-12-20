@@ -1,23 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { STAGES } from '@archai/core';
-import { useAuthSession, useHealth, useProject } from '../lib/queries.js';
-import { navigate, type Route } from '../lib/router.js';
+import { useHealth, useProject } from '../lib/queries.js';
+import { navigate, SETTINGS_SECTION_META, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
 import { useWorkspaceUi } from './Notifications.js';
 
 /**
- * 顶栏：面包屑 + 全局搜索(⌘K) + 通知中心 + 账户入口 + 服务状态。
+ * 顶栏：面包屑 + 全局搜索(⌘K) + 快捷键(?) + 通知中心 + 服务状态。
+ * 个人账号与通行证入口统一收口在左侧主导航轨左下角头像，避免顶栏重复。
  */
 export function TopBar({ route }: { route: Route }) {
   const health = useHealth();
-  const session = useAuthSession();
   const project = useProject(route.name === 'project' ? route.projectId : null);
   const {
     notifications,
     unread,
     markAllRead,
     clearNotifications,
-    openAuth,
     setPaletteOpen,
     setShortcutsOpen,
   } = useWorkspaceUi();
@@ -42,6 +41,7 @@ export function TopBar({ route }: { route: Route }) {
   }, [bellOpen]);
 
   const stage = route.name === 'project' ? STAGES.find((s) => s.key === route.stage) : undefined;
+  const settingsMeta = route.name === 'settings' ? SETTINGS_SECTION_META[route.section ?? 'ai'] : undefined;
 
   const crumbs: { label: string; onClick?: () => void }[] =
     route.name === 'project'
@@ -51,7 +51,10 @@ export function TopBar({ route }: { route: Route }) {
           ...(stage ? [{ label: stage.label }] : []),
         ]
       : route.name === 'settings'
-        ? [{ label: '设置' }]
+        ? [
+            { label: '设置', onClick: () => navigate({ name: 'settings', section: 'ai' }) },
+            ...(settingsMeta ? [{ label: settingsMeta.label }] : []),
+          ]
         : route.name === 'agent'
           ? [{ label: 'Agent' }]
           : [{ label: '项目索引' }];
@@ -63,8 +66,6 @@ export function TopBar({ route }: { route: Route }) {
       : health.data?.ai.offline
         ? { text: '离线模式', dot: 'bg-warning', tone: 'text-warning' }
         : { text: '本地服务已连接', dot: 'bg-success', tone: 'text-muted' };
-
-  const auth = session.data;
 
   return (
     <header
@@ -180,29 +181,19 @@ export function TopBar({ route }: { route: Route }) {
           ) : null}
         </div>
 
-        {/* 分隔线：工具区与账户/状态区 */}
+        {/* 分隔线：工具区与运行状态区 */}
         <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-line sm:inline-block" />
 
-        {/* 账号状态胶囊 */}
+        {/* AI 服务状态胶囊：点击直达设置对应分类 */}
         <button
           type="button"
-          onClick={() => openAuth(auth?.loggedIn ? 'profile' : 'login')}
-          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[10.5px] text-ink transition-colors hover:border-accent"
-          title={auth?.loggedIn ? `已登录 ${auth.email || auth.displayName}` : '登录账号或切换游客'}
-        >
-          <span className="grid h-4 w-4 place-items-center rounded-full bg-accent text-[8.5px] font-bold text-surface">
-            {auth?.avatarText || 'GA'}
-          </span>
-          <span className="max-w-20 truncate font-medium">{auth?.loggedIn ? auth.displayName : '登录 / 游客'}</span>
-          {auth?.wallet ? (
-            <span className="num hidden text-muted sm:inline">· {auth.wallet.balance}</span>
-          ) : null}
-        </button>
-
-        {/* AI 服务状态胶囊 */}
-        <span
-          className={`inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[10.5px] ${status.tone}`}
-          title={health.error ? String(health.error instanceof Error ? health.error.message : health.error) : status.text}
+          onClick={() => navigate({ name: 'settings', section: health.error ? 'system' : 'ai' })}
+          className={`inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[10.5px] transition-colors hover:border-line-strong ${status.tone}`}
+          title={
+            health.error
+              ? `${String(health.error instanceof Error ? health.error.message : health.error)}（点击查看系统诊断）`
+              : `${status.text}（点击前往 AI 与模型设置）`
+          }
         >
           <i
             className={`h-1.5 w-1.5 rounded-full ${status.dot} ${
@@ -210,7 +201,7 @@ export function TopBar({ route }: { route: Route }) {
             }`}
           />
           {status.text}
-        </span>
+        </button>
         {health.data ? (
           <span className="num hidden text-[10.5px] text-faint sm:inline">v{health.data.version}</span>
         ) : null}

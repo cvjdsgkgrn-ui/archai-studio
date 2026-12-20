@@ -15,6 +15,13 @@ const DOT_TITLE: Record<StageStatus, string> = {
   'needs-human': '待人工',
 };
 
+/** 10 阶段按建筑设计推进逻辑分为三段，便于快速定位。 */
+const STAGE_GROUPS: { title: string; keys: readonly string[] }[] = [
+  { title: '前期策划', keys: ['site', 'brief', 'cases', 'debate'] },
+  { title: '空间与形体', keys: ['zoning', 'massing', 'style'] },
+  { title: '推演与深化', keys: ['chain', 'images', 'deepen'] },
+];
+
 /**
  * 项目阶段侧栏。
  *
@@ -38,6 +45,18 @@ export function StageNav({
   const completed = countCompleted(STAGES.map((s) => done?.[s.key] ?? 'pending'));
   const percent = Math.round((completed / STAGES.length) * 100);
   const nextStage = STAGES.find((s) => done?.[s.key] !== 'done');
+
+  const stageByKey = new Map(STAGES.map((s) => [s.key, s]));
+  const assigned = new Set(STAGE_GROUPS.flatMap((g) => g.keys));
+  const extraStages = STAGES.filter((s) => !assigned.has(s.key));
+
+  const groups = [
+    ...STAGE_GROUPS.map((g) => ({
+      title: g.title,
+      items: g.keys.map((k) => stageByKey.get(k)).filter((s): s is (typeof STAGES)[number] => Boolean(s)),
+    })),
+    ...(extraStages.length ? [{ title: '其他阶段', items: extraStages }] : []),
+  ];
 
   return (
     <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[232px] shrink-0 flex-col border-r border-line bg-surface sm:top-[60px] sm:h-[calc(100vh-60px)] lg:flex">
@@ -70,32 +89,50 @@ export function StageNav({
         </a>
       </div>
 
-      <nav aria-label="设计阶段" className="flex-1 overflow-auto px-2.5 py-[18px]">
-        <div className="eyebrow px-2">附属 10 阶段流程</div>
-        <div className="mt-2.5 grid gap-1">
-          {STAGES.map((stage) => {
-            const active = stage.key === current;
-            const status: StageStatus = done?.[stage.key] ?? 'pending';
+      <nav aria-label="设计阶段" className="flex-1 overflow-auto px-2.5 py-4">
+        <div className="grid gap-4">
+          {groups.map((group) => {
+            const groupDone = countCompleted(group.items.map((s) => done?.[s.key] ?? 'pending'));
             return (
-              <a
-                key={stage.key}
-                href={projectPath(projectId, stage.key)}
-                aria-current={active ? 'page' : undefined}
-                className={`grid grid-cols-[24px_minmax(0,1fr)_16px] items-center gap-2 rounded-[8px] px-2 py-2 text-[12.5px] transition-colors ${
-                  active
-                    ? 'bg-accent-soft font-semibold text-accent-strong'
-                    : 'text-muted hover:bg-surface-2 hover:text-ink'
-                }`}
-              >
-                <span className={`num text-[10.5px] ${active ? 'text-accent' : 'text-faint'}`}>
-                  {stage.index}
-                </span>
-                <span className="truncate font-medium">{stage.label}</span>
-                <span
-                  className={`h-[7px] w-[7px] justify-self-center rounded-full ${DOT_CLASS[status]}`}
-                  title={DOT_TITLE[status]}
-                />
-              </a>
+              <div key={group.title} className="grid gap-1">
+                <div className="flex items-center justify-between px-2 pb-0.5 text-[10px] font-semibold tracking-[0.1em] text-faint">
+                  <span>{group.title}</span>
+                  <span className="num font-normal">
+                    {groupDone}/{group.items.length}
+                  </span>
+                </div>
+                {group.items.map((stage) => {
+                  const active = stage.key === current;
+                  const status: StageStatus = done?.[stage.key] ?? 'pending';
+                  return (
+                    <a
+                      key={stage.key}
+                      href={projectPath(projectId, stage.key)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`relative grid grid-cols-[24px_minmax(0,1fr)_16px] items-center gap-2 rounded-[8px] px-2 py-1.5 text-[12.5px] transition-colors ${
+                        active
+                          ? 'bg-accent-soft font-semibold text-accent-strong'
+                          : 'text-muted hover:bg-surface-2 hover:text-ink'
+                      }`}
+                    >
+                      {active ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r-full bg-accent"
+                        />
+                      ) : null}
+                      <span className={`num text-[10.5px] ${active ? 'text-accent' : 'text-faint'}`}>
+                        {stage.index}
+                      </span>
+                      <span className="truncate font-medium">{stage.label}</span>
+                      <span
+                        className={`h-[7px] w-[7px] justify-self-center rounded-full ${DOT_CLASS[status]}`}
+                        title={DOT_TITLE[status]}
+                      />
+                    </a>
+                  );
+                })}
+              </div>
             );
           })}
         </div>

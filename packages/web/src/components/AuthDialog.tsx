@@ -256,18 +256,24 @@ export function AuthDialog() {
         </div>
 
         {/* 标签页切换 */}
-        <div className="mt-3 grid grid-cols-4 gap-1 rounded-lg border border-line bg-surface-2 p-1 text-[11.5px]">
+        <div
+          role="tablist"
+          aria-label="账号操作分类"
+          className="mt-3 grid grid-cols-4 gap-1 rounded-lg border border-line bg-surface-2 p-1 text-[11.5px]"
+        >
           {(
             [
               ['login', '登录'],
               ['register', '注册'],
               ['redeem', '激活码'],
-              ['profile', '游客/资料'],
+              ['profile', session?.loggedIn ? '个人资料' : '游客/资料'],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
+              role="tab"
+              aria-selected={tab === key}
               onClick={() => openAuth(key)}
               className={`rounded-md py-1.5 font-medium transition-colors ${
                 tab === key ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'

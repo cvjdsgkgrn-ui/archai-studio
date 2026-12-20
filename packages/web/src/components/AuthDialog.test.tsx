@@ -51,13 +51,13 @@ describe('AuthDialog', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '登录账号' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '注册' }));
+    fireEvent.click(screen.getByRole('tab', { name: '注册' }));
     expect(screen.getByRole('button', { name: '发送验证码' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '激活码' }));
+    fireEvent.click(screen.getByRole('tab', { name: '激活码' }));
     expect(screen.getByRole('button', { name: '兑换激活码' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '游客/资料' }));
+    fireEvent.click(screen.getByRole('tab', { name: '游客/资料' }));
     expect(screen.getByRole('button', { name: '保存资料' })).toBeInTheDocument();
   });
 });

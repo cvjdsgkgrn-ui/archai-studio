@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom/vitest';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -13,22 +14,14 @@ vi.mock('../lib/queries.js', () => ({
   useProject: () => ({
     data: { id: 3, name: '街角小剧场' },
   }),
-  useAuthSession: () => ({
-    data: {
-      mode: 'guest',
-      loggedIn: false,
-      displayName: '本地建筑师',
-      avatarText: 'GA',
-      wallet: null,
-    },
-  }),
 }));
 
 describe('TopBar', () => {
-  it('projects 路由的面包屑是「项目索引」', () => {
+  it('projects 路由的面包屑是「项目索引」，且不再重复渲染账号胶囊', () => {
     render(<TopBar route={{ name: 'projects' }} />);
 
     expect(screen.getByLabelText('面包屑')).toHaveTextContent('项目索引');
+    expect(screen.queryByRole('button', { name: /登录 \/ 游客/ })).not.toBeInTheDocument();
   });
 
   it('project 路由的面包屑显示项目名', () => {
@@ -38,6 +31,14 @@ describe('TopBar', () => {
     expect(crumbs).toHaveTextContent('街角小剧场');
     // brief 阶段映射到「任务书」，面包屑第三段
     expect(crumbs).toHaveTextContent('任务书');
+  });
+
+  it('settings 路由的面包屑显示二级分类', () => {
+    render(<TopBar route={{ name: 'settings', section: 'data' }} />);
+
+    const crumbs = screen.getByLabelText('面包屑');
+    expect(crumbs).toHaveTextContent('设置');
+    expect(crumbs).toHaveTextContent('数据与备份');
   });
 
   it('ai.offline 为 true 时状态胶囊显示「离线模式」', () => {

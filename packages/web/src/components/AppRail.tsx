@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { navigate, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
-import { useAuthSession, useHealth, useLogoutAuth } from '../lib/queries.js';
+import { useAuthSession, useLogoutAuth } from '../lib/queries.js';
 import { useWorkspaceUi } from './Notifications.js';
 
 /** 品牌标记：一个「剖面里的房子」，与旧的屋顶图标区分开。 */
@@ -117,16 +117,14 @@ export function AppRail({ route }: { route: Route }) {
 }
 
 /**
- * 左下角的本地账户入口。
+ * 左下角的个人账户与通行证入口。
  *
- * 这个应用没有登录：数据全在本机，标题里写的就是"本地用户"。
- * 但按钮必须能点——点开给三个真实可做的事：看激活状态、去设置里配 key、看版本。
- * 上一版把它做成一个纯 div，看起来像按钮却什么也不响应。
+ * 与「设置」职责彻底分离：这里只管理身份、登录/注册、激活码、额度与本地资料；
+ * 模型接入、外观偏好、数据备份与系统诊断统一收口到「设置」页。
  */
 function AccountButton() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
-  const health = useHealth();
   const session = useAuthSession();
   const logout = useLogoutAuth();
   const { openAuth, notify } = useWorkspaceUi();
@@ -148,7 +146,6 @@ function AccountButton() {
     };
   }, [open]);
 
-  const offline = Boolean(health.data?.ai?.offline);
   const auth = session.data;
   const loggedIn = Boolean(auth?.loggedIn);
   const avatarText = auth?.avatarText || 'GA';
@@ -161,7 +158,7 @@ function AccountButton() {
         aria-label={loggedIn ? `已登录账户 ${displayName}` : '本地账户'}
         aria-expanded={open}
         aria-haspopup="menu"
-        title={loggedIn ? `${displayName}（${auth?.plan || '已登录'}）` : '本地账户 / 登录'}
+        title={loggedIn ? `${displayName}（${auth?.plan || '已登录'}）` : '账户与通行证'}
         onClick={() => setOpen((value) => !value)}
         className={`relative grid h-8 w-8 place-items-center rounded-full border text-[11px] font-bold transition-colors ${
           loggedIn
@@ -192,16 +189,12 @@ function AccountButton() {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-[12.5px] font-semibold">{displayName}</span>
-                {auth?.plan ? (
-                  <span className="rounded bg-surface-2 px-1 py-0.5 text-[9.5px] font-medium text-muted">
-                    {auth.plan}
-                  </span>
-                ) : null}
+                <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[9.5px] font-medium text-muted">
+                  {loggedIn ? auth?.plan || '已登录' : '本机游客'}
+                </span>
               </div>
               <div className="truncate text-[10.5px] text-muted">
-                {loggedIn
-                  ? auth?.email || '网关激活账号'
-                  : `数据只在这台机器 · ${health.data ? `v${health.data.version}` : '版本未知'}`}
+                {loggedIn ? auth?.email || '已绑定工作台通行证' : '离线本地身份 · 数据仅存本机'}
               </div>
             </div>
           </div>
@@ -210,21 +203,28 @@ function AccountButton() {
 
           <div className="grid gap-1">
             <div className="flex items-center justify-between px-1 py-0.5 text-[11.5px]">
-              <span className="text-muted">本地服务</span>
-              <span className={health.error ? 'text-danger' : 'text-success'}>
-                {health.isPending ? '连接中…' : health.error ? '未连接' : '已连接'}
+              <span className="text-muted">登录状态</span>
+              <span className={loggedIn ? 'font-medium text-success' : 'text-ink'}>
+                {loggedIn ? '通行证已登录' : '游客模式'}
               </span>
             </div>
-            <div className="flex items-center justify-between px-1 py-0.5 text-[11.5px]">
-              <span className="text-muted">AI 提供方</span>
-              <span className={offline ? 'text-warning' : 'text-ink'}>{offline ? '离线模式' : '已配置'}</span>
-            </div>
             {auth?.wallet ? (
+              <>
+                <div className="flex items-center justify-between px-1 py-0.5 text-[11.5px]">
+                  <span className="text-muted">可用额度</span>
+                  <span className="num font-medium text-ink">{auth.wallet.balance}</span>
+                </div>
+                <div className="flex items-center justify-between px-1 py-0.5 text-[11.5px]">
+                  <span className="text-muted">今日已用</span>
+                  <span className="num text-muted">{auth.wallet.dailyUsed}</span>
+                </div>
+              </>
+            ) : (
               <div className="flex items-center justify-between px-1 py-0.5 text-[11.5px]">
-                <span className="text-muted">网关额度</span>
-                <span className="num font-medium text-ink">{auth.wallet.balance}</span>
+                <span className="text-muted">云端额度</span>
+                <span className="text-faint">登录后可用</span>
               </div>
-            ) : null}
+            )}
           </div>
 
           <div className="my-2.5 h-px bg-line" />
@@ -239,7 +239,7 @@ function AccountButton() {
               }}
               className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] font-medium hover:bg-surface-2"
             >
-              {loggedIn ? '账号与额度详情 →' : '登录 / 注册账号 →'}
+              {loggedIn ? '个人资料与通行证 →' : '登录 / 注册账号 →'}
             </button>
             <button
               type="button"
@@ -252,17 +252,19 @@ function AccountButton() {
             >
               兑换激活码
             </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                navigate({ name: 'settings' });
-              }}
-              className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] hover:bg-surface-2"
-            >
-              账户与 AI 设置 →
-            </button>
+            {!loggedIn ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  openAuth('profile');
+                }}
+                className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] hover:bg-surface-2"
+              >
+                修改本地昵称与头像
+              </button>
+            ) : null}
             {loggedIn ? (
               <button
                 type="button"

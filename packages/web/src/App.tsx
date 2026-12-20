@@ -16,7 +16,7 @@ export function App() {
     <WorkspaceUiProvider>
       <Layout route={route}>
         {route.name === 'projects' ? <ProjectsView /> : null}
-        {route.name === 'settings' ? <SettingsView /> : null}
+        {route.name === 'settings' ? <SettingsView section={route.section} /> : null}
         {route.name === 'agent' ? <AgentView projectId={route.projectId} /> : null}
         {route.name === 'project' ? <ProjectView projectId={route.projectId} stage={route.stage} /> : null}
       </Layout>
