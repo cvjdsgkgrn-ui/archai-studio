@@ -65,7 +65,7 @@ export class SiteAssetService {
     const asset = SiteLayerAssetSchema.parse({
       version: 1,
       layerId: input.layerId,
-      format: 'dxf',
+      format: input.vectorSource.format,
       units: input.units,
       unitScale: input.unitScale,
       bounds: input.bounds,

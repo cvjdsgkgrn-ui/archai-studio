@@ -72,7 +72,7 @@ export const SiteVectorLayerSchema = z.object({
 });
 
 export const SiteVectorSourceSchema = z.object({
-  format: z.literal('dxf'),
+  format: z.enum(['dxf', 'svg']),
   units: z.string().max(40).default('unitless'),
   unitScale: z.number().finite().positive().max(1000000).default(1),
   counts: z
@@ -87,7 +87,7 @@ export const SiteLayerAssetSchema = z
   .object({
     version: z.literal(1),
     layerId: z.string().min(1).max(60),
-    format: z.literal('dxf'),
+    format: z.enum(['dxf', 'svg']),
     units: z.string().max(40),
     unitScale: z.number().finite().positive().max(1000000),
     bounds: BoundsSchema.nullable(),

@@ -5,6 +5,7 @@ import {
   boundsOfPoints,
   fitLayerIntoBounds,
   parseDxf,
+  parseSvg,
   SiteLayerSchema,
   type Bounds,
   type SiteLayer,
@@ -51,6 +52,15 @@ export interface ImportDxfBody {
   transform?: unknown;
   fit?: unknown;
 }
+
+export interface ImportSvgBody {
+  svgText?: unknown;
+  name?: unknown;
+  transform?: unknown;
+  fit?: unknown;
+}
+
+const MAX_SVG_BYTES = 15 * 1024 * 1024;
 
 export interface ImportPdfBody {
   attachmentId?: unknown;
@@ -193,6 +203,94 @@ export class SiteImportService {
       this.sites.update(projectId, { layers: [...current.layers, next] });
     } catch (error) {
       // 场地写失败时把刚落的资产删掉，避免留下没有图层引用的孤儿文件。
+      await this.assets.delete(projectId, stored.assetId).catch(() => false);
+      throw error;
+    }
+
+    return {
+      layer: next,
+      report: {
+        assetId: stored.assetId,
+        checksum: stored.checksum,
+        byteSize: stored.byteSize,
+        entityCount: stored.entityCount,
+        pointCount: stored.pointCount,
+        units: parsed.units,
+        unitScale: parsed.unitScale,
+        bounds: stored.bounds,
+        vectorLayers: stored.vectorLayers,
+        warnings: parsed.source.warnings,
+      },
+    };
+  }
+
+  /**
+   * SVG 不走附件表（attachment.service 明确拒绝 .svg 以防存储型 XSS）：
+   * 服务端直接把传入的 SVG 文本解析成纯数值矢量几何，落盘为 gzip JSON 资产。
+   */
+  async importSvg(projectId: number, body: ImportSvgBody): Promise<ImportDxfResult> {
+    if (typeof body.svgText !== 'string' || !body.svgText.trim()) {
+      throw badRequest('svgText 不能为空');
+    }
+    if (Buffer.byteLength(body.svgText, 'utf8') > MAX_SVG_BYTES) {
+      throw badRequest('SVG 超过 15 MB，请简化或按图层拆分后再导入');
+    }
+
+    let parsed: ReturnType<typeof parseSvg>;
+    try {
+      parsed = parseSvg(body.svgText);
+    } catch (error) {
+      throw new HttpError(422, `SVG 解析失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!parsed.entities.length) {
+      throw new HttpError(422, 'SVG 没有可显示的矢量几何，检查是否只含文字、位图或空图层');
+    }
+
+    const current = this.sites.get(projectId);
+    if (current.layers.length >= 50) throw badRequest('底图图层最多 50 个');
+    const transform =
+      body.transform !== undefined
+        ? body.transform
+        : body.fit === false
+          ? { scale: parsed.unitScale, rotation: 0, tx: 0, ty: 0 }
+          : fitTransform(current.boundary, parsed.bounds, parsed.unitScale);
+    const layer = SiteLayerSchema.parse({
+      id: `svg-${randomUUID()}`,
+      kind: 'svg',
+      name: String(body.name || 'SVG 底图').slice(0, 160),
+      attachmentId: null,
+      transform,
+      opacity: 0.82,
+      locked: true,
+      zIndex: Math.min(100, current.layers.reduce((max, item) => Math.max(max, item.zIndex), 0) + 1),
+      vectors: [],
+      vectorLayers: parsed.layers,
+      vectorSource: parsed.source,
+      entityCount: parsed.entities.length,
+    });
+
+    const stored = await this.assets.save(projectId, {
+      layerId: layer.id,
+      units: parsed.units,
+      unitScale: parsed.unitScale,
+      bounds: parsed.bounds,
+      vectorLayers: parsed.layers,
+      vectorSource: parsed.source,
+      entities: parsed.entities,
+    });
+
+    const next: SiteLayer = {
+      ...layer,
+      assetId: stored.assetId,
+      assetRevision: 1,
+      assetChecksum: stored.checksum,
+      entityCount: stored.entityCount,
+      vectorLayers: stored.vectorLayers,
+    };
+
+    try {
+      this.sites.update(projectId, { layers: [...current.layers, next] });
+    } catch (error) {
       await this.assets.delete(projectId, stored.assetId).catch(() => false);
       throw error;
     }

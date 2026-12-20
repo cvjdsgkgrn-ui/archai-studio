@@ -44,6 +44,7 @@ export function configureAppBeforeInit(
     const isUpload =
       methods.includes('POST') &&
       (/\/projects\/:id\/attachments\/?$/.test(route.url) ||
+        /\/projects\/:id\/site\/layers\/svg\/?$/.test(route.url) ||
         /\/backup\/(?:check|restore)\/?$/.test(route.url));
     route.bodyLimit = isUpload
       ? Math.max(jsonLimit, Math.ceil((uploadLimit * 4) / 3) + 1024 * 1024)

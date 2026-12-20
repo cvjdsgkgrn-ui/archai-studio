@@ -274,3 +274,8 @@ export function isRasterLayer(layer: SiteLayer): boolean {
     Boolean(layer.url)
   );
 }
+
+/** 类型守卫：按独立矢量资产渲染的底图（DXF / SVG）。 */
+export function isVectorLayer(layer: SiteLayer): boolean {
+  return layer.kind === 'dxf' || layer.kind === 'svg';
+}

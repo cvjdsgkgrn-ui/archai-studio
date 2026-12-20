@@ -312,4 +312,64 @@ describe('WO-1.2 服务端 DXF import 与 asset API', () => {
     });
     expect(emptyImport.status).toBe(422);
   });
+
+  it('服务端解析 SVG 矢量底图并独立落盘，且附件接口仍拒绝 .svg', async () => {
+    const blockedAttachment = await inject(
+      app,
+      'POST',
+      `/api/v1/projects/${projectId}/attachments`,
+      {
+        name: 'evil.svg',
+        mime: 'image/svg+xml',
+        data: Buffer.from('<svg><script>alert(1)</script></svg>', 'utf8').toString('base64'),
+      },
+    );
+    expect(blockedAttachment.status).toBe(400);
+
+    const svgText =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="40m" height="20m" viewBox="0 0 40 20">' +
+      '<script>alert(1)</script>' +
+      '<g id="site-outline"><rect x="0" y="0" width="40" height="20" stroke="#dc2626" /></g>' +
+      '</svg>';
+    const imported = await inject(app, 'POST', `/api/v1/projects/${projectId}/site/layers/svg`, {
+      svgText,
+      name: '总图轮廓.svg',
+    });
+    expect(imported.status).toBe(201);
+    const body = imported.body as {
+      layer: {
+        id: string;
+        kind: string;
+        attachmentId: number | null;
+        assetId: string;
+        entityCount: number;
+        vectors: unknown[];
+        vectorLayers: { name: string }[];
+      };
+      report: { entityCount: number; units: string; unitScale: number };
+    };
+    expect(body.layer.kind).toBe('svg');
+    expect(body.layer.attachmentId).toBeNull();
+    expect(body.layer.assetId).toMatch(/[0-9a-f-]{36}/);
+    expect(body.layer.entityCount).toBe(1);
+    expect(body.layer.vectors).toEqual([]);
+    expect(body.layer.vectorLayers.map((l) => l.name)).toEqual(['site-outline']);
+    expect(body.report.units).toBe('m');
+    expect(body.report.unitScale).toBeCloseTo(1, 8);
+
+    const assetResp = await inject(
+      app,
+      'GET',
+      `/api/v1/projects/${projectId}/site/layers/${body.layer.id}/asset`,
+    );
+    expect(assetResp.status).toBe(200);
+    const asset = assetResp.body as { format: string; entities: unknown[] };
+    expect(asset.format).toBe('svg');
+    expect(asset.entities).toHaveLength(1);
+
+    const emptySvg = await inject(app, 'POST', `/api/v1/projects/${projectId}/site/layers/svg`, {
+      svgText: '<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>',
+    });
+    expect(emptySvg.status).toBe(422);
+  });
 });

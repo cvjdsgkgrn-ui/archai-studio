@@ -7,12 +7,14 @@ import {
   dxfAciToHex,
   imageToWorld,
   isRasterLayer,
+  isVectorLayer,
   layerWorldBounds,
   polygonArea,
   polygonPerimeter,
   visibleVectorWorldBounds,
   worldToImage,
   type SiteLayer,
+  type Terrain,
   type XY,
 } from '@archai/core';
 import { fitView, screenToWorld, zoomAt as zoomViewAt } from '../lib/site-view.js';
@@ -38,6 +40,9 @@ export interface SiteCanvasProps {
   holes?: XY[][];
   extent?: XY[] | null;
   layers?: SiteLayer[];
+  terrain?: Terrain | null;
+  showTerrain?: boolean;
+  spotPickMode?: boolean;
   activeLayerId?: string | null;
   /** 配准模式：点击底图上两个源像素点，由外层记录并计算。 */
   calibration?: { layerId: string; points: XY[] } | null;
@@ -50,6 +55,7 @@ export interface SiteCanvasProps {
   onBeforeEdit?: () => void;
   onChange?: (boundary: XY[]) => void;
   onCursor?: (point: XY | null) => void;
+  onAddSpotLevel?: (point: XY) => void;
   onCalibrationPoint?: (point: XY) => void;
 }
 
@@ -110,6 +116,9 @@ export function SiteCanvas({
   holes = [],
   extent,
   layers = [],
+  terrain = null,
+  showTerrain = true,
+  spotPickMode = false,
   activeLayerId = null,
   calibration = null,
   northAngle,
@@ -121,6 +130,7 @@ export function SiteCanvas({
   onBeforeEdit,
   onChange,
   onCursor,
+  onAddSpotLevel,
   onCalibrationPoint,
 }: SiteCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -146,16 +156,29 @@ export function SiteCanvas({
   const vectorGroupsByLayer = useMemo(() => {
     const groups = new Map<string, VectorPathGroup[]>();
     for (const layer of visibleLayers) {
-      if (layer.kind === 'dxf') groups.set(layer.id, buildVectorGroups(layer));
+      if (isVectorLayer(layer)) groups.set(layer.id, buildVectorGroups(layer));
     }
     return groups;
   }, [visibleLayers]);
+  const contourPath = useMemo(() => {
+    if (!showTerrain || !terrain?.contours.length) return '';
+    let d = '';
+    for (const contour of terrain.contours) {
+      if (contour.points.length < 2) continue;
+      d += `M${contour.points.map((point) => `${point.x} ${point.y}`).join('L')}`;
+    }
+    return d;
+  }, [showTerrain, terrain]);
+  const visibleSpots = useMemo(
+    () => (showTerrain && terrain?.spotLevels.length ? terrain.spotLevels : []),
+    [showTerrain, terrain],
+  );
   const fitBounds = useMemo(() => {
     const points = [
       ...displayExtent,
       ...visibleLayers.flatMap((layer) => {
         const bounds =
-          layer.kind === 'dxf' ? visibleVectorWorldBounds(layer) : layerWorldBounds(layer);
+          isVectorLayer(layer) ? visibleVectorWorldBounds(layer) : layerWorldBounds(layer);
         if (!bounds) return [];
         return [
           { x: bounds.minX, y: bounds.minY },
@@ -232,6 +255,11 @@ export function SiteCanvas({
 
   const handleBackgroundDown = (event: ReactPointerEvent<SVGElement>) => {
     if (event.button !== 0) return;
+    if (!readOnly && !calibration && spotPickMode && onAddSpotLevel) {
+      event.stopPropagation();
+      onAddSpotLevel(toWorld(event.clientX, event.clientY));
+      return;
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
       mode: 'pan',
@@ -389,6 +417,7 @@ export function SiteCanvas({
         width={size.width || 1}
         height={size.height || 1}
         fill="transparent"
+        className={!readOnly && !calibration && spotPickMode ? 'cursor-crosshair' : undefined}
         onPointerDown={handleBackgroundDown}
         onDoubleClick={() => onSelect?.(null)}
       />
@@ -454,7 +483,7 @@ export function SiteCanvas({
                 </g>
               ) : null}
 
-              {layer.kind === 'dxf' && vectorGroups.length ? (
+              {isVectorLayer(layer) && vectorGroups.length ? (
                 <g transform={`translate(${tx} ${ty}) rotate(${-rotation}) scale(${scale})`}>
                   {vectorGroups.map((group) => (
                     <g key={`${layer.id}-${group.name}`}>
@@ -545,6 +574,49 @@ export function SiteCanvas({
               );
             })()
           : null}
+
+        {contourPath ? (
+          <path
+            d={contourPath}
+            fill="none"
+            stroke="rgba(154, 107, 58, 0.72)"
+            strokeWidth={1}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            pointerEvents="none"
+          />
+        ) : null}
+
+        {visibleSpots.length ? (
+          <g pointerEvents="none">
+            {visibleSpots.slice(0, 500).map((spot, index) => {
+              const arm = 3.5 / view.scale;
+              return (
+                <g key={`spot-${index}`}>
+                  <line
+                    x1={spot.x - arm}
+                    y1={spot.y}
+                    x2={spot.x + arm}
+                    y2={spot.y}
+                    stroke="#8c5a2b"
+                    strokeWidth={1.1}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <line
+                    x1={spot.x}
+                    y1={spot.y - arm}
+                    x2={spot.x}
+                    y2={spot.y + arm}
+                    stroke="#8c5a2b"
+                    strokeWidth={1.1}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+              );
+            })}
+          </g>
+        ) : null}
 
         {displayExtent.length >= 3 ? (
           <polygon
@@ -642,6 +714,21 @@ export function SiteCanvas({
             {Math.round(m)}
           </text>
         ))}
+        {/* 地形高程点标高注记：屏幕空间绘制，上限 120 个以保帧率。 */}
+        {visibleSpots.slice(0, 120).map((spot, index) => {
+          const zText = Math.round(spot.z * 100) / 100;
+          return (
+            <text
+              key={`spot-label-${index}`}
+              x={view.x + spot.x * view.scale + 5}
+              y={view.y - spot.y * view.scale - 4}
+              fontSize={9}
+              fill="#7c4f24"
+            >
+              {zText >= 0 ? `+${zText}` : zText}
+            </text>
+          );
+        })}
       </g>
 
       <g transform={`translate(18 ${Math.max(32, size.height - 28)})`} pointerEvents="none">

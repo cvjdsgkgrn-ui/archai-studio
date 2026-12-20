@@ -13,7 +13,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import type { SiteService } from './site.service.js';
-import type { SiteImportService, ImportDxfBody, ImportPdfBody } from './site-import.service.js';
+import type { SiteImportService, ImportDxfBody, ImportPdfBody, ImportSvgBody } from './site-import.service.js';
 import { SITE_IMPORT_SVC, SITE_SVC } from './site.tokens.js';
 
 @ApiTags('sites')
@@ -43,6 +43,15 @@ export class SiteController {
     @Body() body: ImportDxfBody,
   ) {
     return this.imports.importDxf(id, body);
+  }
+
+  @Post('projects/:id/site/layers/svg')
+  @ApiOperation({ summary: '服务端解析 SVG 文本并写成独立矢量底图资产（不存原始 SVG 附件）' })
+  importSvg(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: ImportSvgBody,
+  ) {
+    return this.imports.importSvg(id, body);
   }
 
   @Post('projects/:id/site/layers/pdf')

@@ -29,7 +29,7 @@ import type {
   StyleRecord,
   Zoning,
 } from './types.js';
-import type { SiteLayer } from '@archai/core';
+import { isVectorLayer, type SiteLayer } from '@archai/core';
 
 const qk = {
   meta: ['meta'] as const,
@@ -103,12 +103,12 @@ export function useSite(projectId: number | null) {
 }
 
 /**
- * 只拉当前可见的 DXF 几何资产；隐藏图层不请求，图层一显示才会挂上 query。
+ * 只拉当前可见的矢量（DXF / SVG）几何资产；隐藏图层不请求，图层一显示才会挂上 query。
  * 资产 key 带 checksum，服务端换版本时前端会自动重新取，而不是继续画旧几何。
  */
 export function useSiteLayerAssets(projectId: number | null, layers: SiteLayer[]) {
   const targets = layers.filter(
-    (layer) => layer.visible && layer.kind === 'dxf' && Boolean(layer.assetId),
+    (layer) => layer.visible && isVectorLayer(layer) && Boolean(layer.assetId),
   );
   const results = useQueries({
     queries: targets.map((layer) => ({
@@ -144,6 +144,24 @@ export function useImportSiteDxf(projectId: number | null) {
       api.post<SiteDxfImport>(`/projects/${projectId}/site/layers/import`, {
         ...input,
         kind: 'dxf',
+        fit: input.fit ?? true,
+      }),
+    onSuccess: () => {
+      if (!projectId) return;
+      void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.project(projectId) });
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+export function useImportSiteSvg(projectId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { svgText: string; name?: string; fit?: boolean }) =>
+      api.post<SiteDxfImport>(`/projects/${projectId}/site/layers/svg`, {
+        ...input,
         fit: input.fit ?? true,
       }),
     onSuccess: () => {

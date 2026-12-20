@@ -3,13 +3,19 @@ import {
   boundsOfPoints,
   calibrateLayerByTwoPoints,
   defaultExtent,
+  extractTerrainFromVectorLayer,
   fitLayerIntoBounds,
+  interpolateElevation,
   isRasterLayer,
+  isVectorLayer,
   dxfAciToHex,
+  parseSpotLevelsCsv,
   polygonArea,
   polygonPerimeter,
   polygonSelfIntersects,
+  summarizeTerrain,
   type SiteLayer,
+  type Terrain,
   type XY,
 } from '@archai/core';
 import { Button } from '../../components/Button.js';
@@ -23,6 +29,7 @@ import { projectPath } from '../../lib/router.js';
 import {
   useImportSiteDxf,
   useImportSitePdf,
+  useImportSiteSvg,
   useSite,
   useSiteLayerAssets,
   useUpdateSite,
@@ -49,6 +56,9 @@ const VECTOR_UNIT_LABEL: Record<string, string> = {
   ft: '英尺',
   mile: '英里',
   yard: '码',
+  pt: '磅',
+  pc: '派卡',
+  px: '像素',
 };
 
 function vectorUnitLabel(units: string): string {
@@ -58,7 +68,7 @@ function vectorUnitLabel(units: string): string {
 function vectorLayerSummary(layer: SiteLayer): string {
   const count = layer.entityCount || layer.vectors.length;
   const unit = layer.vectorSource ? vectorUnitLabel(layer.vectorSource.units) : '未知单位';
-  return `dxf · ${unit} · ${count} 实体`;
+  return `${layer.kind} · ${unit} · ${count} 实体`;
 }
 
 function pdfPageSummary(layer: SiteLayer): string {
@@ -125,6 +135,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
   const update = useUpdateSite(projectId);
   const upload = useUploadAttachment(projectId);
   const importDxf = useImportSiteDxf(projectId);
+  const importSvg = useImportSiteSvg(projectId);
   const importPdf = useImportSitePdf(projectId);
   const updatePdfPage = useUpdateSitePdfPage(projectId);
   const [draft, setDraft] = useState<XY[]>([]);
@@ -138,6 +149,12 @@ export function SiteStage({ projectId }: { projectId: number }) {
   const [bearing, setBearing] = useState('');
   const [layerError, setLayerError] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [terrain, setTerrain] = useState<Terrain | null>(null);
+  const [showTerrain, setShowTerrain] = useState(true);
+  const [spotPickMode, setSpotPickMode] = useState(false);
+  const [spotElevation, setSpotElevation] = useState('0');
+  const [terrainNote, setTerrainNote] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<XY | null>(null);
   const [dirty, setDirty] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [fitRequest, setFitRequest] = useState(0);
@@ -170,6 +187,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setDraft(site.data.boundary);
     setName(site.data.name ?? '');
     setLayers(site.data.layers);
+    setTerrain(site.data.terrain ?? null);
     setNorthAngle(site.data.north_angle);
     setActiveLayerId(null);
     setCalibrationLayerId(null);
@@ -177,6 +195,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setKnownDistance('');
     setBearing('');
     setLayerError(null);
+    setSpotPickMode(false);
+    setTerrainNote(null);
     setDirty(false);
     setSelected(null);
     setUndoStack([]);
@@ -255,6 +275,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
     !update.isPending &&
     !upload.isPending &&
     !importDxf.isPending &&
+    !importSvg.isPending &&
     !importPdf.isPending &&
     !updatePdfPage.isPending &&
     !pdfBusy;
@@ -278,6 +299,106 @@ export function SiteStage({ projectId }: { projectId: number }) {
 
   const selectedPoint = selected !== null ? draft[selected] : null;
 
+  const terrainStats = useMemo(() => summarizeTerrain(terrain), [terrain]);
+  const cursorElevation = useMemo(
+    () => (cursor ? interpolateElevation(cursor, terrain) : null),
+    [cursor, terrain],
+  );
+  const loadedDxfLayers = useMemo(
+    () => renderLayers.filter((layer) => layer.kind === 'dxf' && layer.vectors.length > 0),
+    [renderLayers],
+  );
+
+  const ensureTerrain = (prev: Terrain | null): Terrain =>
+    prev ?? { kind: 'contours', contours: [], spotLevels: [], quality: '' };
+
+  const addSpotLevelAt = (point: XY) => {
+    const z = Number(spotElevation);
+    if (!Number.isFinite(z)) {
+      setTerrainNote('先输入有效的高程数值（米）再在画布点选。');
+      return;
+    }
+    setTerrainNote(null);
+    setTerrain((prev) => {
+      const base = ensureTerrain(prev);
+      if (base.spotLevels.length >= 5000) return base;
+      return {
+        ...base,
+        kind: base.contours.length ? 'contours' : 'underlay',
+        spotLevels: [
+          ...base.spotLevels,
+          { x: Math.round(point.x * 100) / 100, y: Math.round(point.y * 100) / 100, z },
+        ],
+      };
+    });
+    setDirty(true);
+  };
+
+  const removeSpotLevel = (index: number) => {
+    setTerrain((prev) => {
+      if (!prev) return null;
+      const nextSpots = prev.spotLevels.filter((_, i) => i !== index);
+      if (!nextSpots.length && !prev.contours.length) return null;
+      return { ...prev, spotLevels: nextSpots };
+    });
+    setDirty(true);
+  };
+
+  const importTerrainCsv = async (file: File) => {
+    setTerrainNote(null);
+    try {
+      const text = await file.text();
+      const parsed = parseSpotLevelsCsv(text);
+      if (!parsed.spotLevels.length) {
+        setTerrainNote(parsed.warnings.join(' ') || 'CSV 中未解析出有效高程点');
+        return;
+      }
+      setTerrain((prev) => {
+        const base = ensureTerrain(prev);
+        const merged = [...base.spotLevels, ...parsed.spotLevels].slice(0, 5000);
+        return {
+          ...base,
+          kind: base.contours.length ? 'contours' : 'underlay',
+          spotLevels: merged,
+        };
+      });
+      setDirty(true);
+      const note = `已导入 ${parsed.spotLevels.length} 个高程点${parsed.skipped ? `（跳过 ${parsed.skipped} 行表头/无效行）` : ''}，请点击“保存场地”落库。`;
+      setTerrainNote(parsed.warnings.length ? `${note} ${parsed.warnings.join(' ')}` : note);
+    } catch (error) {
+      setTerrainNote(error instanceof Error ? error.message : '高程 CSV 读取失败');
+    }
+  };
+
+  const extractTerrainFromLayer = (layer: SiteLayer) => {
+    setTerrainNote(null);
+    const extracted = extractTerrainFromVectorLayer(layer);
+    if (!extracted.contours.length && !extracted.spotLevels.length) {
+      setTerrainNote(extracted.warnings.join(' ') || '未检测到非零 Z 高程');
+      return;
+    }
+    setTerrain((prev) => {
+      const base = ensureTerrain(prev);
+      return {
+        ...base,
+        kind: 'contours',
+        contours: [...base.contours, ...extracted.contours].slice(0, 5000),
+        spotLevels: [...base.spotLevels, ...extracted.spotLevels].slice(0, 5000),
+      };
+    });
+    setDirty(true);
+    setTerrainNote(
+      `已从 ${layer.name || 'DXF'} 提取 ${extracted.contours.length} 条等高线、${extracted.spotLevels.length} 个高程点，请点击“保存场地”落库。`,
+    );
+  };
+
+  const clearTerrain = () => {
+    setTerrain(null);
+    setSpotPickMode(false);
+    setTerrainNote('已清空当前地形要素，保存后生效。');
+    setDirty(true);
+  };
+
   const save = () => {
     update.mutate(
       {
@@ -286,6 +407,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
         name: name.trim(),
         north_angle: northAngle,
         layers,
+        terrain,
       },
       {
         onSuccess: () => {
@@ -474,6 +596,26 @@ export function SiteStage({ projectId }: { projectId: number }) {
         setActiveLayerId(imported.layer.id);
         setDirty(false);
         setFitRequest((value) => value + 1);
+        return;
+      }
+
+      const isSvg = /\.svg$/i.test(file.name) || file.type === 'image/svg+xml';
+      if (isSvg) {
+        if (file.size > 15 * 1024 * 1024) throw new Error('SVG 超过 15 MB，请简化或按图层拆分后再导入');
+        // SVG 不进附件表（避免存储型 XSS），直接发文本给服务端提取纯数值几何资产。
+        const svgText = await file.text();
+        const imported = await importSvg.mutateAsync({
+          svgText,
+          name: file.name.slice(0, 160),
+          fit: true,
+        });
+        setLayers((current) => [...current, imported.layer]);
+        setActiveLayerId(imported.layer.id);
+        setDirty(false);
+        setFitRequest((value) => value + 1);
+        if (imported.report.warnings.length) {
+          setLayerError(imported.report.warnings.join(' '));
+        }
         return;
       }
 
@@ -736,6 +878,9 @@ export function SiteStage({ projectId }: { projectId: number }) {
               holes={holes}
               extent={site.data.extent}
               layers={renderLayers}
+              terrain={terrain}
+              showTerrain={showTerrain}
+              spotPickMode={spotPickMode}
               activeLayerId={activeLayerId}
               calibration={
                 calibrationLayerId
@@ -749,6 +894,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
               onSelect={setSelected}
               onBeforeEdit={beginEdit}
               onChange={commit}
+              onCursor={setCursor}
+              onAddSpotLevel={addSpotLevelAt}
               onCalibrationPoint={(point) =>
                 setCalibrationPoints((current) =>
                   current.length >= 2 ? [point] : [...current, point],
@@ -757,9 +904,17 @@ export function SiteStage({ projectId }: { projectId: number }) {
             />
           </div>
         </div>
-        <p className="mt-2 text-[11px] leading-relaxed text-faint">
-          画布上的面积/周长是拖点时的实时预览，落库口径以后端为准。场地没有固定画布尺寸；虚线只是当前出图范围，可随边界自动外扩。
-        </p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed text-faint">
+          <span>
+            画布上的面积/周长是拖点时的实时预览，落库口径以后端为准。场地没有固定画布尺寸；虚线只是当前出图范围，可随边界自动外扩。
+          </span>
+          {cursor ? (
+            <span className="num shrink-0 text-muted">
+              X {num(cursor.x)} m · Y {num(cursor.y)} m
+              {cursorElevation !== null ? ` · Z ≈ ${num(cursorElevation)} m` : ''}
+            </span>
+          ) : null}
+        </div>
       </div>
 
       <div className="grid content-start gap-3">
@@ -830,9 +985,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
               </dd>
               <dt className="text-muted">地形要素</dt>
               <dd className="num text-right font-medium">
-                {site.data.terrain
-                  ? site.data.terrain.spotLevels.length + site.data.terrain.contours.length
-                  : 0}
+                {terrain ? terrain.spotLevels.length + terrain.contours.length : 0}
               </dd>
               <dt className="text-muted">出图范围</dt>
               <dd className="num text-right font-medium">
@@ -886,6 +1039,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
               className={`flex cursor-pointer items-center justify-center rounded-[9px] border border-dashed border-line-strong bg-surface-2 px-2.5 py-2 text-[11.5px] font-medium text-muted transition-colors hover:bg-surface ${
                 upload.isPending ||
                 importDxf.isPending ||
+                importSvg.isPending ||
                 importPdf.isPending ||
                 updatePdfPage.isPending ||
                 pdfBusy ||
@@ -898,19 +1052,22 @@ export function SiteStage({ projectId }: { projectId: number }) {
                 ? pdfBusy
                 : importDxf.isPending
                   ? '解析 DXF…'
-                  : importPdf.isPending
-                    ? '登记 PDF…'
-                    : upload.isPending
-                      ? '上传中…'
-                      : '导入底图 PNG / JPG / WebP / DXF / PDF'}
+                  : importSvg.isPending
+                    ? '解析 SVG…'
+                    : importPdf.isPending
+                      ? '登记 PDF…'
+                      : upload.isPending
+                        ? '上传中…'
+                        : '导入底图 PNG / JPG / WebP / DXF / SVG / PDF'}
               <input
                 type="file"
                 aria-label="导入底图文件"
-                accept="image/png,image/jpeg,image/webp,.dxf,application/dxf,application/octet-stream,.pdf,application/pdf"
+                accept="image/png,image/jpeg,image/webp,.dxf,application/dxf,application/octet-stream,.svg,image/svg+xml,.pdf,application/pdf"
                 className="sr-only"
                 disabled={
                   upload.isPending ||
                   importDxf.isPending ||
+                  importSvg.isPending ||
                   importPdf.isPending ||
                   updatePdfPage.isPending ||
                   Boolean(pdfBusy) ||
@@ -924,13 +1081,13 @@ export function SiteStage({ projectId }: { projectId: number }) {
               />
             </label>
             <p className="text-[10.5px] leading-relaxed text-faint">
-              PNG/JPG/WebP 可两点配准；PDF 会按目标页在本地渲染成图片，切页后旧配准清空；DXF
-              先读单位、图层、实体，不展开 INSERT 图块，也不把乱线自动当成墙或等高线。
+              PNG/JPG/WebP 可两点配准；PDF 会按目标页在本地渲染成图片，切页后旧配准清空；DXF/SVG
+              按矢量图层提取路径与几何，不展开 INSERT 图块，也不把乱线自动当成墙或等高线。
             </p>
 
             {layers.length === 0 ? (
               <p className="rounded-[8px] bg-surface-2 px-2 py-3 text-[11px] leading-relaxed text-muted">
-                还没有底图。先导入一张总平面或地形图；栅格图解锁后做两点配准，DXF 直接按 CAD 图层显示。
+                还没有底图。先导入一张总平面或地形图；栅格图解锁后做两点配准，DXF / SVG 直接按矢量图层显示。
               </p>
             ) : (
               layers
@@ -982,7 +1139,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
                                 {layer.name || '未命名底图'}
                               </span>
                               <span className="mt-0.5 block text-[10px] text-faint">
-                                {layer.kind === 'dxf'
+                                {isVectorLayer(layer)
                                   ? vectorLayerSummary(layer)
                                   : layer.kind === 'pdf'
                                     ? pdfPageSummary(layer)
@@ -990,7 +1147,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
                                         layer.calibration ? '已配准' : '未配准'
                                       }`}
                               </span>
-                              {layer.kind === 'dxf' && layer.assetId ? (
+                              {isVectorLayer(layer) && layer.assetId ? (
                                 <span className="mt-0.5 block text-[10px] text-faint">
                                   {!layer.visible
                                     ? '隐藏时不加载几何'
@@ -1167,7 +1324,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
                             </div>
                           ) : null}
 
-                          {layer.kind === 'dxf' ? (
+                          {isVectorLayer(layer) ? (
                             <div className="grid gap-1.5">
                               <div>
                                 <Label htmlFor={`scale-${layer.id}`}>1 图形单位 = 多少米</Label>
@@ -1198,10 +1355,10 @@ export function SiteStage({ projectId }: { projectId: number }) {
                             </dl>
                           )}
 
-                          {layer.kind === 'dxf' ? (
+                          {isVectorLayer(layer) ? (
                             <div className="grid gap-1.5 rounded-[8px] border border-line bg-surface p-2">
                               <div className="flex items-center justify-between text-[10.5px] text-muted">
-                                <span>CAD 图层</span>
+                                <span>{layer.kind === 'svg' ? 'SVG 图层' : 'CAD 图层'}</span>
                                 <span className="num">
                                   {layer.vectorLayers.filter((item) => item.visible).length}/
                                   {layer.vectorLayers.length}
@@ -1351,6 +1508,148 @@ export function SiteStage({ projectId }: { projectId: number }) {
         </Card>
 
         <Card>
+          <CardHead
+            title="地形与高程"
+            note={`${terrainStats.spotCount} 点 · ${terrainStats.contourCount} 线`}
+          />
+          <div className="grid gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted">
+              <label className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={showTerrain}
+                  onChange={(event) => setShowTerrain(event.target.checked)}
+                />
+                画布显示等高线与高程点
+              </label>
+              {terrain && (terrain.spotLevels.length > 0 || terrain.contours.length > 0) ? (
+                <button
+                  type="button"
+                  className="text-[10.5px] text-danger hover:underline"
+                  onClick={clearTerrain}
+                >
+                  清空
+                </button>
+              ) : null}
+            </div>
+
+            {terrainStats.minElevation !== null && terrainStats.maxElevation !== null ? (
+              <dl className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-[8px] bg-surface-2 px-2.5 py-2 text-[11px]">
+                <dt className="text-muted">标高范围</dt>
+                <dd className="num text-right font-medium">
+                  {num(terrainStats.minElevation)} ~ {num(terrainStats.maxElevation)} m
+                </dd>
+                <dt className="text-muted">最大高差 ΔZ</dt>
+                <dd className="num text-right font-medium">{num(terrainStats.relief)} m</dd>
+                <dt className="text-muted">估算平均坡度</dt>
+                <dd className="num text-right font-medium">
+                  {terrainStats.avgSlopePercent !== null
+                    ? `${terrainStats.avgSlopePercent}%`
+                    : '—'}
+                </dd>
+              </dl>
+            ) : (
+              <p className="rounded-[8px] bg-surface-2 px-2 py-2.5 text-[11px] leading-relaxed text-muted">
+                还没有高程数据。可在画布直接点选高程点、导入 x,y,z 格式 CSV，或从带 Z 值的 DXF 地形图一键提取。
+              </p>
+            )}
+
+            {terrainStats.warnings.map((warning) => (
+              <p
+                key={warning}
+                className="rounded-[8px] border border-warning/30 bg-warning-soft/40 px-2 py-1.5 text-[10.5px] leading-relaxed text-warning"
+              >
+                {warning}
+              </p>
+            ))}
+
+            <div className="grid grid-cols-[92px_1fr] items-end gap-1.5">
+              <div>
+                <Label htmlFor="spot-z">标高 Z（m）</Label>
+                <Input
+                  id="spot-z"
+                  type="number"
+                  step="0.1"
+                  value={spotElevation}
+                  onChange={(event) => setSpotElevation(event.target.value)}
+                />
+              </div>
+              <Button
+                size="sm"
+                variant={spotPickMode ? 'primary' : undefined}
+                onClick={() => {
+                  setSpotPickMode((v) => !v);
+                  setCalibrationLayerId(null);
+                }}
+              >
+                {spotPickMode ? '停止画布采点' : '画布点选高程点'}
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <label className="flex cursor-pointer items-center justify-center rounded-[8px] border border-dashed border-line-strong bg-surface-2 px-2.5 py-1.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface">
+                导入高程点 CSV
+                <input
+                  type="file"
+                  aria-label="导入高程点 CSV"
+                  accept=".csv,.txt,text/csv,text/plain"
+                  className="sr-only"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (file) void importTerrainCsv(file);
+                  }}
+                />
+              </label>
+              {loadedDxfLayers.map((layer) => (
+                <Button
+                  key={`extract-${layer.id}`}
+                  size="sm"
+                  onClick={() => extractTerrainFromLayer(layer)}
+                >
+                  提取 DXF 高程
+                </Button>
+              ))}
+            </div>
+
+            {terrain && terrain.spotLevels.length > 0 ? (
+              <details className="rounded-[8px] border border-line bg-surface-2 px-2.5 py-1.5">
+                <summary className="cursor-pointer select-none text-[11px] font-medium text-muted">
+                  高程点列表（{terrain.spotLevels.length}）
+                </summary>
+                <ul className="mt-1.5 grid max-h-32 gap-1 overflow-auto pr-1 text-[10.5px] text-muted">
+                  {terrain.spotLevels.slice(0, 30).map((spot, idx) => (
+                    <li key={idx} className="flex items-center justify-between gap-2">
+                      <span className="num truncate">
+                        ({num(spot.x)}, {num(spot.y)}) · Z {spot.z >= 0 ? `+${num(spot.z)}` : num(spot.z)} m
+                      </span>
+                      <button
+                        type="button"
+                        className="shrink-0 text-[10px] text-danger hover:underline"
+                        onClick={() => removeSpotLevel(idx)}
+                      >
+                        删
+                      </button>
+                    </li>
+                  ))}
+                  {terrain.spotLevels.length > 30 ? (
+                    <li className="text-[10px] text-faint">
+                      仅展示前 30 条，共 {terrain.spotLevels.length} 个高程点。
+                    </li>
+                  ) : null}
+                </ul>
+              </details>
+            ) : null}
+
+            {terrainNote ? (
+              <p className="rounded-[8px] bg-surface-2 px-2 py-1.5 text-[10.5px] leading-relaxed text-muted">
+                {terrainNote}
+              </p>
+            ) : null}
+          </div>
+        </Card>
+
+        <Card>
           <CardHead title="选中顶点" note={selected !== null ? `P${selected + 1}` : '未选中'} />
           {selectedPoint ? (
             (() => {
@@ -1401,9 +1700,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
         </Card>
 
         <Callout tone="info" title="S1 范围">
-          PNG/JPG/WebP 与 PDF 按页导入、两点配准、DXF 单位/图层/实体导入与 CAD
-          图层显隐、指北针已可用。SVG、INSERT 展开、地形 TIN 与识图候选还没做；DXF
-          只作参考，不会自动变成墙或等高线。
+          PNG/JPG/WebP、PDF 按页导入与两点配准、DXF/SVG 矢量底图、地形高程点（画布采点 / CSV /
+          DXF Z 提取）与高差坡度统计已可用。INSERT 展开、三维 TIN 网格与识图候选留待后续版本。
         </Callout>
       </div>
     </div>
