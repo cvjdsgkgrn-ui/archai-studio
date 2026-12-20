@@ -26,6 +26,20 @@ def _level_name(elevation_mm: int) -> str:
     return sign + format(abs(elevation_mm) / MM, ".3f")
 
 
+def _poly_mm(poly) -> list[list[int]] | None:
+    if not isinstance(poly, list) or len(poly) < 3:
+        return None
+    out = []
+    for pt in poly:
+        if isinstance(pt, dict) and "x" in pt and "y" in pt:
+            out.append([_mm(pt["x"]), _mm(pt["y"])])
+        elif isinstance(pt, (list, tuple)) and len(pt) >= 2:
+            out.append([_mm(pt[0]), _mm(pt[1])])
+        else:
+            return None
+    return out
+
+
 def _raw_components(geo: dict):
     """构件从 Node 已经算好的逐层几何展开，这里只换单位、不重算。"""
     out = []
@@ -33,7 +47,7 @@ def _raw_components(geo: dict):
         block_id = str(block.get("id") or "")
         label = block.get("label") or block_id
         for floor in block.get("floors") or []:
-            out.append({
+            slab = {
                 "id": block_id + ".slab." + str(floor["index"]),
                 "type": "slab",
                 "name": label + " 楼板 " + str(floor["index"]),
@@ -44,9 +58,15 @@ def _raw_components(geo: dict):
                 "thickness": _mm(block.get("slabThickness") or 0.2),
                 "origin": [_mm(floor["x"]), _mm(floor["y"]), _mm(floor["bottom"])],
                 "source": {"blockId": block_id, "zoneId": block.get("zone_id") or "", "floor": floor["index"]},
-            })
+            }
+            poly = _poly_mm(floor.get("polygon"))
+            if poly:
+                slab["polygon"] = poly
+            if floor.get("area") is not None:
+                slab["area"] = round(float(floor["area"]), 2)
+            out.append(slab)
         first = (block.get("floors") or [{}])[0]
-        out.append({
+        mass = {
             "id": block_id + ".mass",
             "type": "mass",
             "name": label,
@@ -57,7 +77,13 @@ def _raw_components(geo: dict):
             "heightZ": _mm(block.get("mH")),
             "origin": [_mm(first.get("x")), _mm(first.get("y")), _mm(block.get("baseElev"))],
             "source": {"blockId": block_id, "zoneId": block.get("zone_id") or "", "floor": 0},
-        })
+        }
+        first_poly = _poly_mm(first.get("polygon"))
+        if first_poly:
+            mass["polygon"] = first_poly
+        if first.get("area") is not None:
+            mass["area"] = round(float(first["area"]), 2)
+        out.append(mass)
     return out
 
 def project(geo: dict) -> dict:
@@ -92,7 +118,11 @@ def project(geo: dict) -> dict:
         components.append(c)
 
     site = geo.get("site") or {}
-    slab_area = sum(c["width"] * c["depth"] for c in components if c["type"] == "slab") / (MM * MM)
+    slab_area = sum(
+        float(c["area"]) if c.get("area") is not None else (c["width"] * c["depth"]) / (MM * MM)
+        for c in components
+        if c["type"] == "slab"
+    )
     return {
         "schema": SCHEMA,
         "units": {"length": "mm", "area": "m2", "angle": "deg", "upAxis": "Z"},

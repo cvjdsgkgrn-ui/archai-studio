@@ -50,6 +50,8 @@ const expanded = out.map((block) => ({
       depth: fp.d,
       x: fp.ox,
       y: fp.oy,
+      area: fp.area,
+      ...(fp.polygon && fp.polygon.length >= 3 ? { polygon: fp.polygon } : {}),
     };
   }),
   gfa: gfaOf(block),

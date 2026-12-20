@@ -4,6 +4,7 @@
 // ADR-0004：出 mass、柱网 column 与逐层 slab；不造 wall（需要分区边界几何，本轮不做）。
 import { DeepenInstructionSchema, type DeepenInstruction } from './deepen.js';
 import { normalizeHeights, type MassingBlock } from '../geometry/massing.js';
+import { boundsOfPoints, pointInPolygon } from '../site/geometry.js';
 
 /** 容差四个字面量与 deepen.ts 一致：模型无权放宽自己的容差。 */
 const TOLERANCE = { areaPct: 5, heightPct: 5, coveragePct: 5, elevationMm: 50 } as const;
@@ -49,6 +50,33 @@ function nearestLevelName(
 }
 
 /**
+ * 统计单个体块的柱网柱数：
+ * - 矩形体块保持既有公式 ceil(max(1, mW) / grid.x) × ceil(max(1, mD) / grid.y)；
+ * - 带 polygon 的异形体块按外接包围盒划格，并用格心 pointInPolygon 过滤落在凹口/切角外的柱点，
+ *   保证至少保留 1 根柱，避免极窄异形块算成 0。
+ */
+function countColumns(block: MassingBlock, grid: { x: number; y: number }): number {
+  if (!Array.isArray(block.polygon) || block.polygon.length < 3) {
+    return Math.ceil(Math.max(1, block.mW) / grid.x) * Math.ceil(Math.max(1, block.mD) / grid.y);
+  }
+  const bounds = boundsOfPoints(block.polygon);
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+    return Math.ceil(Math.max(1, block.mW) / grid.x) * Math.ceil(Math.max(1, block.mD) / grid.y);
+  }
+  const columnsX = Math.ceil(Math.max(1, bounds.width) / grid.x);
+  const columnsY = Math.ceil(Math.max(1, bounds.height) / grid.y);
+  let inside = 0;
+  for (let ix = 0; ix < columnsX; ix += 1) {
+    const x = bounds.minX + ((ix + 0.5) * bounds.width) / columnsX;
+    for (let iy = 0; iy < columnsY; iy += 1) {
+      const y = bounds.minY + ((iy + 0.5) * bounds.height) / columnsY;
+      if (pointInPolygon({ x, y }, block.polygon)) inside += 1;
+    }
+  }
+  return Math.max(1, inside);
+}
+
+/**
  * 装配一条深化指令。
  * 层数/层高走 normalizeHeights，与 buildObjPerFloor 遍历体块的口径一致：
  * heights 长度即层数，缺项按 floorH 补齐。
@@ -70,12 +98,7 @@ export function buildDeepenInstruction(input: {
 
   const blocks = input.blocks.map((block) => {
     const heights = normalizeHeights(block.heights, Math.max(1, block.layers), block.floorH);
-    // 柱数按柱网排布算：ceil(max(1, mW) / gridX) × ceil(max(1, mD) / gridY)。
-    // - ceil：让 8m 边界恰好落柱，16m 出 2 根而不是 1.99 截断成 1 根；
-    // - max(1, ..)：保证极小体块（跨度不足一个柱距、甚至为 0）至少有一根柱。
-    const columnsX = Math.ceil(Math.max(1, block.mW) / grid.x);
-    const columnsY = Math.ceil(Math.max(1, block.mD) / grid.y);
-    const columnCount = columnsX * columnsY;
+    const columnCount = countColumns(block, grid);
     // 标高在毫米下累加，避免逐层 +3.6 的二进制误差滚到第 40 层。
     let cursorMm = toMm(Number(block.baseElev) || 0);
     const floors = heights.map((height, index) => {

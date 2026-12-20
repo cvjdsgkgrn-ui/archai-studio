@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, ParseIntPipe, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, ParseIntPipe, Post, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { HttpError } from '../../common/http-error.js';
@@ -16,6 +16,18 @@ function attachment(reply: FastifyReply, name: string): void {
     'Content-Disposition',
     `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
   );
+}
+
+/** 与 deepen.controller 同口径解析柱网参数（?columnGrid=6,6 或 6）；非法或为空回落默认 8×8。 */
+function parseColumnGrid(raw?: string): { x: number; y: number } | undefined {
+  if (!raw) return undefined;
+  const parts = raw
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (parts.length === 1) return { x: parts[0]!, y: parts[0]! };
+  if (parts.length >= 2) return { x: parts[0]!, y: parts[1]! };
+  return undefined;
 }
 
 @ApiTags('package')
@@ -38,8 +50,12 @@ export class PackageController {
 
   @Get('projects/:id/package')
   @ApiOperation({ summary: '项目成果包（zip，缺件在 README 里点名）' })
-  packageProject(@Param('id', ParseIntPipe) id: number, @Res() reply: FastifyReply): void {
-    const result = this.svc.packageProject(id);
+  packageProject(
+    @Param('id', ParseIntPipe) id: number,
+    @Res() reply: FastifyReply,
+    @Query('columnGrid') columnGrid?: string,
+  ): void {
+    const result = this.svc.packageProject(id, parseColumnGrid(columnGrid));
     attachment(reply, result.name);
     void reply
       .status(200)

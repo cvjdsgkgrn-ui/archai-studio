@@ -305,7 +305,12 @@ function ChecklistView({
                 const tone = isFail ? 'text-danger' : 'text-neutral-600';
                 return (
                   <tr key={key} className="border-b border-neutral-100">
-                    <td className={`py-1 pr-2 ${tone}`}>{criterion.label}</td>
+                    <td className={`py-1 pr-2 ${tone}`}>
+                      <div>{criterion.label}</div>
+                      {criterion.code ? (
+                        <div className="font-mono text-[10px] text-faint">{criterion.code}</div>
+                      ) : null}
+                    </td>
                     <td className={`py-1 pr-2 ${tone}`}>{kindLabel(criterion.kind)}</td>
                     <td className={`py-1 pr-2 ${tone}`}>{String(criterion.unit)}</td>
                     <td className={`py-1 pr-2 tabular-nums ${tone}`}>
@@ -375,6 +380,7 @@ export function DeepenStage({ projectId }: { projectId: number }) {
   /** 批量回填：粘贴的 JSON 原文；解析错误只留在本卡片里，不打断页面。 */
   const [pastedJson, setPastedJson] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
+  const [copiedTemplate, setCopiedTemplate] = useState(false);
 
   /** 成果包缺件：解自响应头 X-Package-Missing，空数组表示这次导出齐了。 */
   const [missing, setMissing] = useState<string[]>([]);
@@ -520,8 +526,26 @@ export function DeepenStage({ projectId }: { projectId: number }) {
                       setPasteError(null);
                     }}
                   />
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button onClick={applyPastedJson}>应用到实测列</Button>
+                    <Button
+                      variant="secondary"
+                      disabled={criteria.every((c) => !c.code)}
+                      onClick={async () => {
+                        const tpl = Object.fromEntries(
+                          criteria.filter((c) => Boolean(c.code)).map((c) => [c.code, c.expected]),
+                        );
+                        try {
+                          await navigator.clipboard.writeText(JSON.stringify(tpl, null, 2));
+                          setCopiedTemplate(true);
+                          window.setTimeout(() => setCopiedTemplate(false), 1800);
+                        } catch {
+                          /* 剪贴板不可用时静默 */
+                        }
+                      }}
+                    >
+                      {copiedTemplate ? '已复制模板' : '复制回校模板 JSON'}
+                    </Button>
                   </div>
                   <div className="text-[11px] text-faint">
                     key 用回校清单里的 code（如 z2_qty），不是中文 label。
@@ -552,7 +576,7 @@ export function DeepenStage({ projectId }: { projectId: number }) {
 
                 {checkRead ? (
                   checkRead.ok ? (
-                    <div className="grid gap-1">
+                    <div className="grid gap-2">
                       <div className="text-[12px] text-muted">
                         共 <span className="tabular-nums text-ink">{checkRead.summary.total}</span>{' '}
                         条 · 通过{' '}
@@ -564,6 +588,51 @@ export function DeepenStage({ projectId }: { projectId: number }) {
                           {checkRead.summary.unanswered}
                         </span>
                       </div>
+                      {checkRead.rows.length > 0 ? (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="text-left text-neutral-500">
+                              <tr className="border-b border-neutral-200">
+                                <th className="py-1 pr-2 font-medium">复核项</th>
+                                <th className="py-1 pr-2 font-medium">期望</th>
+                                <th className="py-1 pr-2 font-medium">实测</th>
+                                <th className="py-1 pr-2 font-medium">偏差</th>
+                                <th className="py-1 pr-2 font-medium">判定</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {checkRead.rows.map((row, idx) => (
+                                <tr
+                                  key={`${row.label}-${idx}`}
+                                  className="border-b border-neutral-100"
+                                >
+                                  <td className="py-1 pr-2 text-ink">{row.label}</td>
+                                  <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                                    {String(row.expected)}
+                                  </td>
+                                  <td className="py-1 pr-2 tabular-nums text-neutral-600">
+                                    {String(row.actual)}
+                                  </td>
+                                  <td
+                                    className={`py-1 pr-2 tabular-nums ${
+                                      row.verdict === 'fail' ? 'text-danger' : 'text-neutral-600'
+                                    }`}
+                                  >
+                                    {row.delta}
+                                  </td>
+                                  <td
+                                    className={`py-1 pr-2 font-medium ${
+                                      row.verdict === 'fail' ? 'text-danger' : 'text-success'
+                                    }`}
+                                  >
+                                    {row.verdict === 'fail' ? '超差' : '通过'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : null}
                       {checkRead.unanswered.length > 0 ? (
                         <div className="text-[11px] leading-relaxed text-faint">
                           答不上来：{checkRead.unanswered.join('、')}
@@ -624,8 +693,8 @@ export function DeepenStage({ projectId }: { projectId: number }) {
             variant="secondary"
             onClick={async () => {
               try {
-                // 默认 GET，后端直接回 zip；不 ok 就没有包可下，什么也不做。
-                const res = await fetch(`/api/v1/projects/${projectId}/package`);
+                // 默认 GET，后端直接回 zip；透传柱网参数，保证包内深化指令与清单与界面一致。
+                const res = await fetch(`/api/v1/projects/${projectId}/package${gridQuery}`);
                 if (!res.ok) return;
                 const header = res.headers.get('X-Package-Missing') ?? '';
                 let decoded = header;

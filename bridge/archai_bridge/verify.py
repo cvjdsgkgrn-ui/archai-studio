@@ -90,6 +90,69 @@ def verify_ifc(path: str, deepen: dict, size_tol_mm: int = SIZE_TOL_MM,
     }, "ifc")
 
 
+def verify_3dm(path: str, deepen: dict, size_tol_mm: int = SIZE_TOL_MM,
+               redraw_limit: float = REDRAW_LIMIT) -> dict:
+    """Rhino .3dm 逐构件回校：按 UserString('componentId') 匹配，用 BoundingBox 量宽深高与底标高。"""
+    import rhino3dm as r3
+
+    model = r3.File3dm.Read(path)
+    if model is None:
+        return _report(
+            [{"id": "file", "judge": "fail", "note": f"无法读取 .3dm 文件：{path}"}],
+            {"expected": len(deepen["components"]), "measured": 0, "redraw": len(deepen["components"]),
+             "redrawRatio": 1.0, "verdict": "fail"},
+            "3dm",
+        )
+
+    measured = {}
+    for idx, obj in enumerate(model.Objects):
+        attrs = obj.Attributes
+        cid = attrs.GetUserString("componentId") or attrs.Name or f"obj#{idx}"
+        bbox = obj.Geometry.GetBoundingBox()
+        measured[cid] = {
+            "width": (bbox.Max.X - bbox.Min.X) * MM,
+            "depth": (bbox.Max.Y - bbox.Min.Y) * MM,
+            "height": (bbox.Max.Z - bbox.Min.Z) * MM,
+            "elevation": bbox.Min.Z * MM,
+        }
+
+    rows = []
+    redraw = 0
+    expected = {c["id"]: c for c in deepen["components"]}
+    for cid, want in expected.items():
+        got = measured.get(cid)
+        if not got:
+            rows.append({"id": cid, "judge": "fail", "note": "缺失（指令里有，模型里没有）"})
+            redraw += 1
+            continue
+        want_h = want.get("heightZ") or want.get("thickness") or 0
+        deltas = {
+            "width": round(got["width"] - want["width"], 1),
+            "depth": round(got["depth"] - want["depth"], 1),
+            "height": round(got["height"] - want_h, 1),
+            "elevation": round(got["elevation"] - want["elevation"], 1),
+        }
+        bad = {k: v for k, v in deltas.items() if abs(v) > size_tol_mm}
+        if bad:
+            redraw += 1
+            rows.append({"id": cid, "judge": "fail", "delta": deltas, "note": "尺寸/标高超差"})
+        else:
+            rows.append({"id": cid, "judge": "pass", "want": {
+                "w": want["width"], "d": want["depth"], "h": want_h, "elev": want["elevation"],
+            }, "delta": deltas})
+    for cid in measured.keys() - expected.keys():
+        rows.append({"id": cid, "judge": "warn", "note": "多出（模型里有，指令里没有）"})
+        redraw += 1
+
+    ratio = redraw / max(1, len(expected))
+    total = "fail" if (ratio > redraw_limit or any(r["judge"] == "fail" for r in rows)) else (
+        "warn" if any(r["judge"] == "warn" for r in rows) else "pass")
+    return _report(rows, {
+        "expected": len(expected), "measured": len(measured), "redraw": redraw,
+        "redrawRatio": round(ratio, 3), "verdict": total,
+    }, "3dm")
+
+
 def verify_dxf(path: str, deepen: dict) -> dict:
     """DXF 是 2D 平面：验构件数、闭合、z 恒 0、图层、平面轮廓。没有 id，如实说。"""
     import ezdxf
@@ -127,6 +190,11 @@ def verify_dxf(path: str, deepen: dict) -> dict:
     got_x1 = max((r[2] for r in rects), default=0.0) * MM
     got_y1 = max((r[3] for r in rects), default=0.0) * MM
 
+    expected_verts = {
+        len(c["polygon"]) if isinstance(c.get("polygon"), list) and len(c["polygon"]) >= 3 else 4
+        for c in deepen["components"]
+    }
+    only_rect = expected_verts <= {4}
     rows = [
         {"id": "planCount", "want": want, "got": len(polys),
          "judge": "pass" if len(polys) == want else "fail"},
@@ -136,8 +204,8 @@ def verify_dxf(path: str, deepen: dict) -> dict:
          "judge": "pass" if closed == len(polys) else "fail"},
         {"id": "flatness", "want": "z=0 / thickness=0", "got": "z={0:g} / t={1:g}".format(flat, thick),
          "judge": "pass" if flat == 0 and thick == 0 else "fail"},
-        {"id": "vertexCount", "want": 4, "got": sorted(verts),
-         "judge": "pass" if verts <= {4} else "fail"},
+        {"id": "vertexCount", "want": 4 if only_rect else sorted(expected_verts), "got": sorted(verts),
+         "judge": "pass" if (verts <= {4} if only_rect else verts == expected_verts) else "fail"},
         {"id": "layers", "want": ",".join(sorted(expected_layers)), "got": ",".join(sorted(layers)),
          "judge": "pass" if layers == expected_layers else "fail"},
         {"id": "extentX", "want": round(deepen["site"]["width"] / MM, 3), "got": round(got_x1 / MM, 3),
@@ -177,13 +245,13 @@ def render(result: dict) -> str:
     """一屏人读结论。"""
     s = result["summary"]
     head = "## 回校：" + result["kind"].upper() + " → " + s["verdict"].upper()
-    if result["kind"] == "ifc":
+    if result["kind"] in ("ifc", "3dm"):
         head += "　（期望 {expected} / 读回 {measured} / 需重画 {redraw}，比例 {redrawRatio}）".format(**s)
     lines = [head, ""]
-    # IFC 行里填的是 delta（实测减期望），不是实测值 —— 全 0 表示完全吻合。
+    # IFC / 3DM 行里填的是 delta（实测减期望），不是实测值 —— 全 0 表示完全吻合。
     # DXF 行填的确实是实测值。表头照实写，否则看的人会以为「实测 0 米宽」，
     # 把真通过当成假通过（我自己第一次就是这么误读的）。
-    if result["kind"] == "ifc":
+    if result["kind"] in ("ifc", "3dm"):
         lines.append("| 项 | 期望 | 偏差（实测−期望） | 判定 | 说明 |")
     else:
         lines.append("| 项 | 期望 | 实测 | 判定 | 说明 |")

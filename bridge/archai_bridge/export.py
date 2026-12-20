@@ -104,6 +104,18 @@ def _poly(x0, y0, x1, y1, layer):
     )
 
 
+def _poly_points(points, layer):
+    """任意顶点数的闭合 2D LWPOLYLINE（用于异形多边形体块/楼板）。"""
+    verts = "".join(_tag(10, f"{px:.4f}") + _tag(20, f"{py:.4f}") for px, py in points)
+    return (
+        _tag(0, "LWPOLYLINE")
+        + _tag(100, "AcDbEntity") + _tag(8, layer)
+        + _tag(100, "AcDbPolyline") + _tag(90, len(points)) + _tag(70, 1)
+        + _tag(38, "0") + _tag(39, "0")
+        + verts
+    )
+
+
 def plan_layer(component: dict, levels) -> str:
     """构件在平面图里的图层：A-MASS-F<n> / A-SLAB-F<n>。
 
@@ -135,13 +147,18 @@ def to_dxf(deepen: dict) -> str:
     body = []
     names = set()
     for c in deepen["components"]:
-        x0 = c["origin"][0] / MM
-        y0 = c["origin"][1] / MM
-        x1 = x0 + c["width"] / MM
-        y1 = y0 + c["depth"] / MM
         layer = plan_layer(c, levels)
         names.add(layer)
-        body.append(_poly(x0, y0, x1, y1, layer))
+        poly = c.get("polygon")
+        if isinstance(poly, list) and len(poly) >= 3:
+            pts = [(pt[0] / MM, pt[1] / MM) for pt in poly]
+            body.append(_poly_points(pts, layer))
+        else:
+            x0 = c["origin"][0] / MM
+            y0 = c["origin"][1] / MM
+            x1 = x0 + c["width"] / MM
+            y1 = y0 + c["depth"] / MM
+            body.append(_poly(x0, y0, x1, y1, layer))
     ordered = sorted(names)
     colors = {n: 150 if n.startswith("A-MASS") else 30 for n in ordered}
     # handle 从 0x10 起顺排，避开表头用的 0x2。0 层是 DXF 保留层，必须存在。
@@ -233,8 +250,13 @@ def to_ifc(deepen: dict) -> str:
         w = c["width"] / MM
         d = c["depth"] / MM
         h = (c.get("heightZ") or c.get("thickness") or 0) / MM
-        pts = [add(f"IFCCARTESIANPOINT(({px:.4f},{py:.4f}))")
-               for px, py in ((0.0, 0.0), (w, 0.0), (w, d), (0.0, d), (0.0, 0.0))]
+        poly = c.get("polygon")
+        if isinstance(poly, list) and len(poly) >= 3:
+            local_pts = [(pt[0] / MM - x, pt[1] / MM - y) for pt in poly]
+            local_pts.append(local_pts[0])
+        else:
+            local_pts = [(0.0, 0.0), (w, 0.0), (w, d), (0.0, d), (0.0, 0.0)]
+        pts = [add(f"IFCCARTESIANPOINT(({px:.4f},{py:.4f}))") for px, py in local_pts]
         profile = add("IFCPOLYLINE((" + ",".join(f"#{p}" for p in pts) + "))")
         area_def = add(f"IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{profile})")
         pt = add(f"IFCCARTESIANPOINT(({x:.4f},{y:.4f},{z:.4f}))")
@@ -288,15 +310,25 @@ def to_3dm(deepen: dict, path):
         w = c["width"] / MM
         d = c["depth"] / MM
         h = (c.get("heightZ") or c.get("thickness") or 0) / MM
-        # rhino3dm 8.35.0 的 Box 只接受 BoundingBox（不是 Plane+尺寸三参），作用域内轴向对齐即可。
-        bbox = r3.BoundingBox(r3.Point3d(ox, oy, oz), r3.Point3d(ox + w, oy + d, oz + h))
-        brep = r3.Brep.CreateFromBox(r3.Box(bbox))
         attrs = r3.ObjectAttributes()
         attrs.LayerIndex = layers["archai::mass" if c["type"] == "mass" else "archai::slab"]
         attrs.Name = c["id"]
         attrs.SetUserString("componentId", c["id"])
         attrs.SetUserString("archaiType", c["type"])
         attrs.SetUserString("elevation_mm", str(c["elevation"]))
-        model.Objects.AddBrep(brep, attrs)
+        poly = c.get("polygon")
+        extrusion = None
+        if isinstance(poly, list) and len(poly) >= 3 and h > 0:
+            ring = [r3.Point3d(pt[0] / MM, pt[1] / MM, oz) for pt in poly]
+            ring.append(ring[0])
+            curve = r3.PolylineCurve(ring)
+            extrusion = r3.Extrusion.Create(curve, h, True)
+        if extrusion is not None:
+            model.Objects.AddExtrusion(extrusion, attrs)
+        else:
+            # rhino3dm 8.35.0 的 Box 只接受 BoundingBox（不是 Plane+尺寸三参），作用域内轴向对齐即可。
+            bbox = r3.BoundingBox(r3.Point3d(ox, oy, oz), r3.Point3d(ox + w, oy + d, oz + h))
+            brep = r3.Brep.CreateFromBox(r3.Box(bbox))
+            model.Objects.AddBrep(brep, attrs)
     model.Write(str(path), 6)
     return str(path)

@@ -174,4 +174,31 @@ describe('成果包 · 深化指令', () => {
     const bare = await exportProject(await bareProject());
     expect(bare.readme).toContain('缺深化指令');
   });
+
+  it('有体块的项目：zip 打包 DXF、IFC4 与回校清单模板，并支持 columnGrid 参数', async () => {
+    expect(full.names).toContain('model/massing.dxf');
+    expect(full.names).toContain('model/massing.ifc');
+    expect(full.names).toContain('deepen-checklist.json');
+
+    const checklist = JSON.parse(
+      full.entries.get('deepen-checklist.json')?.toString('utf8') ?? '{}',
+    ) as {
+      criteria: { code: string; expected: number }[];
+      template: Record<string, number>;
+    };
+    expect(checklist.criteria.length).toBeGreaterThan(0);
+    expect(checklist.template.total_qty).toBeGreaterThan(0);
+
+    const pid = await fullProject();
+    const resDefault = await inject(app, 'GET', `/api/v1/projects/${pid}/package`);
+    const resDense = await inject(app, 'GET', `/api/v1/projects/${pid}/package?columnGrid=4,4`);
+    expect(resDense.status).toBe(200);
+    const defaultChecklist = JSON.parse(
+      zipEntries(resDefault.raw).get('deepen-checklist.json')?.toString('utf8') ?? '{}',
+    ) as { template: { total_qty: number } };
+    const denseChecklist = JSON.parse(
+      zipEntries(resDense.raw).get('deepen-checklist.json')?.toString('utf8') ?? '{}',
+    ) as { template: { total_qty: number } };
+    expect(denseChecklist.template.total_qty).toBeGreaterThan(defaultChecklist.template.total_qty);
+  });
 });

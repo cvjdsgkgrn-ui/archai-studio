@@ -105,4 +105,36 @@ describe('柱网 columnGrid', () => {
     expect(columnOf(first)?.qty).toBe(4);
     expect(second.components.some((component) => component.type === 'column')).toBe(false);
   });
+
+  it('L 形多边形体块按真实多边形内点过滤柱网，不按外接矩形虚报柱数', () => {
+    const lPoly = [
+      { x: 0, y: 0 },
+      { x: 20, y: 0 },
+      { x: 20, y: 10 },
+      { x: 10, y: 10 },
+      { x: 10, y: 20 },
+      { x: 0, y: 20 },
+    ];
+    const block = makeBlock({ id: 'b1', label: 'L形展厅', mW: 20, mD: 20, polygon: lPoly });
+
+    // 10×10 柱网：外接矩形 2×2=4 个格心，右上缺角格心 (15,15) 落在多边形外 → 3 根柱。
+    expect(columnOf(build({ block, columnGrid: { x: 10, y: 10 } }).blocks[0].floors[0])?.qty).toBe(3);
+    // 5×5 柱网：外接矩形 4×4=16 个格心，右上缺角 4 个格心落在外 → 精确 12 根柱。
+    expect(columnOf(build({ block, columnGrid: { x: 5, y: 5 } }).blocks[0].floors[0])?.qty).toBe(12);
+  });
+
+  it('矩形多边形体块柱数与纯矩形体块一致', () => {
+    const rectPoly = [
+      { x: 0, y: 0 },
+      { x: 16, y: 0 },
+      { x: 16, y: 12 },
+      { x: 0, y: 12 },
+    ];
+    const plain = makeBlock({ id: 'b1', label: '展厅', mW: 16, mD: 12 });
+    const poly = makeBlock({ id: 'b1', label: '展厅', mW: 16, mD: 12, polygon: rectPoly });
+
+    expect(columnOf(build({ block: poly }).blocks[0].floors[0])?.qty).toBe(
+      columnOf(build({ block: plain }).blocks[0].floors[0])?.qty,
+    );
+  });
 });

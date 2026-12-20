@@ -36,7 +36,7 @@ const CHECKLIST = {
   ok: true,
   projectId: PROJECT_ID,
   criteria: [
-    { label: '测试体块 构件数', expected: 1, actual: '', kind: 'abs', unit: '个' },
+    { code: 'z1_qty', label: '测试体块 构件数', expected: 1, actual: '', kind: 'abs', unit: '个' },
   ],
 };
 
@@ -140,5 +140,38 @@ describe('DeepenStage', () => {
     renderStage();
     const button = await settle();
     expect(button).toBeInTheDocument();
+  });
+
+  it('展示判据 code、按 code 批量回填并渲染逐项偏差明细', async () => {
+    postMock.mockResolvedValueOnce({
+      ok: true,
+      projectId: PROJECT_ID,
+      rows: [
+        {
+          label: '测试体块 构件数',
+          expected: 1,
+          actual: 2,
+          delta: '+1 个',
+          verdict: 'fail',
+        },
+      ],
+      summary: { total: 1, pass: 0, fail: 1, unanswered: 0 },
+      unanswered: [],
+    });
+    const user = userEvent.setup();
+    renderStage();
+    await settle();
+
+    expect(screen.getByText('z1_qty')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '复制回校模板 JSON' })).toBeEnabled();
+
+    const box = screen.getByLabelText('实测 JSON');
+    await user.click(box);
+    await user.paste('{"z1_qty": 2}');
+    await user.click(screen.getByRole('button', { name: '应用到实测列' }));
+    await user.click(screen.getByRole('button', { name: '提交判定' }));
+
+    expect(await screen.findByText('+1 个')).toBeInTheDocument();
+    expect(screen.getByText('超差')).toBeInTheDocument();
   });
 });

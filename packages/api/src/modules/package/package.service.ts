@@ -28,7 +28,10 @@ import {
   csvEscape,
   dxfSummary,
   ifcSummary,
+  planBackcheck,
   readZip,
+  toDxf,
+  toIfc,
   type DeepenInstruction,
   type ZipFile,
 } from '@archai/core';
@@ -438,7 +441,7 @@ export class PackageService {
   }
 
   /** 项目成果包：图纸、模型、指标、思维链与清单。缺件在清单里点名。 */
-  packageProject(projectId: number): PackageResult {
+  packageProject(projectId: number, columnGrid?: { x: number; y: number }): PackageResult {
     const project = this.db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get();
     if (!project) throw notFound('项目不存在');
     const siteRow = this.db
@@ -576,14 +579,21 @@ export class PackageService {
       rows.push(['model/rules.json', '参数化规则', '体块尺寸、层数、层高、退让建议']);
       rows.push(['model/blocks.json', '体块原始数据', '未归一化，便于二次处理']);
       rows.push(['model/properties.json', '构件属性集', 'Pset_Common/Geometry/FireSafety/Material']);
-      // 尺寸核对用：不止给人看，也让「包里的数和界面上的数一样」可验
+      // 2D 平面 DXF 与三维 IFC4 随包一起出，方便直接带进 CAD / Rhino / BIM 深化。
       const savedSite = (massing.rules.site ?? {}) as { width?: number; depth?: number };
-      const dxf = dxfSummary({ blocks: massing.blocks }, {
+      const dxfSite = {
         w: Number(savedSite.width ?? 0) || 0,
         d: Number(savedSite.depth ?? 0) || 0,
-      } as never);
+      };
+      const dxf = dxfSummary({ blocks: massing.blocks }, dxfSite);
       const ifc = ifcSummary({ blocks: massing.blocks });
-      rows.push(['（未打包）', 'DXF / IFC 面数核对', `DXF ${dxf.faces} 面 · IFC ${ifc.slabs} 板`]);
+      files.push({ name: 'model/massing.dxf', data: toDxf({ blocks: massing.blocks }, dxfSite) });
+      files.push({
+        name: 'model/massing.ifc',
+        data: toIfc({ blocks: massing.blocks }, { name: String(project.name ?? '') }),
+      });
+      rows.push(['model/massing.dxf', '2D 平面 DXF（R2000）', `毫米制，${dxf.faces} 条闭合多段线，按楼层分图层`]);
+      rows.push(['model/massing.ifc', '三维 IFC4 模型', `米制，${ifc.slabs} 块楼板实体，含 Pset_Archai`]);
     } else {
       missing.push('体块（先在第 5 步生成一版）');
     }
@@ -594,11 +604,29 @@ export class PackageService {
         projectId,
         blocks: deepen.blocks,
         levels: deepen.levels,
+        ...(columnGrid ? { columnGrid } : {}),
       });
+      const criteria = planBackcheck(instruction);
+      const template = Object.fromEntries(criteria.map((c) => [c.code, c.expected]));
       files.push({ name: 'deepen.json', data: JSON.stringify(instruction, null, 2) });
       files.push({ name: 'deepen.md', data: deepenToMarkdown(instruction) });
+      files.push({
+        name: 'deepen-checklist.json',
+        data: JSON.stringify(
+          {
+            version: instruction.version,
+            projectId,
+            columnGrid: columnGrid ?? { x: 8, y: 8 },
+            criteria,
+            template,
+          },
+          null,
+          2,
+        ),
+      });
       rows.push(['deepen.json', '深化指令', `archai-deepen/1；项目 #${projectId} 体块与标高派生`]);
       rows.push(['deepen.md', '深化作业单', '一行 = 一个体块的一层，构件挂在该层']);
+      rows.push(['deepen-checklist.json', '回校清单与实测模板', `共 ${criteria.length} 条判据，含 code 模板 JSON`]);
     }
 
     const style = this.style.list(projectId)[0];

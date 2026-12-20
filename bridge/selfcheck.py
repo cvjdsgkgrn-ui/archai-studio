@@ -39,14 +39,23 @@ def main(project_id: int) -> int:
 
     ifc_result = verify.verify_ifc(str(ifc_path), doc)
     dxf_result = verify.verify_dxf(str(dxf_path), doc)
+    dm_result = verify.verify_3dm(str(dm_path), doc)
     print(verify.render(ifc_result))
     print()
     print(verify.render(dxf_result))
-    failures = [r for r in ifc_result["rows"] + dxf_result["rows"] if r["judge"] == "fail"]
+    print()
+    print(verify.render(dm_result))
+    failures = [
+        r for r in ifc_result["rows"] + dxf_result["rows"] + dm_result["rows"] if r["judge"] == "fail"
+    ]
     if failures:
         print("回校失败 " + str(len(failures)) + " 项", file=sys.stderr)
         return 1
-    print("回校通过：ifc " + ifc_result["summary"]["verdict"] + " / dxf " + dxf_result["summary"]["verdict"])
+    print(
+        "回校通过：ifc " + ifc_result["summary"]["verdict"]
+        + " / dxf " + dxf_result["summary"]["verdict"]
+        + " / 3dm " + dm_result["summary"]["verdict"]
+    )
     return 0
 
 

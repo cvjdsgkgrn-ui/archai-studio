@@ -59,15 +59,21 @@ def main():
     curves = []
     for c in comps:
         ox, oy, oz = [m(v) for v in (c.get("origin") or [0, 0, 0])]
-        w = m(c.get("width"))
-        d = m(c.get("depth"))
-        curves.append(Rhino.Geometry.PolylineCurve([
-            Rhino.Geometry.Point3d(ox, oy, oz),
-            Rhino.Geometry.Point3d(ox + w, oy, oz),
-            Rhino.Geometry.Point3d(ox + w, oy + d, oz),
-            Rhino.Geometry.Point3d(ox, oy + d, oz),
-            Rhino.Geometry.Point3d(ox, oy, oz),
-        ]))
+        poly = c.get("polygon")
+        if isinstance(poly, list) and len(poly) >= 3:
+            ring = [Rhino.Geometry.Point3d(m(pt[0]), m(pt[1]), oz) for pt in poly]
+            ring.append(ring[0])
+            curves.append(Rhino.Geometry.PolylineCurve(ring))
+        else:
+            w = m(c.get("width"))
+            d = m(c.get("depth"))
+            curves.append(Rhino.Geometry.PolylineCurve([
+                Rhino.Geometry.Point3d(ox, oy, oz),
+                Rhino.Geometry.Point3d(ox + w, oy, oz),
+                Rhino.Geometry.Point3d(ox + w, oy + d, oz),
+                Rhino.Geometry.Point3d(ox, oy + d, oz),
+                Rhino.Geometry.Point3d(ox, oy, oz),
+            ]))
     log("curves:", k.set_value(cu, curves))
 
     jn = k.add("Join Curves", 340, 160, "join")

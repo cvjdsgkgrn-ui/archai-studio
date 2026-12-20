@@ -87,15 +87,20 @@ def archai_export(project_id: int, formats: str = "all", stem: str = "") -> str:
     return json.dumps({"project": project_id, "summary": doc["summary"], "files": made}, ensure_ascii=False, indent=1)
 
 
-@server.tool(description="回校：读回 IFC 逐构件比对，或读回 DXF 验 2D 平面（数量/闭合/图层/轮廓）。fmt 选 ifc 或 dxf。")
+@server.tool(description="回校：读回 IFC 或 Rhino .3dm 逐构件比对，或读回 DXF 验 2D 平面（数量/闭合/图层/轮廓）。fmt 选 ifc、3dm 或 dxf。")
 def archai_verify(project_id: int, fmt: str = "ifc", stem: str = "") -> str:
     geo = source_mod.load_project(project_id)
     doc = deepen_mod.project(geo)
     name = stem or f"project-{project_id}"
-    path = _out_dir() / f"{name}.{fmt.lower()}"
+    kind = fmt.strip().lower()
+    path = _out_dir() / f"{name}.{kind}"
     if not path.exists():
         return json.dumps({"error": f"找不到 {path}，先跑 archai_export"}, ensure_ascii=False)
-    result = (verify_mod.verify_ifc if fmt.lower() == "ifc" else verify_mod.verify_dxf)(str(path), doc)
+    verifiers = {"ifc": verify_mod.verify_ifc, "3dm": verify_mod.verify_3dm, "dxf": verify_mod.verify_dxf}
+    fn = verifiers.get(kind)
+    if fn is None:
+        return json.dumps({"error": f"不支持的回校格式：{fmt}（可选 ifc / 3dm / dxf）"}, ensure_ascii=False)
+    result = fn(str(path), doc)
     return verify_mod.render(result) + chr(10) + chr(10) + "```json" + chr(10) + json.dumps(result, ensure_ascii=False, indent=1) + chr(10) + "```"
 
 
