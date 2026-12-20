@@ -217,4 +217,40 @@ describe('P4 分区模块 · 端到端', () => {
     expect(zRes.body.site_d).toBe(30);
     expect(zRes.body.site_area).toBe(1500);
   });
+
+  it('不规则 L 形场地生成分区时自动裁剪并保留多边形与净面积', async () => {
+    const pRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: 'L形场地项目',
+      brief: '社区文化中心。展厅 400㎡、阅览 300㎡、咖啡 150㎡。',
+      site: 'L 形地块，南侧临街',
+      site_data: {},
+    });
+    const pid = (pRes.body as { id: number }).id;
+
+    // 60×40 外接框去掉右上 30×20，净面积 1800 ㎡
+    const lBoundary = [
+      { x: 0, y: 0 },
+      { x: 60, y: 0 },
+      { x: 60, y: 20 },
+      { x: 30, y: 20 },
+      { x: 30, y: 40 },
+      { x: 0, y: 40 },
+    ];
+    const sitePatch = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/projects/${pid}/site`, {
+      boundary: lBoundary,
+    });
+    expect(sitePatch.status).toBe(200);
+
+    const zRes = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${pid}/zonings`, {});
+    expect(zRes.status).toBe(201);
+    expect(zRes.body.site_w).toBe(60);
+    expect(zRes.body.site_d).toBe(40);
+    expect(zRes.body.site_area).toBe(1800);
+    expect(zRes.body.analysis).toContain('不规则场地红线');
+    expect(zRes.body.svg).toContain('<polygon points=');
+    const hasPoly = (zRes.body.zones as { polygon?: unknown[] }[]).some(
+      (z) => Array.isArray(z.polygon) && z.polygon.length >= 3,
+    );
+    expect(hasPoly).toBe(true);
+  });
 });

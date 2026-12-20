@@ -8,6 +8,7 @@
 // 分区色板依赖 styles.css 的 @theme 扩展（--zone-* 5 组）；变量缺失时 SVG fill 会退成黑色，改色板务必同步主题。
 import { useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { boundsOfPoints, polygonCentroid } from '@archai/core';
 import type { Zone } from '../lib/types.js';
 import {
   GRID_M,
@@ -103,6 +104,14 @@ export function ZoneCanvas({
   const activeIds = selectedIds ?? (selectedId ? [selectedId] : []);
   const selectedZones = zones.filter((z) => activeIds.includes(z.id));
   const selected = zones.find((z) => z.id === selectedId) ?? selectedZones[0] ?? null;
+  const siteBounds = useMemo(
+    () => (siteBoundary && siteBoundary.length >= 3 ? boundsOfPoints(siteBoundary) : null),
+    [siteBoundary],
+  );
+  const siteOriginX = siteBounds ? siteBounds.minX : 0;
+  const siteTopY = siteBounds ? siteBounds.maxY : siteD;
+  const siteSpanW = siteBounds && siteBounds.width > 0 ? siteBounds.width : siteW;
+  const siteSpanD = siteBounds && siteBounds.height > 0 ? siteBounds.height : siteD;
 
   const gridStep = siteW >= 60 ? 10 : siteW >= 30 ? 5 : 2;
   const barM = siteW >= 60 ? 10 : 5;
@@ -327,6 +336,13 @@ export function ZoneCanvas({
     const hovered = z.id === hoverId && !readOnly;
     const fontBase = 2.15;
     const showLabel = (z.w / 100) * siteW >= 4.5 && (z.h / 100) * siteD >= 3.2;
+    const hasPoly = Boolean(z.polygon && z.polygon.length >= 3);
+    const polyPoints = hasPoly
+      ? z.polygon!.map((p) => `${p.x},${(p.y / 100) * vbH}`).join(' ')
+      : '';
+    const centroid = hasPoly ? polygonCentroid(z.polygon!) : null;
+    const cx = centroid ? centroid.x : z.x + z.w / 2;
+    const cy = centroid ? (centroid.y / 100) * vbH : (z.y / 100) * vbH + ((z.h / 100) * vbH) / 2;
 
     return (
       <g
@@ -341,29 +357,48 @@ export function ZoneCanvas({
         onPointerLeave={() => setHoverId((v) => (v === z.id ? null : v))}
         onFocus={() => !readOnly && !s && emitSelection([z.id])}
       >
-        <rect
-          x={z.x}
-          y={(z.y / 100) * vbH}
-          width={z.w}
-          height={(z.h / 100) * vbH}
-          fill={st.fill}
-          stroke={st.line}
-          strokeWidth={s ? 0.34 : hovered ? 0.26 : 0.16}
-          opacity={hovered && !s ? 0.92 : 1}
-        />
-        <rect
-          x={z.x}
-          y={(z.y / 100) * vbH}
-          width={z.w}
-          height={(z.h / 100) * vbH}
-          fill={`url(#zone-hatch-${z.kind})`}
-          pointerEvents="none"
-        />
+        {hasPoly ? (
+          <>
+            <polygon
+              points={polyPoints}
+              fill={st.fill}
+              stroke={st.line}
+              strokeWidth={s ? 0.34 : hovered ? 0.26 : 0.16}
+              opacity={hovered && !s ? 0.92 : 1}
+            />
+            <polygon
+              points={polyPoints}
+              fill={`url(#zone-hatch-${z.kind})`}
+              pointerEvents="none"
+            />
+          </>
+        ) : (
+          <>
+            <rect
+              x={z.x}
+              y={(z.y / 100) * vbH}
+              width={z.w}
+              height={(z.h / 100) * vbH}
+              fill={st.fill}
+              stroke={st.line}
+              strokeWidth={s ? 0.34 : hovered ? 0.26 : 0.16}
+              opacity={hovered && !s ? 0.92 : 1}
+            />
+            <rect
+              x={z.x}
+              y={(z.y / 100) * vbH}
+              width={z.w}
+              height={(z.h / 100) * vbH}
+              fill={`url(#zone-hatch-${z.kind})`}
+              pointerEvents="none"
+            />
+          </>
+        )}
         {showLabel ? (
           <g pointerEvents="none">
             <text
-              x={z.x + z.w / 2}
-              y={(z.y / 100) * vbH + ((z.h / 100) * vbH) / 2 - 0.4}
+              x={cx}
+              y={cy - 0.4}
               textAnchor="middle"
               fontSize={fontBase}
               fontWeight={600}
@@ -373,8 +408,8 @@ export function ZoneCanvas({
               {z.label.length > 14 ? `${z.label.slice(0, 14)}…` : z.label}
             </text>
             <text
-              x={z.x + z.w / 2}
-              y={(z.y / 100) * vbH + ((z.h / 100) * vbH) / 2 + 2.1}
+              x={cx}
+              y={cy + 2.1}
               textAnchor="middle"
               fontSize={1.55}
               fill="var(--color-ink)"
@@ -384,8 +419,8 @@ export function ZoneCanvas({
               {z.area} ㎡
             </text>
             <text
-              x={z.x + z.w / 2}
-              y={(z.y / 100) * vbH + ((z.h / 100) * vbH) / 2 + 3.6}
+              x={cx}
+              y={cy + 3.6}
               textAnchor="middle"
               fontSize={1.15}
               fill="var(--color-ink)"
@@ -524,7 +559,7 @@ export function ZoneCanvas({
               ))}
           </g>
 
-          {/* 场地边界：米制 Y 向上 → 画布 y 向下（先减后乘），首尾自动闭合。 */}
+          {/* 场地边界：米制 Y 向上 → 画布 y 向下（按边界外接框对齐原点），首尾自动闭合。 */}
           {siteBoundary && siteBoundary.length >= 3 ? (
             <g pointerEvents="none">
               {siteBoundary.map((p, i) => {
@@ -532,10 +567,10 @@ export function ZoneCanvas({
                 return (
                   <line
                     key={`site-edge-${i}`}
-                    x1={(p.x / siteW) * 100}
-                    y1={((siteD - p.y) / siteD) * vbH}
-                    x2={(q.x / siteW) * 100}
-                    y2={((siteD - q.y) / siteD) * vbH}
+                    x1={((p.x - siteOriginX) / siteSpanW) * 100}
+                    y1={((siteTopY - p.y) / siteSpanD) * vbH}
+                    x2={((q.x - siteOriginX) / siteSpanW) * 100}
+                    y2={((siteTopY - q.y) / siteSpanD) * vbH}
                     stroke="var(--color-warning)"
                     strokeWidth={0.3}
                     strokeDasharray="1.6 0.9"
@@ -546,7 +581,7 @@ export function ZoneCanvas({
             </g>
           ) : null}
 
-          {/* 场地洞：每个洞独立画一圈闭合折线，口径与边界一致（先减后乘）。 */}
+          {/* 场地洞：每个洞独立画一圈闭合折线，口径与边界一致。 */}
           {siteHoles && siteHoles.length ? (
             <g pointerEvents="none">
               {siteHoles.map((ring, hi) =>
@@ -556,10 +591,10 @@ export function ZoneCanvas({
                       return (
                         <line
                           key={`site-hole-${hi}-${i}`}
-                          x1={(p.x / siteW) * 100}
-                          y1={((siteD - p.y) / siteD) * vbH}
-                          x2={(q.x / siteW) * 100}
-                          y2={((siteD - q.y) / siteD) * vbH}
+                          x1={((p.x - siteOriginX) / siteSpanW) * 100}
+                          y1={((siteTopY - p.y) / siteSpanD) * vbH}
+                          x2={((q.x - siteOriginX) / siteSpanW) * 100}
+                          y2={((siteTopY - q.y) / siteSpanD) * vbH}
                           stroke="var(--color-warning)"
                           strokeWidth={0.24}
                           strokeDasharray="0.9 0.7"

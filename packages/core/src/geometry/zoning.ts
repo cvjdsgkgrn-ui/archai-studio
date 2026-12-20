@@ -18,7 +18,9 @@ import {
 } from '../metrics/constraints.js';
 import type { Zone } from '../schemas/zoning.js';
 import type { Rect } from '../schemas/common.js';
+import { polygonArea, polygonCentroid, type XY } from '../site/geometry.js';
 import { type ClampAdjustment, nearlyEqual, recordAdjustment } from './adjustments.js';
+import { normalizeSiteToZoning } from './site-clip.js';
 
 /** 分区类型注册表（与 schemas/enums 的 ZONE_KINDS 语义不同：这里带出图样式）。 */
 export const ZONE_STYLES: Record<string, { label: string; fill: string; hatch: string }> = {
@@ -493,11 +495,15 @@ export function buildSvg({
   info = { width: 80, depth: 60, area: 4800 },
   title = '功能分区',
   analysis = '',
+  boundary,
+  holes,
 }: {
   zones?: readonly Zone[];
   info?: { width: number; depth: number; area: number };
   title?: string;
   analysis?: string;
+  boundary?: readonly XY[];
+  holes?: readonly (readonly XY[])[];
 } = {}): string {
   const W = 960;
   const H = 700;
@@ -543,6 +549,19 @@ export function buildSvg({
     })
     .join('');
 
+  const normSite = boundary && boundary.length >= 3 ? normalizeSiteToZoning(boundary, holes ?? []) : null;
+  const irregularSiteOverlay = normSite && !normSite.isAxisAlignedRect
+    ? `
+  <polygon points="${normSite.boundary.map((p) => `${(ox + (p.x / 100) * sw).toFixed(1)},${(oy + (p.y / 100) * sh).toFixed(1)}`).join(' ')}" fill="none" stroke="#b0392b" stroke-width="1.6" stroke-dasharray="9 5"/>` +
+      normSite.holes
+        .map(
+          (ring) =>
+            `
+  <polygon points="${ring.map((p) => `${(ox + (p.x / 100) * sw).toFixed(1)},${(oy + (p.y / 100) * sh).toFixed(1)}`).join(' ')}" fill="#f7f4ec" stroke="#b0392b" stroke-width="1.2" stroke-dasharray="5 4"/>`,
+        )
+        .join('')
+    : '';
+
   const shapes = zones
     .map((z) => {
       const r = px(z);
@@ -550,6 +569,20 @@ export function buildSvg({
       const label = escXml(z.label);
       const fontSize = r.w > 120 ? 15 : r.w > 70 ? 13 : 11;
       const showArea = Boolean(z.area) && r.w > 62 && r.h > 30;
+      if (z.polygon && z.polygon.length >= 3) {
+        const pts = z.polygon
+          .map((p) => `${(ox + (p.x / 100) * sw).toFixed(1)},${(oy + (p.y / 100) * sh).toFixed(1)}`)
+          .join(' ');
+        const c = polygonCentroid(z.polygon);
+        const cx = c ? ox + (c.x / 100) * sw : r.x + r.w / 2;
+        const cy = c ? oy + (c.y / 100) * sh : r.y + r.h / 2;
+        return `<g class="zone">
+      <polygon points="${pts}" fill="${z.color || defs[kind]!.fill}" stroke="#3c3c36" stroke-width="0.8"/>
+      <polygon points="${pts}" fill="url(#h-${kind})" opacity="0.55"/>
+      <text x="${cx.toFixed(1)}" y="${(cy - (showArea ? 4 : 0)).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" font-size="${fontSize}" fill="#23231f">${label}</text>
+      ${showArea ? `<text x="${cx.toFixed(1)}" y="${(cy + 14).toFixed(1)}" text-anchor="middle" font-size="10.5" fill="#55554c">${Math.round(z.area || 0)} m²${z.floors ? ` · ${z.floors}F` : ''}</text>` : ''}
+    </g>`;
+      }
       return `<g class="zone">
       <rect x="${r.x.toFixed(1)}" y="${r.y.toFixed(1)}" width="${r.w.toFixed(1)}" height="${r.h.toFixed(1)}" fill="${z.color || defs[kind]!.fill}" stroke="#3c3c36" stroke-width="0.8"/>
       <rect x="${r.x.toFixed(1)}" y="${r.y.toFixed(1)}" width="${r.w.toFixed(1)}" height="${r.h.toFixed(1)}" fill="url(#h-${kind})" opacity="0.55"/>
@@ -576,7 +609,7 @@ export function buildSvg({
   <g stroke="#dcd6c8" stroke-width="0.5">${grid.join('')}</g>
   <rect x="${ox}" y="${oy}" width="${sw.toFixed(1)}" height="${sh.toFixed(1)}" fill="none" stroke="#b0392b" stroke-width="1.2" stroke-dasharray="9 5"/>
   <rect x="${(ox - 5).toFixed(1)}" y="${(oy - 5).toFixed(1)}" width="${(sw + 10).toFixed(1)}" height="${(sh + 10).toFixed(1)}" fill="none" stroke="#b0392b" stroke-width="0.6" stroke-dasharray="3 4" opacity="0.6"/>
-  ${shapes}
+  ${shapes}${irregularSiteOverlay}
   <g transform="translate(${northX},${northY})">
     <path d="M0,-18 L7,8 L0,3 L-7,8 Z" fill="#23231f"/>
     <text x="0" y="22" text-anchor="middle" font-size="10" fill="#23231f" font-family="PingFang SC, sans-serif">N</text>
@@ -615,9 +648,13 @@ export function guessKind(label = ''): string {
  * 读库时的归一化：补齐 id / kind / floors / color，并把坐标夹紧到 0–100。
  * 注意这一层是**读侧容错**，不是写入校验——schema 管写入，这里管历史脏数据。
  */
-export function normalizeZones(list: unknown, info: { area?: number } = {}): Zone[] {
+export function normalizeZones(
+  list: unknown,
+  info: { width?: number; depth?: number; area?: number } = {},
+): Zone[] {
   const used = new Set<string>();
   const area = Number(info.area) || 0;
+  const bboxArea = Number(info.width) > 0 && Number(info.depth) > 0 ? Number(info.width) * Number(info.depth) : 0;
   // 读库时可能碰到历史脏数据（数组里混进 null），这里跳过而不是整篇 500；
   // 写入侧由 schema 提前拦成 400。
   const rows = (Array.isArray(list) ? list : []).filter(
@@ -628,8 +665,7 @@ export function normalizeZones(list: unknown, info: { area?: number } = {}): Zon
     let id = z.id ? String(z.id) : `z${i + 1}`;
     while (used.has(id)) id = `${id}-${i + 1}`;
     used.add(id);
-    // 概念平面的多边形要原样留住：前端要画真实形状，体块要知道斜边从哪来。
-    // 归一化时丢掉它，库里就只剩外接矩形，和普通分区没区别了。
+    // 概念平面与不规则红线裁剪后的多边形要原样留住：前端要画真实形状，面积也按真实多边形算。
     const polygon = Array.isArray(z.polygon)
       ? (z.polygon as unknown[])
           .filter(
@@ -646,13 +682,19 @@ export function normalizeZones(list: unknown, info: { area?: number } = {}): Zon
     const floors = z.floors === undefined || z.floors === null || z.floors === ''
       ? 1
       : clamp(z.floors as number, 0, 30);
+    const hasPoly = Boolean(polygon && polygon.length >= 3);
+    const computedArea = hasPoly && bboxArea > 0
+      ? round((polygonArea(polygon!) / 10000) * bboxArea, 1)
+      : area > 0
+        ? round(((w * h) / 10000) * area, 1)
+        : round(Number(z.area) || 0, 1);
     return {
       id,
       label,
       kind: (ZONE_STYLES[String(z.kind)] ? String(z.kind) : guessKind(label)) as Zone['kind'],
       weight: Number(z.weight) || 10,
       floors,
-      ...(polygon && polygon.length >= 3 ? { polygon } : {}),
+      ...(hasPoly ? { polygon: polygon! } : {}),
       note: String(z.note || '').slice(0, 200),
       color: (z.color as string) || PALETTE[i % PALETTE.length],
       // 位置必须跟着尺寸一起夹紧：只夹 x 到 0–100 的话，x=95 宽 40 的分区会画到红线外面，
@@ -661,9 +703,8 @@ export function normalizeZones(list: unknown, info: { area?: number } = {}): Zon
       y: clamp(z.y as number, 0, 100 - h),
       w,
       h,
-      // 面积是派生量：只要知道基地面积就按 w/h 重算，不采信传进来的 area。
-      // 否则改了基地尺寸后，客户端带回来的旧面积会被原样写库，和图纸比例尺对不上。
-      area: area > 0 ? round(((w * h) / 10000) * area, 1) : round(Number(z.area) || 0, 1),
+      // 面积是派生量：有真实 polygon 时按多边形面积重算，否则按矩形占基地比例重算。
+      area: computedArea,
     } as Zone;
   });
 }

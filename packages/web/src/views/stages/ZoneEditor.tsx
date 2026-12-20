@@ -3,6 +3,7 @@
 // 为什么不做本地几何重算的“假保存”：分区面积、导出 SVG、revision 都在后端重算，
 // 前端只提交矩形；否则图纸和数字会在下一次读库时对不上。
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { clipZonesToSite } from '@archai/core';
 import { Button } from '../../components/Button.js';
 import { Callout } from '../../components/Callout.js';
 import { useConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -367,14 +368,19 @@ export function ZoneEditor({
   zoning,
   projectId,
   kindOptions,
+  siteBoundary,
+  siteHoles,
 }: {
   zoning: Zoning;
   projectId: number;
   kindOptions: { key: string; label: string }[];
+  siteBoundary?: { x: number; y: number }[];
+  siteHoles?: { x: number; y: number }[][];
 }) {
   const update = useUpdateZoning(projectId);
   const { askConfirm, dialog } = useConfirmDialog();
   const [zones, setZones] = useState<Zone[]>(zoning.zones);
+  const [clipNote, setClipNote] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [snap, setSnap] = useState(true);
   const [undoStack, setUndoStack] = useState<Zone[][]>([]);
@@ -547,7 +553,25 @@ export function ZoneEditor({
     if (added.length) setSelectedIds(added);
   };
 
-  const save = () => update.mutate({ id: zoning.id, patch: { zones } });
+  const clipToSite = () => {
+    if (!siteBoundary || siteBoundary.length < 3) return;
+    const res = clipZonesToSite(zones as Parameters<typeof clipZonesToSite>[0], siteBoundary, siteHoles ?? []);
+    if (!res.clippedCount && !res.droppedCount && !res.holeAvoidedCount) {
+      setClipNote('所有分区已在场地红线内且未侵入内洞，无需裁剪。');
+      return;
+    }
+    pushHistory();
+    setZones(res.zones as Zone[]);
+    setSelectedIds([]);
+    setClipNote(
+      `已贴合场地红线裁剪 ${res.clippedCount} 区${res.holeAvoidedCount ? `，避让内洞 ${res.holeAvoidedCount} 区` : ''}${res.droppedCount ? `，移除红线外碎块 ${res.droppedCount} 区` : ''}；请点击“保存分区”落库。`,
+    );
+  };
+
+  const save = () => {
+    setClipNote(null);
+    update.mutate({ id: zoning.id, patch: { zones } });
+  };
 
   return (
     <div className="grid gap-3">
@@ -558,7 +582,10 @@ export function ZoneEditor({
         <Button
           size="sm"
           disabled={!dirty || update.isPending}
-          onClick={() => setZones(zoning.zones)}
+          onClick={() => {
+            setClipNote(null);
+            setZones(zoning.zones);
+          }}
         >
           还原
         </Button>
@@ -581,10 +608,20 @@ export function ZoneEditor({
           />
           磁吸 0.5 m
         </label>
+        {siteBoundary && siteBoundary.length >= 3 ? (
+          <Button size="sm" onClick={clipToSite}>
+            贴合红线裁剪
+          </Button>
+        ) : null}
         <Button size="sm" onClick={addZone}>
           新增一块
         </Button>
       </div>
+      {clipNote ? (
+        <p className="rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-[11px] text-muted">
+          {clipNote}
+        </p>
+      ) : null}
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_286px]">
         <ZoneCanvas
@@ -592,6 +629,8 @@ export function ZoneEditor({
           siteW={zoning.site_w}
           siteD={zoning.site_d}
           siteArea={zoning.site_area}
+          siteBoundary={siteBoundary}
+          siteHoles={siteHoles}
           selectedId={selectedIds[0] ?? null}
           selectedIds={selectedIds}
           onSelectionChange={setSelectedIds}

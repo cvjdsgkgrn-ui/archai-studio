@@ -1,4 +1,4 @@
-import { pointInSite } from '@archai/core';
+import { zoneExceedsSite } from '@archai/core';
 import { useState } from 'react';
 import { Button } from '../../components/Button.js';
 import { Card, CardHead, Empty } from '../../components/Card.js';
@@ -90,23 +90,12 @@ export function ZoningStage({ projectId }: { projectId: number }) {
         }).length
       : 0;
 
-  // 精确判定：分区的四个角点是否都落在场地边界内（含洞）。与外接框提示互补，不替代它。
+  // 精确判定：分区多边形/角点是否落在场地边界内（含洞，自动对齐非零原点）。
   const siteBoundary = site.data?.boundary ?? null;
   const siteHoles = site.data?.holes ?? [];
   const zonesOutsidePoly =
     siteBoundary && latestZoning && siteBoundary.length >= 3
-      ? latestZoning.zones.filter((z) => {
-          const siteD = latestZoning.site_d;
-          const r = zoneRect(z, latestZoning.site_w, siteD);
-          // zoneRect 的 y 是画布向下；世界 Y 向上 = siteD - (r.y + r.h)。
-          const corners = [
-            { x: r.x, y: siteD - (r.y + r.h) },
-            { x: r.x + r.w, y: siteD - (r.y + r.h) },
-            { x: r.x + r.w, y: siteD - r.y },
-            { x: r.x, y: siteD - r.y },
-          ];
-          return !corners.every((c) => pointInSite(c, siteBoundary, siteHoles));
-        }).length
+      ? latestZoning.zones.filter((z) => zoneExceedsSite(z, siteBoundary, siteHoles)).length
       : 0;
 
   const generate = () => {
@@ -158,7 +147,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
       ) : null}
 
       <Callout tone="info" title="关于这块图">
-        画布由前端按 core 的矩形数据重画，拖动只改矩形、不重算几何；面积、导出 SVG、revision 都由后端在保存时重算。
+        不规则场地红线与内洞会在生成时自动裁剪出贴合多边形，编辑器内也支持一键「贴合红线裁剪」；面积、导出 SVG 与 revision 均由后端在保存时按真实多边形重算。
         类型表：{(meta.data?.zoneKinds ?? []).map((k) => k.label).join(' / ') || '…'}。面积是几何计算值，不是规范合规判定。
       </Callout>
 
@@ -176,22 +165,13 @@ export function ZoningStage({ projectId }: { projectId: number }) {
         </Card>
       ) : (
         zonings.data.map((z) => {
-          // 本版逐区判定：四角点是否都落在场地边界内（含洞），口径与上方 zonesOutsidePoly 一致。
+          // 本版逐区判定：分区多边形/角点是否落在场地边界内（含洞）。
           const boundary = site.data?.boundary;
           const holes = site.data?.holes ?? [];
-          const siteD = z.site_d;
-          const polyOut = (zone: { x: number; y: number; w: number; h: number }) => {
-            if (!boundary || boundary.length < 3) return false;
-            const r = zoneRect(zone, z.site_w, siteD);
-            const corners = [
-              { x: r.x, y: siteD - (r.y + r.h) },
-              { x: r.x + r.w, y: siteD - (r.y + r.h) },
-              { x: r.x + r.w, y: siteD - r.y },
-              { x: r.x, y: siteD - r.y },
-            ];
-            return !corners.every((c) => pointInSite(c, boundary, holes));
-          };
-          const outCount = z.zones.filter(polyOut).length;
+          const outCount =
+            boundary && boundary.length >= 3
+              ? z.zones.filter((zone) => zoneExceedsSite(zone, boundary, holes)).length
+              : 0;
           return (
             <Card key={z.id}>
               <CardHead
@@ -233,7 +213,13 @@ export function ZoningStage({ projectId }: { projectId: number }) {
               <div className="grid gap-3 p-4">
                 <ZoneTally zones={z.zones} />
                 {openId === z.id ? (
-                  <ZoneEditor zoning={z} projectId={projectId} kindOptions={meta.data?.zoneKinds ?? []} />
+                  <ZoneEditor
+                    zoning={z}
+                    projectId={projectId}
+                    kindOptions={meta.data?.zoneKinds ?? []}
+                    siteBoundary={site.data ? site.data.boundary : undefined}
+                    siteHoles={site.data ? site.data.holes : undefined}
+                  />
                 ) : (
                   <ZoneCanvas
                     zones={z.zones}

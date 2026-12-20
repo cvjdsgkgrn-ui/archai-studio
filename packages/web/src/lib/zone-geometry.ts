@@ -69,8 +69,10 @@ export function zoneRect(
   };
 }
 
-/** 米制矩形 → 归一化分区，面积按同一口径重算。 */
-export function rectToZone<T extends { x: number; y: number; w: number; h: number; area: number }>(
+/** 米制矩形 → 归一化分区，面积按同一口径重算；若原分区带 polygon 则随矩形平移/缩放。 */
+export function rectToZone<
+  T extends { x: number; y: number; w: number; h: number; area: number; polygon?: { x: number; y: number }[] },
+>(
   z: T,
   r: RectM,
   siteW: number,
@@ -81,7 +83,20 @@ export function rectToZone<T extends { x: number; y: number; w: number; h: numbe
   const y = round2((r.y / siteD) * 100);
   const w = round2((r.w / siteW) * 100);
   const h = round2((r.h / siteD) * 100);
-  return { ...z, x, y, w, h, area: zoneArea(w, h, siteArea) };
+  let polygon = z.polygon;
+  if (z.polygon && z.polygon.length >= 3 && z.w > 0 && z.h > 0) {
+    const sx = w / z.w;
+    const sy = h / z.h;
+    polygon = z.polygon.map((p) => ({
+      x: round2(x + (p.x - z.x) * sx),
+      y: round2(y + (p.y - z.y) * sy),
+    }));
+  }
+  const area =
+    polygon && polygon.length >= 3 && z.w > 0 && z.h > 0 && z.area > 0
+      ? Math.round(z.area * (w / z.w) * (h / z.h) * 10) / 10
+      : zoneArea(w, h, siteArea);
+  return { ...z, x, y, w, h, area, ...(polygon ? { polygon } : {}) };
 }
 
 /** 多个矩形的外接框；传空数组返回 null。 */

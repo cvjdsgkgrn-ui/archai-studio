@@ -9,6 +9,7 @@ import {
   ZONE_PALETTE,
   boundsOfPoints,
   buildSvg,
+  clipZonesToSite,
   normalizeZones,
   parseSite,
   planZones,
@@ -86,6 +87,12 @@ export class ZoningService {
     const zoning = this.hydrate(row as ZoningRow);
     // 旧行存的 SVG 是按旧画布画的，和现在拿到的 zones 对不上；
     // 单条读取时按当前数据重画，保证「导出 SVG」和屏幕上看到的一致。
+    const boundary = Array.isArray(zoning.site_data?.boundary)
+      ? (zoning.site_data.boundary as XY[])
+      : undefined;
+    const holes = Array.isArray(zoning.site_data?.holes)
+      ? (zoning.site_data.holes as XY[][])
+      : undefined;
     zoning.svg = buildSvg({
       zones: zoning.zones,
       info: {
@@ -95,6 +102,8 @@ export class ZoningService {
       },
       title: zoning.name || '功能分区',
       analysis: zoning.analysis || '',
+      boundary,
+      holes,
     });
     return zoning;
   }
@@ -167,6 +176,8 @@ export class ZoningService {
 
     const siteData: Record<string, unknown> = { ...projectSiteData, ...callerSiteData };
     const hasCallerDims = Number(callerSiteData.width) > 0 && Number(callerSiteData.depth) > 0;
+    let boundary: XY[] = [];
+    let holes: XY[][] = [];
     if (!hasCallerDims) {
       const siteRow = this.db
         .select({ boundary: sites.boundary, holes: sites.holes })
@@ -174,8 +185,8 @@ export class ZoningService {
         .where(eq(sites.project_id, projectId))
         .get();
       if (siteRow) {
-        const boundary = parseJsonColumn<XY[]>(siteRow.boundary, []);
-        const holes = parseJsonColumn<XY[][]>(siteRow.holes, []);
+        boundary = parseJsonColumn<XY[]>(siteRow.boundary, []);
+        holes = parseJsonColumn<XY[][]>(siteRow.holes, []);
         const bounds = boundary.length >= 3 ? boundsOfPoints(boundary) : null;
         if (bounds && bounds.width > 0 && bounds.height > 0) {
           const holeArea = holes.reduce((sum, h) => sum + (h.length >= 3 ? polygonArea(h) : 0), 0);
@@ -187,45 +198,75 @@ export class ZoningService {
       }
     }
 
-    return { brief, site, siteData };
+    return { brief, site, siteData, boundary, holes };
   }
 
   /** 只算不落库：供 Agent compute_zoning 与预览复用同一套场地解析逻辑。 */
   preview(projectId: number, input: { site?: string; brief?: string; siteData?: Record<string, unknown> } = {}) {
-    const { brief, site, siteData } = this.resolvePlanInput(projectId, input);
-    return planZones({ brief, site, siteData });
+    const { brief, site, siteData, boundary, holes } = this.resolvePlanInput(projectId, input);
+    const base = planZones({ brief, site, siteData });
+    if (boundary.length >= 3) {
+      const clipped = clipZonesToSite(base.zones, boundary, holes);
+      if (clipped.clippedCount > 0 || clipped.droppedCount > 0 || clipped.holeAvoidedCount > 0) {
+        return { ...base, zones: clipped.zones };
+      }
+    }
+    return base;
   }
 
   /** 规则分区：core 的 planZones 出几何，这里落库。 */
   create(projectId: number, input: { site?: string; brief?: string; siteData?: Record<string, unknown>; name?: string } = {}): HydratedZoning {
-    const { brief, site, siteData } = this.resolvePlanInput(projectId, input);
+    const { brief, site, siteData, boundary, holes } = this.resolvePlanInput(projectId, input);
     const name = input.name ?? '';
     const base = planZones({ brief, site, siteData });
+    let zones = base.zones;
+    let analysis = base.analysis;
+    let clippedIrregular = false;
+    if (boundary.length >= 3) {
+      const clipped = clipZonesToSite(base.zones, boundary, holes);
+      if (clipped.clippedCount > 0 || clipped.droppedCount > 0 || clipped.holeAvoidedCount > 0) {
+        zones = clipped.zones;
+        clippedIrregular = true;
+        const details = [
+          `贴合 ${clipped.clippedCount} 区`,
+          clipped.holeAvoidedCount ? `避让内洞 ${clipped.holeAvoidedCount} 区` : '',
+          clipped.droppedCount ? `移除红线外碎块 ${clipped.droppedCount} 区` : '',
+        ]
+          .filter(Boolean)
+          .join('，');
+        analysis = `${analysis} 已按不规则场地红线${holes.length ? '与内洞' : ''}自动裁剪分区（${details}）。`;
+      }
+    }
     const info = base.info;
+    const siteArea = Number(siteData.area) > 0 && clippedIrregular ? Number(siteData.area) : info.area;
     const title = name || `${info.width}×${info.depth} m 分区`;
     const svg = buildSvg({
-      zones: base.zones,
-      info: { width: info.width, depth: info.depth, area: info.area },
+      zones,
+      info: { width: info.width, depth: info.depth, area: siteArea },
       title,
-      analysis: base.analysis,
+      analysis,
+      boundary: clippedIrregular ? boundary : undefined,
+      holes: clippedIrregular ? holes : undefined,
     });
-    // 竖向信息要跟着分区一起落库，体块阶段才能从 site_data 读到同一份高差/地下层。
-    const storedSiteData = info.vertical
-      ? { ...(siteData || {}), vertical: info.vertical }
-      : siteData || {};
+    // 竖向信息与不规则红线要跟着分区一起落库，后续出图与体块阶段才能读到同一份口径。
+    const storedSiteData: Record<string, unknown> = {
+      ...(siteData || {}),
+      ...(info.vertical ? { vertical: info.vertical } : {}),
+      ...(clippedIrregular ? { boundary, holes } : {}),
+    };
     const ts = nowIso();
     const inserted = this.db
       .insert(zonings)
       .values({
         project_id: projectId,
         name: title.slice(0, 80),
-        analysis: base.analysis,
-        zones: JSON.stringify(base.zones),
+        analysis,
+        zones: JSON.stringify(zones),
         svg,
         strategy: 'rule',
         site_w: info.width,
         site_d: info.depth,
-        site_area: info.area,
+        site_area: siteArea,
         revision: 1,
         site_data: JSON.stringify(storedSiteData),
         created_at: ts,
@@ -237,7 +278,7 @@ export class ZoningService {
     this.chain.append(projectId, {
       kind: 'zoning',
       title: '生成分区',
-      body: `${base.analysis}\n分区：${base.zones
+      body: `${analysis}\n分区：${zones
         .map((z) => `${z.label}（${z.kind === 'plaza' || z.kind === 'landscape' ? '开放空间' : `${z.floors}F`}）`)
         .join('、')}`,
       refType: 'zoning',
