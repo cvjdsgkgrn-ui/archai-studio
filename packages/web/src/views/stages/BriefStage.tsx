@@ -1,9 +1,10 @@
 import { boundsOfPoints, parseSite } from '@archai/core';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { MetricStrip, Pane, SinglePaneLayout } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
-import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Textarea } from '../../components/Field.js';
+import { useWorkspaceUi } from '../../components/Notifications.js';
 import { useProject, useSite, useUpdateProject } from '../../lib/queries.js';
 import { projectPath } from '../../lib/router.js';
 
@@ -31,6 +32,7 @@ function extractExplicitSiteFacts(site: string, brief: string) {
 
 /** 任务书：项目名称、任务书正文、基地条件。改这三项都会动 updated_at，改正文还会留链记录。 */
 export function BriefStage({ projectId }: { projectId: number }) {
+  const { notify } = useWorkspaceUi();
   const project = useProject(projectId);
   const siteQuery = useSite(projectId);
   const update = useUpdateProject();
@@ -78,16 +80,47 @@ export function BriefStage({ projectId }: { projectId: number }) {
     }
     update.mutate(
       { id: projectId, patch },
-      { onSuccess: () => setDirty(false) },
+      {
+        onSuccess: () => {
+          setDirty(false);
+          notify({ tone: 'ok', title: '任务书已保存' });
+        },
+      },
     );
   };
 
+  const saveRef = useRef({ save, dirty, saving: update.isPending });
+  saveRef.current = { save, dirty, saving: update.isPending };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        const cur = saveRef.current;
+        if (cur.dirty && !cur.saving) {
+          e.preventDefault();
+          cur.save();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
-    <div className="grid max-w-3xl gap-4">
-      <Card>
-        <CardHead title="项目名称" note="不超过 80 字" />
-        <div className="p-4">
+    <SinglePaneLayout>
+      <Pane
+        role="primary"
+        eyebrow="01 · 主输入区"
+        title="项目身份与设计任务"
+        note="写清项目名称、功能构成、面积需求与使用者，下游分区与体块都从这里读取关键词"
+        bodyClassName="grid gap-4 p-4"
+      >
+        <div>
+          <Label htmlFor="brief-project-name" hint="不超过 80 字">
+            项目名称
+          </Label>
           <Input
+            id="brief-project-name"
             aria-label="项目名称"
             value={name}
             maxLength={80}
@@ -97,15 +130,12 @@ export function BriefStage({ projectId }: { projectId: number }) {
             }}
           />
         </div>
-      </Card>
-
-      <Card>
-        <CardHead
-          title="设计任务"
-          note="写清功能、面积、使用者。下游的分区与体块都从这里读关键词"
-        />
-        <div className="p-4">
+        <div>
+          <Label htmlFor="brief-content" hint="功能、面积与使用者 · ⌘S 快捷保存">
+            设计任务
+          </Label>
           <Textarea
+            id="brief-content"
             rows={10}
             value={brief}
             placeholder="例：街角小剧场。观众厅 620㎡、门厅 320㎡、主舞台 400㎡、后台 180㎡。"
@@ -115,77 +145,96 @@ export function BriefStage({ projectId }: { projectId: number }) {
             }}
           />
         </div>
-      </Card>
+      </Pane>
 
-      <Card>
-        <CardHead title="基地条件" note="尺寸与退线会影响分区比例尺和体块位置" />
-        <div className="grid gap-3 p-4">
-          <div>
-            <Label hint="写清尺寸、朝向、临街与周边">基地描述</Label>
-            <Textarea
-              rows={3}
-              value={site}
-              placeholder="例：基地 60m×40m，南侧临街，西侧有河道"
-              onChange={(e) => {
-                setSite(e.target.value);
-                setDirty(true);
-              }}
-            />
-          </div>
-          {siteBounds && siteBounds.width > 0 && siteBounds.height > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs">
-              <div className="text-ink-2">
-                第 1 阶段场地外框{' '}
-                <span className="num font-medium text-ink">
-                  {round1(siteBounds.width)} × {round1(siteBounds.height)} m
-                </span>
-                {siteNetArea > 0 ? (
-                  <span className="num text-muted"> · 净用地 {Math.round(siteNetArea)} ㎡</span>
-                ) : null}
-              </div>
-              <a href={projectPath(projectId, 'site')} className="text-accent hover:underline">
-                调整场地边界 →
-              </a>
-            </div>
-          ) : null}
-          <div className="grid grid-cols-3 gap-3 text-xs text-muted">
-            <div>
-              <Label>描述解析宽度</Label>
-              <div className="tabular-nums text-ink-2">
-                {displayWidth ? `${displayWidth} m` : '未解析'}
-              </div>
-            </div>
-            <div>
-              <Label>描述解析进深</Label>
-              <div className="tabular-nums text-ink-2">
-                {displayDepth ? `${displayDepth} m` : '未解析'}
-              </div>
-            </div>
-            <div>
-              <Label>临街</Label>
-              <div className="text-ink-2">{displayStreet || '未解析'}</div>
-            </div>
-          </div>
-          <p className="text-xs text-faint">
-            分区与体块优先读取第 1 阶段「场地」多边形外框与净面积；这里解析出的宽深与临街方向作为退线和朝向参考（无场地多边形时兜底）。
-          </p>
+      <Pane
+        role="supporting"
+        eyebrow="02 · 基地对照"
+        title="基地条件与场地联动"
+        note="尺寸与退线会影响分区比例尺和体块位置；优先继承第 1 阶段场地多边形"
+        bodyClassName="grid gap-3.5 p-4"
+      >
+        <div>
+          <Label htmlFor="brief-site-desc" hint="写清尺寸、朝向、临街与周边">
+            基地描述
+          </Label>
+          <Textarea
+            id="brief-site-desc"
+            rows={3}
+            value={site}
+            placeholder="例：基地 60m×40m，南侧临街，西侧有河道"
+            onChange={(e) => {
+              setSite(e.target.value);
+              setDirty(true);
+            }}
+          />
         </div>
-      </Card>
+
+        {siteBounds && siteBounds.width > 0 && siteBounds.height > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-xs">
+            <div className="text-muted">
+              第 1 阶段场地外框{' '}
+              <span className="num font-semibold text-ink">
+                {round1(siteBounds.width)} × {round1(siteBounds.height)} m
+              </span>
+              {siteNetArea > 0 ? (
+                <span className="num text-muted"> · 净用地 {Math.round(siteNetArea)} ㎡</span>
+              ) : null}
+            </div>
+            <a href={projectPath(projectId, 'site')} className="font-medium text-accent hover:underline">
+              调整场地边界 →
+            </a>
+          </div>
+        ) : null}
+
+        <MetricStrip
+          columns={3}
+          items={[
+            {
+              label: '描述解析宽度',
+              value: displayWidth ? `${displayWidth} m` : '未解析',
+              tone: displayWidth ? 'default' : 'muted',
+            },
+            {
+              label: '描述解析进深',
+              value: displayDepth ? `${displayDepth} m` : '未解析',
+              tone: displayDepth ? 'default' : 'muted',
+            },
+            {
+              label: '临街',
+              value: displayStreet || '未解析',
+              tone: displayStreet ? 'default' : 'muted',
+            },
+          ]}
+        />
+
+        <p className="text-[11px] leading-relaxed text-faint">
+          分区与体块优先读取第 1 阶段「场地」多边形外框与净面积；这里解析出的宽深与临街方向作为退线和朝向参考（无场地多边形时兜底）。
+        </p>
+      </Pane>
 
       {update.error ? <ErrorNote error={update.error} /> : null}
 
-      <div className="flex items-center gap-2">
-        <Button variant="primary" onClick={save} disabled={!dirty || update.isPending}>
-          {update.isPending ? '保存中…' : '保存任务书'}
-        </Button>
-        {dirty ? <span className="text-xs text-warning">有未保存的改动</span> : null}
-        {!dirty && project.data ? <span className="text-xs text-faint">已保存</span> : null}
+      <Pane
+        role="toolbar"
+        bodyClassName="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="primary" onClick={save} disabled={!dirty || update.isPending}>
+            {update.isPending ? '保存中…' : '保存任务书'}
+          </Button>
+          {dirty ? <span className="text-xs text-warning">有未保存的改动</span> : null}
+          {!dirty && project.data ? <span className="text-xs text-faint">已保存</span> : null}
+        </div>
         {!dirty && project.data ? (
-          <a href={projectPath(projectId, 'cases')} className="text-xs text-ink hover:text-accent-strong">
+          <a
+            href={projectPath(projectId, 'cases')}
+            className="text-xs font-medium text-ink hover:text-accent-strong"
+          >
             下一步：案例 →
           </a>
         ) : null}
-      </div>
-    </div>
+      </Pane>
+    </SinglePaneLayout>
   );
 }

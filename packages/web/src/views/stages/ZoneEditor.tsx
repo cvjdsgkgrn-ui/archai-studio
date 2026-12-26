@@ -4,15 +4,15 @@
 // 前端只提交矩形；否则图纸和数字会在下一次读库时对不上。
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { clipZonesToSite } from '@archai/core';
-import { Button } from '../../components/Button.js';
+import { MetricStrip, Pane, SupportingPaneLayout } from '../../components/AdaptiveLayout.js';
 import { Callout } from '../../components/Callout.js';
 import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
-import { Input, Label, Select, Textarea } from '../../components/Field.js';
-import { ZoneCanvas, zoneStyle } from '../../components/ZoneCanvas.js';
+import { useWorkspaceUi } from '../../components/Notifications.js';
+import { ZoneCanvas } from '../../components/ZoneCanvas.js';
 import {
-  MIN_M,
   clamp,
+  distributeRects,
   rectToZone,
   unionRect,
   zoneArea,
@@ -20,349 +20,10 @@ import {
 } from '../../lib/zone-geometry.js';
 import { useUpdateZoning } from '../../lib/queries.js';
 import type { Zone, Zoning } from '../../lib/types.js';
-
-function isBuildable(kind: string) {
-  return kind === 'volume' || kind === 'support';
-}
-
-function ZoneRow({
-  zone,
-  active,
-  onClick,
-}: {
-  zone: Zone;
-  active: boolean;
-  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
-}) {
-  const st = zoneStyle(zone.kind);
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`flex w-full items-center gap-2 border-b border-line px-3 py-1.5 text-left transition-colors hover:bg-surface-2 ${
-        active ? 'bg-accent-soft' : ''
-      }`}
-    >
-      <span
-        className="size-2.5 shrink-0 rounded-[3px] border"
-        style={{ background: st.fill, borderColor: st.line }}
-      />
-      <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{zone.label}</span>
-      <span className="num shrink-0 text-[11px] text-muted">{zone.area} ㎡</span>
-    </button>
-  );
-}
-
-function Inspector({
-  zone,
-  siteW,
-  siteD,
-  siteArea,
-  kindOptions,
-  onChange,
-  onDelete,
-  onClose,
-}: {
-  zone: Zone;
-  siteW: number;
-  siteD: number;
-  siteArea: number;
-  kindOptions: { key: string; label: string }[];
-  onChange: (zone: Zone) => void;
-  onDelete: () => void;
-  onClose: () => void;
-}) {
-  const rect = {
-    x: (zone.x / 100) * siteW,
-    y: (zone.y / 100) * siteD,
-    w: (zone.w / 100) * siteW,
-    h: (zone.h / 100) * siteD,
-  };
-
-  // 实时占地：跟着宽/深输入走，不等保存回填 zone.area。
-  const liveArea = Math.round(rect.w * rect.h * 10) / 10;
-
-  const setRect = (patch: Partial<typeof rect>) => {
-    let x = patch.x ?? rect.x;
-    let y = patch.y ?? rect.y;
-    const w = Math.max(MIN_M, patch.w ?? rect.w);
-    const h = Math.max(MIN_M, patch.h ?? rect.h);
-    x = clamp(x, 0, Math.max(0, siteW - w));
-    y = clamp(y, 0, Math.max(0, siteD - h));
-    const xPct = Math.round((x / siteW) * 100 * 100) / 100;
-    const yPct = Math.round((y / siteD) * 100 * 100) / 100;
-    const wPct = Math.round((w / siteW) * 100 * 100) / 100;
-    const hPct = Math.round((h / siteD) * 100 * 100) / 100;
-    onChange({ ...zone, x: xPct, y: yPct, w: wPct, h: hPct, area: zoneArea(wPct, hPct, siteArea) });
-  };
-
-  const gross = isBuildable(zone.kind)
-    ? Math.round(liveArea * Math.max(1, zone.floors) * 10) / 10
-    : 0;
-
-  return (
-    <div className="grid content-start gap-3 border-line p-3 lg:border-l">
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-[11px] font-medium text-accent hover:underline"
-        >
-          ← 全部分区
-        </button>
-        <span className="num text-[10px] text-faint">{zone.id}</span>
-      </div>
-
-      <div>
-        <Label htmlFor="zone-label">名称</Label>
-        <Input
-          id="zone-label"
-          value={zone.label}
-          maxLength={30}
-          onChange={(e) => onChange({ ...zone, label: e.target.value })}
-        />
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <Label htmlFor="zone-kind">类型</Label>
-          <Select
-            id="zone-kind"
-            value={zone.kind}
-            options={kindOptions.map((k) => ({ value: k.key, label: k.label }))}
-            onChange={(e) => onChange({ ...zone, kind: e.target.value })}
-          />
-        </div>
-        <div>
-          <Label htmlFor="zone-floors" hint="0–30">
-            层数
-          </Label>
-          <Input
-            id="zone-floors"
-            type="number"
-            min={0}
-            max={30}
-            step={1}
-            className="num"
-            value={zone.floors}
-            onChange={(e) =>
-              onChange({ ...zone, floors: clamp(Number(e.target.value) || 0, 0, 30) })
-            }
-          />
-        </div>
-      </div>
-
-      <div>
-        <Label hint="米">位置 X / Y</Label>
-        <div className="grid grid-cols-2 gap-2">
-          <Input
-            type="number"
-            step={0.5}
-            className="num"
-            value={Math.round(rect.x * 10) / 10}
-            onChange={(e) => setRect({ x: Number(e.target.value) })}
-          />
-          <Input
-            type="number"
-            step={0.5}
-            className="num"
-            value={Math.round(rect.y * 10) / 10}
-            onChange={(e) => setRect({ y: Number(e.target.value) })}
-          />
-        </div>
-      </div>
-
-      <div>
-        <Label hint="米 · 最小 1 m">宽 / 深</Label>
-        <div className="grid grid-cols-2 gap-2">
-          <Input
-            type="number"
-            step={0.5}
-            min={MIN_M}
-            className="num"
-            value={Math.round(rect.w * 10) / 10}
-            onChange={(e) => setRect({ w: Number(e.target.value) })}
-          />
-          <Input
-            type="number"
-            step={0.5}
-            min={MIN_M}
-            className="num"
-            value={Math.round(rect.h * 10) / 10}
-            onChange={(e) => setRect({ h: Number(e.target.value) })}
-          />
-        </div>
-      </div>
-
-      <div className="rounded-lg border border-line bg-surface-2/60 px-2.5 py-2">
-        <div className="flex items-baseline justify-between">
-          <span className="text-[11px] text-muted">占地</span>
-          <span className="num text-[13px] font-semibold text-ink">{liveArea} ㎡</span>
-        </div>
-        {isBuildable(zone.kind) ? (
-          <div className="mt-1 flex items-baseline justify-between">
-            <span className="text-[11px] text-muted">楼层面积 × {Math.max(1, zone.floors)}</span>
-            <span className="num text-[12px] text-ink">{gross} ㎡</span>
-          </div>
-        ) : null}
-      </div>
-
-      <div>
-        <Label htmlFor="zone-note" hint="最多 200 字">
-          备注
-        </Label>
-        <Textarea
-          id="zone-note"
-          rows={3}
-          maxLength={200}
-          value={zone.note ?? ''}
-          onChange={(e) => onChange({ ...zone, note: e.target.value })}
-          placeholder="这块干什么用、有什么限制"
-        />
-      </div>
-
-      <Button variant="danger" size="sm" onClick={onDelete}>
-        删除这块
-      </Button>
-    </div>
-  );
-}
-
-type AlignMode = 'left' | 'cx' | 'right' | 'top' | 'cy' | 'bottom';
-
-const ALIGN_LABEL: Record<AlignMode, string> = {
-  left: '左对齐',
-  cx: '水平居中',
-  right: '右对齐',
-  top: '顶对齐',
-  cy: '垂直居中',
-  bottom: '底对齐',
-};
-
-function MultiPanel({
-  count,
-  area,
-  onAlign,
-  onArray,
-  onDelete,
-  onClose,
-}: {
-  count: number;
-  area: number;
-  onAlign: (mode: AlignMode) => void;
-  onArray: (rows: number, cols: number, gapX: number, gapY: number) => void;
-  onDelete: () => void;
-  onClose: () => void;
-}) {
-  const [rows, setRows] = useState(2);
-  const [cols, setCols] = useState(2);
-  const [gapX, setGapX] = useState(1);
-  const [gapY, setGapY] = useState(1);
-
-  return (
-    <div className="grid content-start gap-3 border-line p-3 lg:border-l">
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-[11px] font-medium text-accent hover:underline"
-        >
-          ← 取消选择
-        </button>
-        <span className="num text-[10px] text-faint">{count} 块</span>
-      </div>
-
-      <div>
-        <div className="mb-1.5 flex items-baseline justify-between">
-          <span className="text-[11px] font-medium text-ink">已选 {count} 块</span>
-          <span className="num text-[11px] text-muted">合计 {area} ㎡</span>
-        </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {(['left', 'cx', 'right', 'top', 'cy', 'bottom'] as AlignMode[]).map((mode) => (
-            <Button key={mode} size="sm" onClick={() => onAlign(mode)}>
-              {ALIGN_LABEL[mode]}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      <div className="rounded-lg border border-line bg-surface-2/50 p-2.5">
-        <p className="mb-2 text-[11px] font-medium text-ink">复制阵列</p>
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <Label htmlFor="array-rows" hint="1–6">
-              行
-            </Label>
-            <Input
-              id="array-rows"
-              type="number"
-              min={1}
-              max={6}
-              className="num"
-              value={rows}
-              onChange={(e) => setRows(clamp(Number(e.target.value) || 1, 1, 6))}
-            />
-          </div>
-          <div>
-            <Label htmlFor="array-cols" hint="1–6">
-              列
-            </Label>
-            <Input
-              id="array-cols"
-              type="number"
-              min={1}
-              max={6}
-              className="num"
-              value={cols}
-              onChange={(e) => setCols(clamp(Number(e.target.value) || 1, 1, 6))}
-            />
-          </div>
-          <div>
-            <Label htmlFor="array-gap-x" hint="米">
-              列间距
-            </Label>
-            <Input
-              id="array-gap-x"
-              type="number"
-              min={0}
-              max={20}
-              step={0.5}
-              className="num"
-              value={gapX}
-              onChange={(e) => setGapX(clamp(Number(e.target.value) || 0, 0, 20))}
-            />
-          </div>
-          <div>
-            <Label htmlFor="array-gap-y" hint="米">
-              行间距
-            </Label>
-            <Input
-              id="array-gap-y"
-              type="number"
-              min={0}
-              max={20}
-              step={0.5}
-              className="num"
-              value={gapY}
-              onChange={(e) => setGapY(clamp(Number(e.target.value) || 0, 0, 20))}
-            />
-          </div>
-        </div>
-        <Button className="mt-2 w-full" size="sm" onClick={() => onArray(rows, cols, gapX, gapY)}>
-          按 {rows} × {cols} 生成
-        </Button>
-        <p className="mt-1.5 text-[10px] leading-relaxed text-faint">
-          以所选范围为单位重复，越出红线的副本会被跳过。
-        </p>
-      </div>
-
-      <Button variant="danger" size="sm" onClick={onDelete}>
-        删除这 {count} 块
-      </Button>
-    </div>
-  );
-}
+import { ZoneInspector, isBuildable } from './zoning/ZoneInspector.js';
+import { ZoneList } from './zoning/ZoneList.js';
+import { ZoneMultiPanel, type AlignMode } from './zoning/ZoneMultiPanel.js';
+import { ZoneToolbar } from './zoning/ZoneToolbar.js';
 
 export function ZoneEditor({
   zoning,
@@ -377,6 +38,7 @@ export function ZoneEditor({
   siteBoundary?: { x: number; y: number }[];
   siteHoles?: { x: number; y: number }[][];
 }) {
+  const { notify } = useWorkspaceUi();
   const update = useUpdateZoning(projectId);
   const { askConfirm, dialog } = useConfirmDialog();
   const [zones, setZones] = useState<Zone[]>(zoning.zones);
@@ -517,6 +179,24 @@ export function ZoneEditor({
     );
   };
 
+  const distributeSelected = (axis: 'horizontal' | 'vertical') => {
+    if (selectedZones.length < 3) return;
+    const distributed = distributeRects(
+      selectedZones.map((z) => ({ id: z.id, rect: zoneRect(z, zoning.site_w, zoning.site_d) })),
+      axis,
+    );
+    pushHistory();
+    setZones(
+      zones.map((z) => {
+        const next = distributed[z.id];
+        if (!next) return z;
+        const x = clamp(next.x, 0, Math.max(0, zoning.site_w - next.w));
+        const y = clamp(next.y, 0, Math.max(0, zoning.site_d - next.h));
+        return rectToZone(z, { ...next, x, y }, zoning.site_w, zoning.site_d, zoning.site_area);
+      }),
+    );
+  };
+
   const copyArray = (rows: number, cols: number, gapX: number, gapY: number) => {
     if (!selectedZones.length) return;
     const unit = unionRect(selectedZones.map((z) => zoneRect(z, zoning.site_w, zoning.site_d)));
@@ -555,7 +235,11 @@ export function ZoneEditor({
 
   const clipToSite = () => {
     if (!siteBoundary || siteBoundary.length < 3) return;
-    const res = clipZonesToSite(zones as Parameters<typeof clipZonesToSite>[0], siteBoundary, siteHoles ?? []);
+    const res = clipZonesToSite(
+      zones as Parameters<typeof clipZonesToSite>[0],
+      siteBoundary,
+      siteHoles ?? [],
+    );
     if (!res.clippedCount && !res.droppedCount && !res.holeAvoidedCount) {
       setClipNote('所有分区已在场地红线内且未侵入内洞，无需裁剪。');
       return;
@@ -570,156 +254,180 @@ export function ZoneEditor({
 
   const save = () => {
     setClipNote(null);
-    update.mutate({ id: zoning.id, patch: { zones } });
+    update.mutate(
+      { id: zoning.id, patch: { zones } },
+      {
+        onSuccess: () => {
+          notify({ tone: 'ok', title: '分区已保存' });
+        },
+      },
+    );
   };
 
+  const shortcutRef = useRef({
+    undo,
+    redo,
+    save,
+    deleteSelected,
+    dirty,
+    saving: update.isPending,
+    selectedCount,
+  });
+  shortcutRef.current = {
+    undo,
+    redo,
+    save,
+    deleteSelected,
+    dirty,
+    saving: update.isPending,
+    selectedCount,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const cur = shortcutRef.current;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 's') {
+        if (cur.dirty && !cur.saving) {
+          e.preventDefault();
+          cur.save();
+        }
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) cur.redo();
+        else cur.undo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        cur.redo();
+        return;
+      }
+      if (!mod && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace') && cur.selectedCount > 0) {
+        e.preventDefault();
+        void cur.deleteSelected();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
-    <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" size="sm" disabled={!dirty || update.isPending} onClick={save}>
-          {update.isPending ? '保存中…' : '保存分区'}
-        </Button>
-        <Button
-          size="sm"
-          disabled={!dirty || update.isPending}
-          onClick={() => {
-            setClipNote(null);
-            setZones(zoning.zones);
-          }}
-        >
-          还原
-        </Button>
-        <span className="text-[11px] text-muted">
-          {dirty ? '有未保存的改动' : `已保存 · revision ${zoning.revision}`}
-        </span>
-        <span className="flex-1" />
-        <Button size="sm" variant="ghost" disabled={!undoStack.length} onClick={undo}>
-          撤销
-        </Button>
-        <Button size="sm" variant="ghost" disabled={!redoStack.length} onClick={redo}>
-          重做
-        </Button>
-        <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted">
-          <input
-            type="checkbox"
-            checked={snap}
-            onChange={(e) => setSnap(e.target.checked)}
-            className="size-3.5 accent-[var(--color-accent)]"
-          />
-          磁吸 0.5 m
-        </label>
-        {siteBoundary && siteBoundary.length >= 3 ? (
-          <Button size="sm" onClick={clipToSite}>
-            贴合红线裁剪
-          </Button>
-        ) : null}
-        <Button size="sm" onClick={addZone}>
-          新增一块
-        </Button>
-      </div>
-      {clipNote ? (
-        <p className="rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-[11px] text-muted">
-          {clipNote}
-        </p>
-      ) : null}
-
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_286px]">
-        <ZoneCanvas
-          zones={zones}
-          siteW={zoning.site_w}
-          siteD={zoning.site_d}
-          siteArea={zoning.site_area}
-          siteBoundary={siteBoundary}
-          siteHoles={siteHoles}
-          selectedId={selectedIds[0] ?? null}
-          selectedIds={selectedIds}
-          onSelectionChange={setSelectedIds}
-          onChange={setZones}
-          onEditStart={pushHistory}
-          snap={snap}
-        />
-
-        <div className="overflow-hidden rounded-lg border border-line">
-          {selectedCount === 1 && selected ? (
-            <Inspector
-              zone={selected}
-              siteW={zoning.site_w}
-              siteD={zoning.site_d}
-              siteArea={zoning.site_area}
-              kindOptions={kindOptions}
-              onChange={(next) => setZones(zones.map((z) => (z.id === next.id ? next : z)))}
-              onDelete={deleteSelected}
-              onClose={() => setSelectedIds([])}
+    <div className="grid gap-3.5">
+      <SupportingPaneLayout
+        storageKey="zoning-inspector"
+        supportingTitle="分区检查器"
+        enableShortcut
+        primary={
+          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-surface">
+            <ZoneToolbar
+              integrated
+              dirty={dirty}
+              saving={update.isPending}
+              revision={zoning.revision}
+              canUndo={undoStack.length > 0}
+              canRedo={redoStack.length > 0}
+              snap={snap}
+              hasSiteBoundary={Boolean(siteBoundary && siteBoundary.length >= 3)}
+              clipNote={clipNote}
+              onSave={save}
+              onReset={() => {
+                setClipNote(null);
+                setZones(zoning.zones);
+              }}
+              onUndo={undo}
+              onRedo={redo}
+              onSnapChange={setSnap}
+              onClipToSite={clipToSite}
+              onAddZone={addZone}
             />
-          ) : selectedCount > 1 ? (
-            <MultiPanel
-              count={selectedCount}
-              area={Math.round(selectedZones.reduce((sum, z) => sum + z.area, 0) * 10) / 10}
-              onAlign={alignSelected}
-              onArray={copyArray}
-              onDelete={deleteSelected}
-              onClose={() => setSelectedIds([])}
-            />
-          ) : (
-            <div className="grid">
-              <div className="flex items-center justify-between border-b border-line px-3 py-2">
-                <span className="text-[11px] font-medium text-ink">分区清单</span>
-                <span className="num text-[10px] text-faint">{zones.length} 块</span>
-              </div>
-              <div className="max-h-[360px] overflow-auto">
-                {zones.map((z) => (
-                  <ZoneRow
-                    key={z.id}
-                    zone={z}
-                    active={selectedIds.includes(z.id)}
-                    onClick={(e) => {
-                      if (e.shiftKey || e.metaKey || e.ctrlKey) {
-                        setSelectedIds(
-                          selectedIds.includes(z.id)
-                            ? selectedIds.filter((id) => id !== z.id)
-                            : [...selectedIds, z.id],
-                        );
-                      } else {
-                        setSelectedIds([z.id]);
-                      }
-                    }}
-                  />
-                ))}
-                {zones.length === 0 ? (
-                  <p className="px-3 py-6 text-center text-[11px] text-faint">画布上还没有分区</p>
-                ) : null}
-              </div>
+            <div className="min-h-0 flex-1">
+              <ZoneCanvas
+                zones={zones}
+                siteW={zoning.site_w}
+                siteD={zoning.site_d}
+                siteArea={zoning.site_area}
+                siteBoundary={siteBoundary}
+                siteHoles={siteHoles}
+                selectedId={selectedIds[0] ?? null}
+                selectedIds={selectedIds}
+                onSelectionChange={setSelectedIds}
+                onChange={setZones}
+                onEditStart={pushHistory}
+                snap={snap}
+                fillHeight
+                frameless
+              />
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        }
+        supporting={
+          <Pane
+            role="supporting"
+            eyebrow="INSPECTOR"
+            title={
+              selectedCount === 1 && selected
+                ? '分区属性'
+                : selectedCount > 1
+                  ? '批量操作'
+                  : '分区清单'
+            }
+            actions={<span className="num text-[10.5px] text-faint">{zones.length} 块</span>}
+            className="flex h-full min-h-0 flex-col"
+            bodyClassName="flex min-h-0 flex-1 flex-col"
+          >
+            {selectedCount === 1 && selected ? (
+              <ZoneInspector
+                zone={selected}
+                siteW={zoning.site_w}
+                siteD={zoning.site_d}
+                siteArea={zoning.site_area}
+                kindOptions={kindOptions}
+                onChange={(next) => setZones(zones.map((z) => (z.id === next.id ? next : z)))}
+                onDelete={() => void deleteSelected()}
+                onClose={() => setSelectedIds([])}
+              />
+            ) : selectedCount > 1 ? (
+              <ZoneMultiPanel
+                count={selectedCount}
+                area={Math.round(selectedZones.reduce((sum, z) => sum + z.area, 0) * 10) / 10}
+                onAlign={alignSelected}
+                onDistribute={distributeSelected}
+                onArray={copyArray}
+                onDelete={() => void deleteSelected()}
+                onClose={() => setSelectedIds([])}
+              />
+            ) : (
+              <ZoneList zones={zones} selectedIds={selectedIds} onSelect={setSelectedIds} />
+            )}
+          </Pane>
+        }
+      />
 
-      <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] sm:grid-cols-4">
-        <div className="flex items-baseline gap-2">
-          <span className="text-muted">占地合计</span>
-          <span className="num font-medium text-ink">{stats.footprint} ㎡</span>
-        </div>
-        <div className="flex items-baseline gap-2">
-          <span className="text-muted">基地覆盖</span>
-          <span className={`num font-medium ${stats.overlap ? 'text-warning' : 'text-ink'}`}>
-            {stats.coverage}%
-          </span>
-        </div>
-        <div className="flex items-baseline gap-2">
-          <span className="text-muted">体量楼层面积</span>
-          <span className="num font-medium text-ink">{stats.gross} ㎡</span>
-        </div>
-        <div className="flex items-baseline gap-2">
-          <span className="text-muted">近似容积率</span>
-          <span className="num font-medium text-ink">{stats.far}</span>
-        </div>
-      </div>
+      <MetricStrip
+        columns={4}
+        items={[
+          { label: '占地合计', value: `${stats.footprint} ㎡` },
+          {
+            label: '基地覆盖',
+            value: `${stats.coverage}%`,
+            tone: stats.overlap ? 'warning' : 'default',
+          },
+          { label: '体量楼层面积', value: `${stats.gross} ㎡` },
+          { label: '近似容积率', value: stats.far },
+        ]}
+      />
 
       <p className="text-[11px] leading-relaxed text-faint">
-        拖动整块移动，拖四角改尺寸；Shift / ⌘ 点击加选，⌘A
-        全选，多选后可整体拖动、对齐或复制阵列。按住 Alt 临时关闭磁吸，方向键微调 0.5 m（Shift 2
-        m）。 撤销覆盖拖动、键盘移动与增删；数值与文字改动请直接改回。面积按基地面积重算，保存后
-        revision +1，导出 SVG 由后端重画。
+        拖动整块移动，拖四角改尺寸；空白处拖拽框选，Shift / ⌘ 点击加选，⌘A
+        全选，多选后可整体拖动、对齐、等距分布或复制阵列。按住 Alt 临时关闭磁吸，方向键微调 0.5 m（Shift 2
+        m），⌘Z / ⇧⌘Z 撤销重做，⌘S 保存，Delete 删除选中。面积按基地面积重算，保存后 revision +1，导出 SVG 由后端重画。
       </p>
 
       {stats.overlaps.length ? (

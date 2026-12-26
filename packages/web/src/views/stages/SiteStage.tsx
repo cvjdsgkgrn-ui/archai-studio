@@ -1,28 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  boundsOfPoints,
   calibrateLayerByTwoPoints,
   defaultExtent,
   extractTerrainFromVectorLayer,
   fitLayerIntoBounds,
   interpolateElevation,
   isRasterLayer,
-  isVectorLayer,
-  dxfAciToHex,
   parseSpotLevelsCsv,
   polygonArea,
-  polygonPerimeter,
   polygonSelfIntersects,
   summarizeTerrain,
   type SiteLayer,
   type Terrain,
   type XY,
 } from '@archai/core';
+import { SupportingPaneLayout } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
 import { Callout } from '../../components/Callout.js';
-import { Card, CardHead } from '../../components/Card.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
-import { Input, Label } from '../../components/Field.js';
+import { useWorkspaceUi } from '../../components/Notifications.js';
 import { SiteCanvas } from '../../components/SiteCanvas.js';
 import { renderPdfPage } from '../../lib/pdf.js';
 import { projectPath } from '../../lib/router.js';
@@ -36,101 +32,25 @@ import {
   useUpdateSitePdfPage,
   useUploadAttachment,
 } from '../../lib/queries.js';
-
-function num(value: number): string {
-  return String(Math.round(value * 100) / 100);
-}
-
-function format(value: number, digits = 4): string {
-  return String(Math.round(value * 10 ** digits) / 10 ** digits);
-}
-
-const VECTOR_UNIT_LABEL: Record<string, string> = {
-  unitless: '未声明',
-  m: '米',
-  mm: '毫米',
-  cm: '厘米',
-  dm: '分米',
-  km: '千米',
-  inch: '英寸',
-  ft: '英尺',
-  mile: '英里',
-  yard: '码',
-  pt: '磅',
-  pc: '派卡',
-  px: '像素',
-};
-
-function vectorUnitLabel(units: string): string {
-  return VECTOR_UNIT_LABEL[units] ?? units;
-}
-
-function vectorLayerSummary(layer: SiteLayer): string {
-  const count = layer.entityCount || layer.vectors.length;
-  const unit = layer.vectorSource ? vectorUnitLabel(layer.vectorSource.units) : '未知单位';
-  return `${layer.kind} · ${unit} · ${count} 实体`;
-}
-
-function pdfPageSummary(layer: SiteLayer): string {
-  return `pdf · 第 ${layer.page}/${layer.pageCount} 页 · ${layer.width}×${layer.height}px · ${
-    layer.calibration ? '已配准' : '未配准'
-  }`;
-}
-
-function attachmentFileUrl(id: number): string {
-  return `/api/v1/attachments/${id}/file`;
-}
-
-async function readAttachmentFile(id: number, name: string): Promise<File> {
-  const response = await fetch(attachmentFileUrl(id));
-  if (!response.ok) throw new Error(`原 PDF 读取失败（HTTP ${response.status}）`);
-  const blob = await response.blob();
-  return new File([blob], name, { type: 'application/pdf' });
-}
-
-/** 读取图片真实像素尺寸；上传前拿不到尺寸就没法给图层算初始比例。 */
-async function readImageSize(file: File): Promise<{ width: number; height: number }> {
-  const url = URL.createObjectURL(file);
-  try {
-    const image = new Image();
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error('图片无法解码，换一张 PNG / JPG / WebP 试试'));
-      image.src = url;
-    });
-    if (!image.naturalWidth || !image.naturalHeight) throw new Error('图片尺寸为 0');
-    return { width: image.naturalWidth, height: image.naturalHeight };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-function newLayerId(): string {
-  const suffix =
-    typeof crypto !== 'undefined' && 'randomUUID' in crypto
-      ? crypto.randomUUID().slice(0, 8)
-      : Math.random().toString(36).slice(2, 10);
-  return `base-${Date.now().toString(36)}-${suffix}`;
-}
-
-function layerBounds(draft: XY[]) {
-  return (
-    boundsOfPoints(draft) ?? {
-      minX: 0,
-      minY: 0,
-      maxX: 80,
-      maxY: 60,
-      width: 80,
-      height: 60,
-    }
-  );
-}
+import { SiteAttributesCard } from './site/SiteAttributesCard.js';
+import { SiteLayersCard } from './site/SiteLayersCard.js';
+import { SiteTerrainCard } from './site/SiteTerrainCard.js';
+import { SiteVertexCard } from './site/SiteVertexCard.js';
+import {
+  downloadSiteSvg,
+  layerBounds,
+  newLayerId,
+  num,
+  readAttachmentFile,
+  readImageSize,
+} from './site/site-helpers.js';
 
 /**
  * 场地工作台：项目级模型，无限视口只是观察方式，场地本身没有画布边界。
  * 所有持久化数值以后端为准；画布上的面积/周长只是拖点时的实时预览。
  */
 export function SiteStage({ projectId }: { projectId: number }) {
+  const { notify } = useWorkspaceUi();
   const site = useSite(projectId);
   const update = useUpdateSite(projectId);
   const upload = useUploadAttachment(projectId);
@@ -158,11 +78,9 @@ export function SiteStage({ projectId }: { projectId: number }) {
   const [dirty, setDirty] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [fitRequest, setFitRequest] = useState(0);
-  const [undoStack, setUndoStack] = useState<XY[][]>([]);
+  const [undoStack, setUndoStack] = useState<Array<{ boundary: XY[]; holes: XY[][] }>>([]);
+  const [redoStack, setRedoStack] = useState<Array<{ boundary: XY[]; holes: XY[][] }>>([]);
   const [holes, setHoles] = useState<XY[][]>(() => site.data?.holes ?? []);
-  const [renamingLayer, setRenamingLayer] = useState<string | null>(null);
-  const [renamingName, setRenamingName] = useState('');
-  const renameCancelled = useRef(false);
   const loadedRevision = useRef<number | null>(null);
   const layerAssets = useSiteLayerAssets(projectId, layers);
   const renderLayers = useMemo(
@@ -200,6 +118,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setDirty(false);
     setSelected(null);
     setUndoStack([]);
+    setRedoStack([]);
   }, [site.data]);
 
   // 服务端 holes 换了引用（首次载入 / 保存后重新拉取）才同步，避免覆盖本地正在编辑的洞。
@@ -209,8 +128,22 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setHoles((current) => (current === savedHoles ? current : savedHoles));
   }, [savedHoles]);
 
+  const computeGeometryDirty = (boundary: XY[], nextHoles: XY[][]) => {
+    const savedBoundary = site.data?.boundary ?? [];
+    const persistedHoles = site.data?.holes ?? [];
+    return (
+      JSON.stringify(boundary) !== JSON.stringify(savedBoundary) ||
+      JSON.stringify(nextHoles) !== JSON.stringify(persistedHoles) ||
+      name !== (site.data?.name ?? '') ||
+      JSON.stringify(layers) !== JSON.stringify(site.data?.layers ?? []) ||
+      northAngle !== (site.data?.north_angle ?? 0) ||
+      JSON.stringify(terrain) !== JSON.stringify(site.data?.terrain ?? null)
+    );
+  };
+
   const beginEdit = () => {
-    setUndoStack((stack) => [...stack.slice(-29), draft]);
+    setUndoStack((stack) => [...stack.slice(-29), { boundary: draft, holes }]);
+    setRedoStack([]);
   };
 
   const commit = (next: XY[]) => {
@@ -228,15 +161,22 @@ export function SiteStage({ projectId }: { projectId: number }) {
     const previous = undoStack[undoStack.length - 1];
     if (!previous) return;
     setUndoStack((stack) => stack.slice(0, -1));
-    setDraft(previous);
+    setRedoStack((stack) => [...stack.slice(-29), { boundary: draft, holes }]);
+    setDraft(previous.boundary);
+    setHoles(previous.holes);
     setSelected(null);
-    const savedBoundary = site.data?.boundary ?? [];
-    setDirty(
-      JSON.stringify(previous) !== JSON.stringify(savedBoundary) ||
-        name !== (site.data?.name ?? '') ||
-        JSON.stringify(layers) !== JSON.stringify(site.data?.layers ?? []) ||
-        northAngle !== (site.data?.north_angle ?? 0),
-    );
+    setDirty(computeGeometryDirty(previous.boundary, previous.holes));
+  };
+
+  const redo = () => {
+    const next = redoStack[redoStack.length - 1];
+    if (!next) return;
+    setRedoStack((stack) => stack.slice(0, -1));
+    setUndoStack((stack) => [...stack.slice(-29), { boundary: draft, holes }]);
+    setDraft(next.boundary);
+    setHoles(next.holes);
+    setSelected(null);
+    setDirty(computeGeometryDirty(next.boundary, next.holes));
   };
 
   const removeSelected = () => {
@@ -249,6 +189,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
 
   /** 在边界包围盒中心挖一个 4×4 m 的矩形洞，4 个点按多边形顺序排列。 */
   const addHole = () => {
+    beginEdit();
     const bounds = layerBounds(draft);
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerY = (bounds.minY + bounds.maxY) / 2;
@@ -259,45 +200,94 @@ export function SiteStage({ projectId }: { projectId: number }) {
       { x: centerX + half, y: centerY + half },
       { x: centerX - half, y: centerY + half },
     ];
-    setHoles((current) => [...current, hole]);
+    const nextHoles = [...holes, hole];
+    setHoles(nextHoles);
+    setDirty(computeGeometryDirty(draft, nextHoles));
   };
 
   const clearHoles = () => {
+    if (!holes.length) return;
+    beginEdit();
     setHoles([]);
+    setDirty(computeGeometryDirty(draft, []));
   };
 
   const selfIntersects = draft.length >= 3 && polygonSelfIntersects(draft);
   const holesDirty = JSON.stringify(holes) !== JSON.stringify(site.data?.holes ?? []);
+  const uploadBusy =
+    upload.isPending ||
+    importDxf.isPending ||
+    importSvg.isPending ||
+    importPdf.isPending ||
+    updatePdfPage.isPending ||
+    Boolean(pdfBusy);
   const canSave =
     (dirty || holesDirty) &&
     !selfIntersects &&
     draft.length >= 3 &&
     !update.isPending &&
-    !upload.isPending &&
-    !importDxf.isPending &&
-    !importSvg.isPending &&
-    !importPdf.isPending &&
-    !updatePdfPage.isPending &&
-    !pdfBusy;
+    !uploadBusy;
+
+  const save = () => {
+    if (!canSave) return;
+    update.mutate(
+      {
+        boundary: draft,
+        holes,
+        name: name.trim(),
+        north_angle: northAngle,
+        layers,
+        terrain,
+      },
+      {
+        onSuccess: () => {
+          setDirty(false);
+          setSelected(null);
+          setUndoStack([]);
+          setRedoStack([]);
+          setCalibrationLayerId(null);
+          setCalibrationPoints([]);
+          notify({ tone: 'ok', title: '场地已保存' });
+        },
+      },
+    );
+  };
 
   const undoRef = useRef(undo);
   undoRef.current = undo;
+  const redoRef = useRef(redo);
+  redoRef.current = redo;
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+
+      if (key === 's') {
+        event.preventDefault();
+        saveRef.current();
+        return;
+      }
+
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
         return;
       }
-      event.preventDefault();
-      undoRef.current();
+
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        undoRef.current();
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault();
+        redoRef.current();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-
-  const selectedPoint = selected !== null ? draft[selected] : null;
 
   const terrainStats = useMemo(() => summarizeTerrain(terrain), [terrain]);
   const cursorElevation = useMemo(
@@ -399,162 +389,15 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setDirty(true);
   };
 
-  const save = () => {
-    update.mutate(
-      {
-        boundary: draft,
-        holes,
-        name: name.trim(),
-        north_angle: northAngle,
-        layers,
-        terrain,
-      },
-      {
-        onSuccess: () => {
-          setDirty(false);
-          setSelected(null);
-          setUndoStack([]);
-          setCalibrationLayerId(null);
-          setCalibrationPoints([]);
-        },
-      },
-    );
-  };
-
-  // 纯前端导出：世界坐标 Y 向上，SVG Y 向下，用 translate(0, minY+maxY) scale(1,-1) 翻转，
-  // 这样 viewBox 仍保持世界坐标，形状上下不翻；文字不进 flip 组，按翻转后的 Y 单独定位。
-  const exportSvg = () => {
-    if (draft.length < 3) return;
-    const bounds = layerBounds(draft);
-    const pad = 10;
-    const width = bounds.width + pad * 2;
-    const height = bounds.height + pad * 2;
-    const points = draft.map((point) => `${format(point.x)} ${format(point.y)}`).join(' ');
-    const ringPoints = (ring: XY[]) =>
-      ring.map((point) => `${format(point.x)} ${format(point.y)}`).join(' ');
-    const flip = `translate(0,${format(bounds.minY + bounds.maxY)}) scale(1,-1)`;
-    // 世界 Y 翻到 SVG 后的屏幕 Y（文字不进 flip 组，直接用这个值落位）。
-    const screenY = (worldY: number) => bounds.minY + bounds.maxY - worldY;
-
-    // 10 m 网格：从包围盒左下角起铺满边界范围，竖横线都套同一个 flip。
-    const grid: string[] = [];
-    const cols = Math.floor((bounds.maxX - bounds.minX) / 10);
-    const rows = Math.floor((bounds.maxY - bounds.minY) / 10);
-    for (let i = 0; i <= cols; i += 1) {
-      const x = bounds.minX + i * 10;
-      grid.push(
-        `<line x1="${format(x)}" y1="${format(bounds.minY)}" x2="${format(x)}" y2="${format(
-          bounds.maxY,
-        )}" />`,
-      );
-    }
-    for (let j = 0; j <= rows; j += 1) {
-      const y = bounds.minY + j * 10;
-      grid.push(
-        `<line x1="${format(bounds.minX)}" y1="${format(y)}" x2="${format(
-          bounds.maxX,
-        )}" y2="${format(y)}" />`,
-      );
-    }
-
-    // 内洞：和边界同一套 flip，细一号的描边。
-    const holesSvg = holes
-      .filter((ring) => ring.length >= 3)
-      .map(
-        (ring) =>
-          `<polygon points="${ringPoints(ring)}" transform="${flip}" fill="none" stroke="#111" stroke-width="0.25" />`,
-      )
-      .join('');
-
-    // 比例尺：世界坐标左下角内缩 10 m 起画 20 m，米制下 20 单位就是 20 m。
-    const barX = bounds.minX + 10;
-    const barY = bounds.minY + 10;
-    const scaleBar =
-      `<g transform="${flip}" stroke="#111" stroke-width="0.3">` +
-      `<line x1="${format(barX)}" y1="${format(barY)}" x2="${format(barX + 20)}" y2="${format(
-        barY,
-      )}" />` +
-      `<line x1="${format(barX)}" y1="${format(barY - 2)}" x2="${format(barX)}" y2="${format(
-        barY + 2,
-      )}" />` +
-      `<line x1="${format(barX + 20)}" y1="${format(barY - 2)}" x2="${format(
-        barX + 20,
-      )}" y2="${format(barY + 2)}" />` +
-      `</g>` +
-      `<text x="${format(barX + 10)}" y="${format(
-        screenY(barY) + 5,
-      )}" text-anchor="middle" font-family="sans-serif" font-size="4" fill="#111">20 m</text>`;
-
-    // 指北针：右上角内缩 12 m，箭头整组套 flip（翻转后 rotate 视觉上顺时针为正）。
-    const northX = bounds.maxX - 12;
-    const northY = bounds.maxY - 12;
-    const northRad = (northAngle * Math.PI) / 180;
-    const northLabelX = northX + 12 * Math.sin(northRad);
-    const northLabelY = screenY(northY + 12 * Math.cos(northRad));
-    const northArrow =
-      `<g transform="${flip}"><g transform="rotate(${format(-northAngle)} ${format(
-        northX,
-      )} ${format(northY)})">` +
-      `<line x1="${format(northX)}" y1="${format(northY - 2)}" x2="${format(
-        northX,
-      )}" y2="${format(northY + 6)}" stroke="#111" stroke-width="0.3" />` +
-      `<polygon points="${format(northX)} ${format(northY + 9)} ${format(
-        northX - 1.5,
-      )} ${format(northY + 5)} ${format(northX + 1.5)} ${format(northY + 5)}" fill="#111" />` +
-      `</g></g>` +
-      `<text x="${format(northLabelX)}" y="${format(
-        northLabelY,
-      )}" text-anchor="middle" font-family="sans-serif" font-size="4" fill="#111">N</text>`;
-
-    const svg =
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${format(bounds.minX - pad)} ${format(
-        bounds.minY - pad,
-      )} ${format(width)} ${format(height)}">` +
-      `<g transform="${flip}" stroke="#ddd" stroke-width="0.15">${grid.join('')}</g>` +
-      holesSvg +
-      `<polygon points="${points}" transform="${flip}" fill="none" stroke="#111" stroke-width="0.4" />` +
-      scaleBar +
-      northArrow +
-      `</svg>`;
-    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `site-${projectId}.svg`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
-  };
-
   const updateLayer = (id: string, patch: Partial<SiteLayer>) => {
     setLayers((current) => current.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)));
     setDirty(true);
   };
 
-  const startRenameLayer = (layer: SiteLayer) => {
-    renameCancelled.current = false;
-    setRenamingLayer(layer.id);
-    setRenamingName(layer.name ?? '');
-  };
-
-  /** 提交行内改名：回车或失焦触发；Esc 走 renameCancelled 直接退出，不落库。 */
-  const commitRenameLayer = (layer: SiteLayer) => {
-    if (renameCancelled.current) {
-      renameCancelled.current = false;
-      setRenamingLayer(null);
-      return;
-    }
-    const nextName = renamingName.trim();
-    setRenamingLayer(null);
-    if (!nextName || nextName === (layer.name ?? '')) return;
-    updateLayer(layer.id, { name: nextName });
-  };
-
-  const toggleVectorLayer = (layer: SiteLayer, name: string, visible: boolean) => {
+  const toggleVectorLayer = (layer: SiteLayer, layerName: string, visible: boolean) => {
     updateLayer(layer.id, {
       vectorLayers: layer.vectorLayers.map((item) =>
-        item.name === name ? { ...item, visible } : item,
+        item.name === layerName ? { ...item, visible } : item,
       ),
     });
   };
@@ -691,18 +534,17 @@ export function SiteStage({ projectId }: { projectId: number }) {
       return;
     }
     const page = Math.min(Math.max(1, Math.trunc(targetPage)), layer.pageCount);
-    if (page === layer.page && layer.renderAttachmentId) {
-      // 同页也允许重渲染：文件可能被替换，或第一次渲染边缘被裁掉。
-    }
     setLayerError(null);
     setPdfBusy(`正在渲染第 ${page} 页…`);
     try {
       const original = await readAttachmentFile(layer.attachmentId, layer.name || 'drawing.pdf');
       const rendered = await renderPdfPage(original, page);
       const renderAttachment = await upload.mutateAsync(
-        new File([rendered.blob], `${(layer.name || 'drawing').replace(/\.pdf$/i, '')}-p${rendered.page}.png`, {
-          type: 'image/png',
-        }),
+        new File(
+          [rendered.blob],
+          `${(layer.name || 'drawing').replace(/\.pdf$/i, '')}-p${rendered.page}.png`,
+          { type: 'image/png' },
+        ),
       );
       const updated = await updatePdfPage.mutateAsync({
         layerId: layer.id,
@@ -808,7 +650,6 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setLayerError(null);
   };
 
-
   if (site.error) return <ErrorNote error={site.error} />;
   if (site.isLoading || !site.data)
     return <div className="text-[12px] text-muted">读取场地模型…</div>;
@@ -816,894 +657,231 @@ export function SiteStage({ projectId }: { projectId: number }) {
   // 显式图框优先；没保存过就按当前边界实时外扩，拖动时虚线跟着走。
   const extent = site.data.extent ?? defaultExtent(draft);
   const extentArea = polygonArea(extent);
+  const uploadBusyLabel = pdfBusy
+    ? pdfBusy
+    : importDxf.isPending
+      ? '解析 DXF…'
+      : importSvg.isPending
+        ? '解析 SVG…'
+        : importPdf.isPending
+          ? '登记 PDF…'
+          : upload.isPending
+            ? '上传中…'
+            : null;
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_268px]">
-      <div className="min-w-0">
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          <Button size="sm" onClick={() => setFitRequest((value) => value + 1)}>
-            适配视图
-          </Button>
-          <Button size="sm" onClick={undo} disabled={!undoStack.length}>
-            撤销
-          </Button>
-          <Button
-            size="sm"
-            onClick={removeSelected}
-            disabled={selected === null || draft.length <= 3}
-          >
-            删除顶点
-          </Button>
-          <Button size="sm" onClick={addHole}>
-            加内洞
-          </Button>
-          <Button size="sm" variant="ghost" onClick={clearHoles}>
-            清洞
-          </Button>
-          <Button size="sm" onClick={exportSvg}>
-            导出 SVG
-          </Button>
-          <span className="ml-1 text-[11px] text-muted">
-            拖空白平移 · 滚轮缩放 · 拖点改边界 · 双击边线插点 · Delete 删点 · ⌘/Ctrl+Z 撤销
-          </span>          <span className="flex-1" />
-          {dirty || holesDirty ? (
-            <span className="text-[11px] font-medium text-warning">未保存</span>
-          ) : (
-            <a href={projectPath(projectId, 'brief')} className="text-xs text-ink hover:text-accent-strong">
-              下一步：任务书 →
-            </a>
-          )}
-          <Button size="sm" variant="primary" onClick={save} disabled={!canSave}>
-            {update.isPending ? '保存中…' : '保存场地'}
-          </Button>
-        </div>
-
-        {selfIntersects ? (
-          <div className="mb-2">
-            <Callout tone="error" title="边界自交">
-              当前多边形有交叉边，后端会拒绝保存。拖开交叉的顶点，或撤销后重画。
-            </Callout>
-          </div>
-        ) : null}
-        {update.error ? (
-          <div className="mb-2">
-            <ErrorNote error={update.error} />
-          </div>
-        ) : null}
-
-        <div className="overflow-hidden rounded-[13px] border border-line bg-surface shadow-card">
-          <div className="h-[62vh] min-h-[380px]">
-            <SiteCanvas
-              boundary={draft}
-              holes={holes}
-              extent={site.data.extent}
-              layers={renderLayers}
-              terrain={terrain}
-              showTerrain={showTerrain}
-              spotPickMode={spotPickMode}
-              activeLayerId={activeLayerId}
-              calibration={
-                calibrationLayerId
-                  ? { layerId: calibrationLayerId, points: calibrationPoints }
-                  : null
-              }
-              northAngle={northAngle}
-              fitRequest={fitRequest}
-              selectedIndex={selected}
-              readOnly={update.isPending}
-              onSelect={setSelected}
-              onBeforeEdit={beginEdit}
-              onChange={commit}
-              onCursor={setCursor}
-              onAddSpotLevel={addSpotLevelAt}
-              onCalibrationPoint={(point) =>
-                setCalibrationPoints((current) =>
-                  current.length >= 2 ? [point] : [...current, point],
-                )
-              }
-            />
-          </div>
-        </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed text-faint">
-          <span>
-            画布上的面积/周长是拖点时的实时预览，落库口径以后端为准。场地没有固定画布尺寸；虚线只是当前出图范围，可随边界自动外扩。
-          </span>
-          {cursor ? (
-            <span className="num shrink-0 text-muted">
-              X {num(cursor.x)} m · Y {num(cursor.y)} m
-              {cursorElevation !== null ? ` · Z ≈ ${num(cursorElevation)} m` : ''}
-            </span>
+    <SupportingPaneLayout
+      storageKey="site-inspector"
+      supportingTitle="场地检查器"
+      enableShortcut
+      className="flex flex-col lg:h-[calc(100dvh-11.5rem)] lg:min-h-[540px]"
+      primary={
+        <div className="flex min-h-0 min-w-0 flex-col gap-2">
+          {selfIntersects ? (
+            <div className="shrink-0">
+              <Callout tone="error" title="边界自交">
+                当前多边形有交叉边，后端会拒绝保存。拖开交叉的顶点，或撤销后重画。
+              </Callout>
+            </div>
           ) : null}
-        </div>
-      </div>
+          {update.error ? (
+            <div className="shrink-0">
+              <ErrorNote error={update.error} />
+            </div>
+          ) : null}
 
-      <div className="grid content-start gap-3">
-        <Card>
-          <CardHead title="场地属性" note={`修订 ${site.data.revision}`} />
-          <div className="grid gap-3">
-            <div>
-              <Label htmlFor="site-name">名称</Label>
-              <Input
-                id="site-name"
-                value={name}
-                placeholder="例如：南侧临街不规则地块"
-                disabled={update.isPending}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setDirty(true);
-                }}
-              />
-            </div>
-            <div>
-              <Label htmlFor="site-north" hint="0° 北向上，顺时针为正">
-                北向角（°）
-              </Label>
-              <Input
-                id="site-north"
-                type="number"
-                aria-label="北向角（度）"
-                min="0"
-                max="360"
-                step="1"
-                value={northAngle}
-                disabled={update.isPending}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  if (!Number.isFinite(value)) return;
-                  setNorthAngle(((value % 360) + 360) % 360);
-                  setDirty(true);
-                }}
-              />
-            </div>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11.5px]">
-              <dt className="text-muted">顶点</dt>
-              <dd className="num text-right font-medium">{draft.length}</dd>
-              <dt className="text-muted">面积（预览）</dt>
-              <dd className="num text-right font-medium">{num(polygonArea(draft))} ㎡</dd>
-              <dt className="text-muted">周长（预览）</dt>
-              <dd className="num text-right font-medium">{num(polygonPerimeter(draft))} m</dd>
-              <dt className="text-muted">内洞</dt>
-              <dd className="num text-right font-medium">{holes.length}</dd>
-              {holes.length > 0 ? (
-                <div className="col-span-2 mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] text-muted">
-                  {holes.map((ring, i) => {
-                    const xs = ring.map((p) => p.x);
-                    const ys = ring.map((p) => p.y);
-                    const w = Math.max(...xs) - Math.min(...xs);
-                    const h = Math.max(...ys) - Math.min(...ys);
-                    return (
-                      <span key={i} className="num">
-                        洞{i + 1} · {ring.length} 点 · {num(w)}×{num(h)} m
-                      </span>
-                    );
-                  })}
-                </div>
-              ) : null}
-              <dt className="text-muted">底图图层</dt>
-              <dd className="num text-right font-medium">
-                {layers.filter((layer) => layer.visible).length}
-              </dd>
-              <dt className="text-muted">地形要素</dt>
-              <dd className="num text-right font-medium">
-                {terrain ? terrain.spotLevels.length + terrain.contours.length : 0}
-              </dd>
-              <dt className="text-muted">出图范围</dt>
-              <dd className="num text-right font-medium">
-                {site.data.extent ? `${num(extentArea)} ㎡` : `自动 ${num(extentArea)} ㎡`}
-              </dd>
-            </dl>
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-h-[440px] flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-surface-2/60 px-3 py-2">
+              <Button size="sm" onClick={() => setFitRequest((value) => value + 1)}>
+                适配视图
+              </Button>
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
+              <Button size="sm" variant="ghost" onClick={undo} disabled={!undoStack.length}>
+                撤销
+              </Button>
+              <Button size="sm" variant="ghost" onClick={redo} disabled={!redoStack.length}>
+                重做
+              </Button>
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
               <Button
                 size="sm"
-                className="h-7"
-                disabled={update.isPending}
-                onClick={() => update.mutate({ extent: draft })}
+                onClick={removeSelected}
+                disabled={selected === null || draft.length <= 3}
               >
-                以当前边界为图框
+                删除顶点
               </Button>
-              {site.data.extent ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7"
-                  disabled={update.isPending}
-                  onClick={() => update.mutate({ extent: null })}
+              <Button size="sm" onClick={addHole}>
+                加内洞
+              </Button>
+              <Button size="sm" variant="ghost" onClick={clearHoles} disabled={!holes.length}>
+                清洞
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => downloadSiteSvg({ projectId, draft, holes, northAngle })}
+              >
+                导出 SVG
+              </Button>
+              <span className="flex-1" />
+              {dirty || holesDirty ? (
+                <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10.5px] font-medium text-warning">
+                  未保存
+                </span>
+              ) : (
+                <a
+                  href={projectPath(projectId, 'brief')}
+                  className="text-[11.5px] text-muted transition-colors hover:text-accent-strong"
                 >
-                  恢复自动外扩
-                </Button>
-              ) : null}
+                  下一步：任务书 →
+                </a>
+              )}
+              <Button size="sm" variant="primary" onClick={save} disabled={!canSave}>
+                {update.isPending ? '保存中…' : '保存场地'}
+              </Button>
             </div>
-            <details className="mt-2 rounded-[9px] border border-line bg-surface-2 px-2.5 py-2">
-              <summary className="cursor-pointer select-none text-[11.5px] font-medium text-muted">
-                顶点坐标（{draft.length}）
-              </summary>
-              <ol className="mt-1.5 grid gap-y-0.5 pl-4 text-[11px] text-muted">
-                {draft.map((point, index) => {
-                  const next = draft[(index + 1) % draft.length]!;
-                  const edge = Math.hypot(next.x - point.x, next.y - point.y);
-                  return (
-                    <li key={index} className="num list-decimal">
-                      P{index + 1} ({num(point.x)}, {num(point.y)}) · 边长 {num(edge)} m
-                    </li>
-                  );
-                })}
-              </ol>
-            </details>
-          </div>
-        </Card>
 
-        <Card>
-          <CardHead title="底图与配准" note={`${layers.length} 图层`} />
-          <div className="grid gap-2">
-            <label
-              className={`flex cursor-pointer items-center justify-center rounded-[9px] border border-dashed border-line-strong bg-surface-2 px-2.5 py-2 text-[11.5px] font-medium text-muted transition-colors hover:bg-surface ${
-                upload.isPending ||
-                importDxf.isPending ||
-                importSvg.isPending ||
-                importPdf.isPending ||
-                updatePdfPage.isPending ||
-                pdfBusy ||
-                update.isPending
-                  ? 'pointer-events-none opacity-55'
-                  : ''
-              }`}
-            >
-              {pdfBusy
-                ? pdfBusy
-                : importDxf.isPending
-                  ? '解析 DXF…'
-                  : importSvg.isPending
-                    ? '解析 SVG…'
-                    : importPdf.isPending
-                      ? '登记 PDF…'
-                      : upload.isPending
-                        ? '上传中…'
-                        : '导入底图 PNG / JPG / WebP / DXF / SVG / PDF'}
-              <input
-                type="file"
-                aria-label="导入底图文件"
-                accept="image/png,image/jpeg,image/webp,.dxf,application/dxf,application/octet-stream,.svg,image/svg+xml,.pdf,application/pdf"
-                className="sr-only"
-                disabled={
-                  upload.isPending ||
-                  importDxf.isPending ||
-                  importSvg.isPending ||
-                  importPdf.isPending ||
-                  updatePdfPage.isPending ||
-                  Boolean(pdfBusy) ||
-                  update.isPending
+            <div className="min-h-0 flex-1">
+              <SiteCanvas
+                boundary={draft}
+                holes={holes}
+                extent={site.data.extent}
+                layers={renderLayers}
+                terrain={terrain}
+                showTerrain={showTerrain}
+                spotPickMode={spotPickMode}
+                activeLayerId={activeLayerId}
+                calibration={
+                  calibrationLayerId
+                    ? { layerId: calibrationLayerId, points: calibrationPoints }
+                    : null
                 }
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  if (file) void importLayer(file);
-                }}
+                northAngle={northAngle}
+                fitRequest={fitRequest}
+                selectedIndex={selected}
+                readOnly={update.isPending}
+                onSelect={setSelected}
+                onBeforeEdit={beginEdit}
+                onChange={commit}
+                onCursor={setCursor}
+                onAddSpotLevel={addSpotLevelAt}
+                onCalibrationPoint={(point) =>
+                  setCalibrationPoints((current) =>
+                    current.length >= 2 ? [point] : [...current, point],
+                  )
+                }
               />
-            </label>
-            <p className="text-[10.5px] leading-relaxed text-faint">
-              PNG/JPG/WebP 可两点配准；PDF 会按目标页在本地渲染成图片，切页后旧配准清空；DXF/SVG
-              按矢量图层提取路径与几何，不展开 INSERT 图块，也不把乱线自动当成墙或等高线。
-            </p>
+            </div>
 
-            {layers.length === 0 ? (
-              <p className="rounded-[8px] bg-surface-2 px-2 py-3 text-[11px] leading-relaxed text-muted">
-                还没有底图。先导入一张总平面或地形图；栅格图解锁后做两点配准，DXF / SVG 直接按矢量图层显示。
-              </p>
-            ) : (
-              layers
-                .slice()
-                .sort((a, b) => a.zIndex - b.zIndex)
-                .map((layer) => {
-                  const active = layer.id === activeLayerId;
-                  const calibrating = layer.id === calibrationLayerId;
-                  return (
-                    <div
-                      key={layer.id}
-                      className={`rounded-[9px] border p-2 ${
-                        active ? 'border-accent bg-accent-soft/30' : 'border-line bg-surface-2/60'
-                      }`}
-                    >
-                      <div className="flex w-full items-start justify-between gap-2">
-                        {renamingLayer === layer.id ? (
-                          <input
-                            autoFocus
-                            className="min-w-0 flex-1 rounded-[6px] border border-line bg-surface px-1.5 py-1 text-[11.5px] font-semibold text-ink outline-none focus:border-accent"
-                            value={renamingName}
-                            onChange={(event) => setRenamingName(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
-                                event.preventDefault();
-                                commitRenameLayer(layer);
-                              } else if (event.key === 'Escape') {
-                                event.preventDefault();
-                                renameCancelled.current = true;
-                                setRenamingLayer(null);
-                              }
-                            }}
-                            onBlur={() => commitRenameLayer(layer)}
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            className="flex min-w-0 flex-1 items-start justify-between gap-2 text-left"
-                            onClick={() => {
-                              if (calibrationLayerId && calibrationLayerId !== layer.id) {
-                                cancelCalibration();
-                              }
-                              setActiveLayerId(layer.id);
-                              setLayerError(null);
-                            }}
-                          >
-                            <span className="min-w-0">
-                              <span className="block truncate text-[11.5px] font-semibold text-ink">
-                                {layer.name || '未命名底图'}
-                              </span>
-                              <span className="mt-0.5 block text-[10px] text-faint">
-                                {isVectorLayer(layer)
-                                  ? vectorLayerSummary(layer)
-                                  : layer.kind === 'pdf'
-                                    ? pdfPageSummary(layer)
-                                    : `${layer.kind} · ${layer.width}×${layer.height}px · ${
-                                        layer.calibration ? '已配准' : '未配准'
-                                      }`}
-                              </span>
-                              {isVectorLayer(layer) && layer.assetId ? (
-                                <span className="mt-0.5 block text-[10px] text-faint">
-                                  {!layer.visible
-                                    ? '隐藏时不加载几何'
-                                    : layerAssets.errors.get(layer.id)
-                                      ? `资产读取失败：${layerAssets.errors.get(layer.id)!.message}`
-                                      : layerAssets.loading.has(layer.id)
-                                        ? '加载几何…'
-                                        : '几何已加载'}
-                                </span>
-                              ) : null}
-                            </span>
-                          </button>
-                        )}
-                        <span className="flex shrink-0 flex-col items-end gap-1">
-                          <span className="text-[10px] text-muted">
-                            {layer.visible ? '显示' : '隐藏'}
-                          </span>
-                          {renamingLayer === layer.id ? null : (
-                            <button
-                              type="button"
-                              className="rounded-[5px] border border-line px-1.5 py-0.5 text-[10px] text-muted hover:border-accent hover:text-ink"
-                              onClick={() => startRenameLayer(layer)}
-                            >
-                              改名
-                            </button>
-                          )}
-                        </span>
-                      </div>
-
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[10.5px] text-muted">
-                        <label className="flex items-center gap-1">
-                          <input
-                            type="checkbox"
-                            checked={layer.visible}
-                            onChange={(event) =>
-                              updateLayer(layer.id, { visible: event.target.checked })
-                            }
-                          />
-                          显示
-                        </label>
-                        {layer.kind === 'raster' || layer.kind === 'pdf' ? (
-                          <label className="flex items-center gap-1">
-                            <input
-                              type="checkbox"
-                              checked={!layer.locked}
-                              onChange={(event) =>
-                                updateLayer(layer.id, { locked: !event.target.checked })
-                              }
-                            />
-                            解锁
-                          </label>
-                        ) : null}
-                        <span className="flex-1" />
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          className="h-7"
-                          onClick={() => removeLayer(layer.id)}
-                        >
-                          删除
-                        </Button>
-                      </div>
-
-                      {active ? (
-                        <div className="mt-2 grid gap-2 border-t border-line pt-2">
-                          <label className="grid grid-cols-[48px_1fr_32px] items-center gap-1 text-[10.5px] text-muted">
-                            <span>不透明度</span>
-                            <input
-                              type="range"
-                              min="0.1"
-                              max="1"
-                              step="0.05"
-                              value={layer.opacity}
-                              className="accent-accent"
-                              onChange={(event) =>
-                                updateLayer(layer.id, { opacity: Number(event.target.value) })
-                              }
-                            />
-                            <span className="num text-right">
-                              {Math.round(layer.opacity * 100)}%
-                            </span>
-                          </label>
-
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <Label htmlFor={`tx-${layer.id}`}>原点 X（m）</Label>
-                              <Input
-                                id={`tx-${layer.id}`}
-                                type="number"
-                                step="0.1"
-                                value={format(layer.transform.tx)}
-                                onChange={(event) => {
-                                  const value = Number(event.target.value);
-                                  if (!Number.isFinite(value)) return;
-                                  updateLayer(layer.id, {
-                                    transform: { ...layer.transform, tx: value },
-                                  });
-                                }}
-                              />
-                            </div>
-                            <div>
-                              <Label htmlFor={`ty-${layer.id}`}>原点 Y（m）</Label>
-                              <Input
-                                id={`ty-${layer.id}`}
-                                type="number"
-                                step="0.1"
-                                value={format(layer.transform.ty)}
-                                onChange={(event) => {
-                                  const value = Number(event.target.value);
-                                  if (!Number.isFinite(value)) return;
-                                  updateLayer(layer.id, {
-                                    transform: { ...layer.transform, ty: value },
-                                  });
-                                }}
-                              />
-                            </div>
-                          </div>
-                          {layer.kind === 'pdf' ? (
-                            <div className="grid gap-1.5 rounded-[8px] border border-line bg-surface p-2">
-                              <div className="flex items-center gap-1.5 text-[10.5px] text-muted">
-                                <span className="shrink-0">页</span>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-6 px-1.5"
-                                  disabled={layer.page <= 1 || Boolean(pdfBusy)}
-                                  onClick={() => void changePdfPage(layer, layer.page - 1)}
-                                >
-                                  上一页
-                                </Button>
-                                <Input
-                                  key={`${layer.id}-${layer.page}`}
-                                  type="number"
-                                  min="1"
-                                  max={layer.pageCount}
-                                  defaultValue={layer.page}
-                                  disabled={Boolean(pdfBusy)}
-                                  onKeyDown={(event) => {
-                                    if (event.key === 'Enter') event.currentTarget.blur();
-                                  }}
-                                  onBlur={(event) => {
-                                    const next = Number(event.target.value);
-                                    if (Number.isInteger(next) && next !== layer.page) {
-                                      void changePdfPage(layer, next);
-                                    }
-                                  }}
-                                />
-                                <span className="num shrink-0">/ {layer.pageCount}</span>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-6 px-1.5"
-                                  disabled={layer.page >= layer.pageCount || Boolean(pdfBusy)}
-                                  onClick={() => void changePdfPage(layer, layer.page + 1)}
-                                >
-                                  下一页
-                                </Button>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <Button
-                                  size="sm"
-                                  className="h-7"
-                                  disabled={Boolean(pdfBusy)}
-                                  onClick={() => void changePdfPage(layer, layer.page)}
-                                >
-                                  重渲染当前页
-                                </Button>
-                                <span className="text-[10px] leading-relaxed text-faint">
-                                  {pdfBusy
-                                    ? pdfBusy
-                                    : `页面旋转 ${layer.pageRotation}° · 切页会清空配准`}
-                                </span>
-                              </div>
-                            </div>
-                          ) : null}
-
-                          {isVectorLayer(layer) ? (
-                            <div className="grid gap-1.5">
-                              <div>
-                                <Label htmlFor={`scale-${layer.id}`}>1 图形单位 = 多少米</Label>
-                                <Input
-                                  id={`scale-${layer.id}`}
-                                  type="number"
-                                  min="0.000001"
-                                  step="0.001"
-                                  value={format(layer.transform.scale, 8)}
-                                  onChange={(event) => setVectorScale(layer, event.target.value)}
-                                />
-                              </div>
-                              <p className="text-[10px] leading-relaxed text-faint">
-                                源单位 {vectorUnitLabel(layer.vectorSource?.units ?? 'unitless')} ·
-                                旋转 {format(layer.transform.rotation)}°
-                              </p>
-                            </div>
-                          ) : (
-                            <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10.5px]">
-                              <dt className="text-muted">比例</dt>
-                              <dd className="num text-right">
-                                {format(layer.transform.scale)} m/px
-                              </dd>
-                              <dt className="text-muted">旋转</dt>
-                              <dd className="num text-right">
-                                {format(layer.transform.rotation)}°
-                              </dd>
-                            </dl>
-                          )}
-
-                          {isVectorLayer(layer) ? (
-                            <div className="grid gap-1.5 rounded-[8px] border border-line bg-surface p-2">
-                              <div className="flex items-center justify-between text-[10.5px] text-muted">
-                                <span>{layer.kind === 'svg' ? 'SVG 图层' : 'CAD 图层'}</span>
-                                <span className="num">
-                                  {layer.vectorLayers.filter((item) => item.visible).length}/
-                                  {layer.vectorLayers.length}
-                                </span>
-                              </div>
-                              <div className="grid max-h-28 gap-1 overflow-auto pr-1">
-                                {layer.vectorLayers.length ? (
-                                  layer.vectorLayers.map((item) => (
-                                    <label
-                                      key={item.name}
-                                      className="flex items-center gap-1.5 text-[10.5px] text-muted"
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={item.visible}
-                                        onChange={(event) =>
-                                          toggleVectorLayer(
-                                            layer,
-                                            item.name,
-                                            event.target.checked,
-                                          )
-                                        }
-                                      />
-                                      <span
-                                        className="inline-block size-2 shrink-0 rounded-full"
-                                        style={{ backgroundColor: dxfAciToHex(item.color) }}
-                                      />
-                                      <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                                      <span className="num shrink-0 text-faint">
-                                        {item.entityCount}
-                                      </span>
-                                    </label>
-                                  ))
-                                ) : (
-                                  <p className="text-[10px] text-faint">
-                                    没有 LAYER 表，实体都在 0 层。
-                                  </p>
-                                )}
-                              </div>
-                              {layer.vectorSource ? (
-                                <>
-                                  <p className="text-[10px] leading-relaxed text-faint">
-                                    {layer.vectorSource.counts
-                                      .slice(0, 5)
-                                      .map((item) => `${item.type} ${item.count}`)
-                                      .join(' · ')}
-                                  </p>
-                                  {layer.vectorSource.warnings.slice(0, 3).map((warning) => (
-                                    <p
-                                      key={warning}
-                                      className="text-[10px] leading-relaxed text-warning"
-                                    >
-                                      {warning}
-                                    </p>
-                                  ))}
-                                </>
-                              ) : null}
-                            </div>
-                          ) : null}
-
-                          {layer.kind === 'raster' || layer.kind === 'pdf' ? (
-                            calibrating ? (
-                            <div className="grid gap-2 rounded-[8px] border border-warning/30 bg-warning-soft/40 p-2">
-                              <p className="text-[10.5px] leading-relaxed text-muted">
-                                在底图上点两个已知点。第一点作为锚点不动；方位角留空只改比例，填了则同时旋转。
-                              </p>
-                              <div className="flex items-center justify-between text-[10.5px]">
-                                <span>已选 {calibrationPoints.length} / 2</span>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-6 px-1.5"
-                                  onClick={() => setCalibrationPoints([])}
-                                >
-                                  重新选点
-                                </Button>
-                              </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                  <Label htmlFor={`distance-${layer.id}`}>已知距离（m）</Label>
-                                  <Input
-                                    id={`distance-${layer.id}`}
-                                    type="number"
-                                    min="0.01"
-                                    step="0.01"
-                                    value={knownDistance}
-                                    onChange={(event) => setKnownDistance(event.target.value)}
-                                  />
-                                </div>
-                                <div>
-                                  <Label htmlFor={`bearing-${layer.id}`}>方位角（°）</Label>
-                                  <Input
-                                    id={`bearing-${layer.id}`}
-                                    type="number"
-                                    step="1"
-                                    placeholder="留空只改比例"
-                                    value={bearing}
-                                    onChange={(event) => setBearing(event.target.value)}
-                                  />
-                                </div>
-                              </div>
-                              <div className="flex gap-1.5">
-                                <Button
-                                  size="sm"
-                                  onClick={applyCalibration}
-                                  disabled={calibrationPoints.length !== 2}
-                                >
-                                  应用配准
-                                </Button>
-                                <Button size="sm" variant="ghost" onClick={cancelCalibration}>
-                                  取消
-                                </Button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Button
-                                size="sm"
-                                onClick={() => startCalibration(layer)}
-                                disabled={layer.locked || !isRasterLayer(layer)}
-                              >
-                                两点配准
-                              </Button>
-                              {layer.locked ? (
-                                <span className="text-[10px] text-faint">先勾选“解锁”</span>
-                              ) : null}
-                              {layer.calibration ? (
-                                <span className="text-[10px] text-faint">
-                                  基线 {format(layer.calibration.distance)} m
-                                </span>
-                              ) : null}
-                            </div>
-                          )
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })
-            )}
-            {layerError ? (
-              <p className="rounded-[8px] bg-danger-soft px-2 py-1.5 text-[10.5px] leading-relaxed text-danger">
-                {layerError}
-              </p>
-            ) : null}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/40 px-3 py-1.5 text-[11px] text-faint">
+              <span>
+                拖空白平移 · 滚轮缩放 · 拖点改边界 · 双击边线插点 · Delete 删点 · ⌘Z/⇧⌘Z 撤销重做 · ⌘S 保存
+              </span>
+              {cursor ? (
+                <span className="num shrink-0 font-medium text-muted">
+                  X {num(cursor.x)} m · Y {num(cursor.y)} m
+                  {cursorElevation !== null ? ` · Z ≈ ${num(cursorElevation)} m` : ''}
+                </span>
+              ) : (
+                <span className="shrink-0 text-faint">虚线为出图范围 · 面积以保存后为准</span>
+              )}
+            </div>
           </div>
-        </Card>
-
-        <Card>
-          <CardHead
-            title="地形与高程"
-            note={`${terrainStats.spotCount} 点 · ${terrainStats.contourCount} 线`}
+        </div>
+      }
+      supporting={
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
+          <SiteAttributesCard
+            revision={site.data.revision}
+            name={name}
+            northAngle={northAngle}
+            draft={draft}
+            holes={holes}
+            layers={layers}
+            terrain={terrain}
+            hasExplicitExtent={Boolean(site.data.extent)}
+            extentArea={extentArea}
+            saving={update.isPending}
+            onNameChange={(value) => {
+              setName(value);
+              setDirty(true);
+            }}
+            onNorthAngleChange={(value) => {
+              setNorthAngle(value);
+              setDirty(true);
+            }}
+            onSetExtentToBoundary={() => update.mutate({ extent: draft })}
+            onResetExtent={() => update.mutate({ extent: null })}
           />
-          <div className="grid gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted">
-              <label className="flex items-center gap-1">
-                <input
-                  type="checkbox"
-                  checked={showTerrain}
-                  onChange={(event) => setShowTerrain(event.target.checked)}
-                />
-                画布显示等高线与高程点
-              </label>
-              {terrain && (terrain.spotLevels.length > 0 || terrain.contours.length > 0) ? (
-                <button
-                  type="button"
-                  className="text-[10.5px] text-danger hover:underline"
-                  onClick={clearTerrain}
-                >
-                  清空
-                </button>
-              ) : null}
-            </div>
 
-            {terrainStats.minElevation !== null && terrainStats.maxElevation !== null ? (
-              <dl className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-[8px] bg-surface-2 px-2.5 py-2 text-[11px]">
-                <dt className="text-muted">标高范围</dt>
-                <dd className="num text-right font-medium">
-                  {num(terrainStats.minElevation)} ~ {num(terrainStats.maxElevation)} m
-                </dd>
-                <dt className="text-muted">最大高差 ΔZ</dt>
-                <dd className="num text-right font-medium">{num(terrainStats.relief)} m</dd>
-                <dt className="text-muted">估算平均坡度</dt>
-                <dd className="num text-right font-medium">
-                  {terrainStats.avgSlopePercent !== null
-                    ? `${terrainStats.avgSlopePercent}%`
-                    : '—'}
-                </dd>
-              </dl>
-            ) : (
-              <p className="rounded-[8px] bg-surface-2 px-2 py-2.5 text-[11px] leading-relaxed text-muted">
-                还没有高程数据。可在画布直接点选高程点、导入 x,y,z 格式 CSV，或从带 Z 值的 DXF 地形图一键提取。
-              </p>
-            )}
+          <SiteLayersCard
+            layers={layers}
+            activeLayerId={activeLayerId}
+            calibrationLayerId={calibrationLayerId}
+            calibrationPoints={calibrationPoints}
+            knownDistance={knownDistance}
+            bearing={bearing}
+            layerError={layerError}
+            pdfBusy={pdfBusy}
+            uploadBusyLabel={uploadBusyLabel}
+            uploadDisabled={uploadBusy || update.isPending}
+            assetErrors={layerAssets.errors}
+            assetLoading={layerAssets.loading}
+            onSelectLayer={(layerId) => {
+              if (calibrationLayerId && calibrationLayerId !== layerId) {
+                cancelCalibration();
+              }
+              setActiveLayerId(layerId);
+              setLayerError(null);
+            }}
+            onImportFile={(file) => void importLayer(file)}
+            onUpdateLayer={updateLayer}
+            onRemoveLayer={removeLayer}
+            onToggleVectorLayer={toggleVectorLayer}
+            onSetVectorScale={setVectorScale}
+            onChangePdfPage={(layer, page) => void changePdfPage(layer, page)}
+            onStartCalibration={startCalibration}
+            onCancelCalibration={cancelCalibration}
+            onApplyCalibration={applyCalibration}
+            onClearCalibrationPoints={() => setCalibrationPoints([])}
+            onKnownDistanceChange={setKnownDistance}
+            onBearingChange={setBearing}
+          />
 
-            {terrainStats.warnings.map((warning) => (
-              <p
-                key={warning}
-                className="rounded-[8px] border border-warning/30 bg-warning-soft/40 px-2 py-1.5 text-[10.5px] leading-relaxed text-warning"
-              >
-                {warning}
-              </p>
-            ))}
+          <SiteTerrainCard
+            terrain={terrain}
+            terrainStats={terrainStats}
+            showTerrain={showTerrain}
+            spotPickMode={spotPickMode}
+            spotElevation={spotElevation}
+            terrainNote={terrainNote}
+            loadedDxfLayers={loadedDxfLayers}
+            onToggleShowTerrain={setShowTerrain}
+            onClearTerrain={clearTerrain}
+            onSpotElevationChange={setSpotElevation}
+            onToggleSpotPickMode={() => {
+              setSpotPickMode((v) => !v);
+              setCalibrationLayerId(null);
+            }}
+            onImportCsv={(file) => void importTerrainCsv(file)}
+            onExtractDxfLayer={extractTerrainFromLayer}
+            onRemoveSpotLevel={removeSpotLevel}
+          />
 
-            <div className="grid grid-cols-[92px_1fr] items-end gap-1.5">
-              <div>
-                <Label htmlFor="spot-z">标高 Z（m）</Label>
-                <Input
-                  id="spot-z"
-                  type="number"
-                  step="0.1"
-                  value={spotElevation}
-                  onChange={(event) => setSpotElevation(event.target.value)}
-                />
-              </div>
-              <Button
-                size="sm"
-                variant={spotPickMode ? 'primary' : undefined}
-                onClick={() => {
-                  setSpotPickMode((v) => !v);
-                  setCalibrationLayerId(null);
-                }}
-              >
-                {spotPickMode ? '停止画布采点' : '画布点选高程点'}
-              </Button>
-            </div>
+          <SiteVertexCard
+            draft={draft}
+            selected={selected}
+            disabled={update.isPending}
+            onBeginEdit={beginEdit}
+            onChangePoint={changePoint}
+          />
 
-            <div className="flex flex-wrap gap-1.5">
-              <label className="flex cursor-pointer items-center justify-center rounded-[8px] border border-dashed border-line-strong bg-surface-2 px-2.5 py-1.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface">
-                导入高程点 CSV
-                <input
-                  type="file"
-                  aria-label="导入高程点 CSV"
-                  accept=".csv,.txt,text/csv,text/plain"
-                  className="sr-only"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = '';
-                    if (file) void importTerrainCsv(file);
-                  }}
-                />
-              </label>
-              {loadedDxfLayers.map((layer) => (
-                <Button
-                  key={`extract-${layer.id}`}
-                  size="sm"
-                  onClick={() => extractTerrainFromLayer(layer)}
-                >
-                  提取 DXF 高程
-                </Button>
-              ))}
-            </div>
-
-            {terrain && terrain.spotLevels.length > 0 ? (
-              <details className="rounded-[8px] border border-line bg-surface-2 px-2.5 py-1.5">
-                <summary className="cursor-pointer select-none text-[11px] font-medium text-muted">
-                  高程点列表（{terrain.spotLevels.length}）
-                </summary>
-                <ul className="mt-1.5 grid max-h-32 gap-1 overflow-auto pr-1 text-[10.5px] text-muted">
-                  {terrain.spotLevels.slice(0, 30).map((spot, idx) => (
-                    <li key={idx} className="flex items-center justify-between gap-2">
-                      <span className="num truncate">
-                        ({num(spot.x)}, {num(spot.y)}) · Z {spot.z >= 0 ? `+${num(spot.z)}` : num(spot.z)} m
-                      </span>
-                      <button
-                        type="button"
-                        className="shrink-0 text-[10px] text-danger hover:underline"
-                        onClick={() => removeSpotLevel(idx)}
-                      >
-                        删
-                      </button>
-                    </li>
-                  ))}
-                  {terrain.spotLevels.length > 30 ? (
-                    <li className="text-[10px] text-faint">
-                      仅展示前 30 条，共 {terrain.spotLevels.length} 个高程点。
-                    </li>
-                  ) : null}
-                </ul>
-              </details>
-            ) : null}
-
-            {terrainNote ? (
-              <p className="rounded-[8px] bg-surface-2 px-2 py-1.5 text-[10.5px] leading-relaxed text-muted">
-                {terrainNote}
-              </p>
-            ) : null}
-          </div>
-        </Card>
-
-        <Card>
-          <CardHead title="选中顶点" note={selected !== null ? `P${selected + 1}` : '未选中'} />
-          {selectedPoint ? (
-            (() => {
-              const index = selected!;
-              const prevPoint = draft[(index - 1 + draft.length) % draft.length]!;
-              const nextPoint = draft[(index + 1) % draft.length]!;
-              const prevEdge = Math.hypot(selectedPoint.x - prevPoint.x, selectedPoint.y - prevPoint.y);
-              const nextEdge = Math.hypot(nextPoint.x - selectedPoint.x, nextPoint.y - selectedPoint.y);
-              return (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <Label htmlFor="vertex-x">X（m）</Label>
-                    <Input
-                      id="vertex-x"
-                      type="number"
-                      step="0.1"
-                      value={num(selectedPoint.x)}
-                      disabled={update.isPending}
-                      onFocus={beginEdit}
-                      onChange={(event) => changePoint(selected!, 'x', event.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="vertex-y">Y（m）</Label>
-                    <Input
-                      id="vertex-y"
-                      type="number"
-                      step="0.1"
-                      value={num(selectedPoint.y)}
-                      disabled={update.isPending}
-                      onFocus={beginEdit}
-                      onChange={(event) => changePoint(selected!, 'y', event.target.value)}
-                    />
-                  </div>
-                  <div className="col-span-2 flex flex-wrap gap-x-3 text-[11px] text-muted">
-                    <span className="num">← 边长 {num(prevEdge)} m</span>
-                    <span className="num">→ 边长 {num(nextEdge)} m</span>
-                  </div>
-                </div>
-              );
-            })()
-          ) : (
-            <p className="text-[11.5px] leading-relaxed text-muted">
-              点一个蓝色顶点，就能在这里输入精确坐标。坐标单位是米，Y
-              轴向上，原点由项目场地自己定义。
-            </p>
-          )}
-        </Card>
-
-        <Callout tone="info" title="S1 范围">
-          PNG/JPG/WebP、PDF 按页导入与两点配准、DXF/SVG 矢量底图、地形高程点（画布采点 / CSV /
-          DXF Z 提取）与高差坡度统计已可用。INSERT 展开、三维 TIN 网格与识图候选留待后续版本。
-        </Callout>
-      </div>
-    </div>
+          <Callout tone="info" title="S1 范围">
+            PNG/JPG/WebP、PDF 按页导入与两点配准、DXF/SVG 矢量底图、地形高程点（画布采点 / CSV /
+            DXF Z 提取）与高差坡度统计已可用。INSERT 展开、三维 TIN 网格与识图候选留待后续版本。
+          </Callout>
+        </div>
+      }
+    />
   );
 }

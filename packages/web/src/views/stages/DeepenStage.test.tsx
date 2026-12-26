@@ -174,4 +174,17 @@ describe('DeepenStage', () => {
     expect(await screen.findByText('+1 个')).toBeInTheDocument();
     expect(screen.getByText('超差')).toBeInTheDocument();
   });
+
+  it('粘贴非法 JSON 时给出格式错误提示且不崩溃', async () => {
+    const user = userEvent.setup();
+    renderStage();
+    await settle();
+
+    const box = screen.getByLabelText('实测 JSON');
+    await user.click(box);
+    await user.paste('{bad json');
+    await user.click(screen.getByRole('button', { name: '应用到实测列' }));
+
+    expect(screen.getByText('JSON 格式有错')).toBeInTheDocument();
+  });
 });
