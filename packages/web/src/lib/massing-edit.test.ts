@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  alignBlocks,
   computeLiveMetrics,
   createNewBlock,
+  distributeBlocks,
   duplicateBlock,
   ensureBlockPolygon,
   insertPolygonVertex,
@@ -161,5 +163,36 @@ describe('massing-edit 三维直接塑形纯函数', () => {
     expect(nudgeBlockRotation(b, 15).rotDeg).toBe(-175);
     expect(nudgeBlockRotation(sampleBlock({ rotDeg: -175 }), -10).rotDeg).toBe(175);
     expect(nudgeBlockRotation(b, 0)).toBe(b);
+  });
+
+  it('alignBlocks 支持多选体块按西/东/中轴与北/南对齐并保持在场地内', () => {
+    const b1 = sampleBlock({ id: 'b1', ox: 4, oy: 6, mW: 10, mD: 10 });
+    const b2 = sampleBlock({ id: 'b2', ox: 20, oy: 18, mW: 14, mD: 8 });
+    const b3 = sampleBlock({ id: 'b3', ox: 40, oy: 2, mW: 8, mD: 8 });
+
+    const westAligned = alignBlocks([b1, b2, b3], ['b1', 'b2'], 'west', 60, 40, 0.5);
+    expect(westAligned[0]?.ox).toBe(4);
+    expect(westAligned[1]?.ox).toBe(4);
+    expect(westAligned[2]?.ox).toBe(40); // 未选中不受影响
+
+    const northAligned = alignBlocks([b1, b2, b3], ['b1', 'b2'], 'north', 60, 40, 0.5);
+    expect(northAligned[0]?.oy).toBe(6);
+    expect(northAligned[1]?.oy).toBe(6);
+
+    const centerXAligned = alignBlocks([b1, b2], ['b1', 'b2'], 'centerX', 60, 40, 0.5);
+    // b1..b2 外接框 x=[4, 34]，中轴 19 -> b1 ox=14 (w=10), b2 ox=12 (w=14)
+    expect(centerXAligned[0]?.ox).toBe(14);
+    expect(centerXAligned[1]?.ox).toBe(12);
+  });
+
+  it('distributeBlocks 对 3 个及以上体块保持首尾固定、中间等间距分布', () => {
+    const b1 = sampleBlock({ id: 'b1', ox: 0, oy: 5, mW: 10, mD: 8 });
+    const b2 = sampleBlock({ id: 'b2', ox: 12, oy: 5, mW: 10, mD: 8 });
+    const b3 = sampleBlock({ id: 'b3', ox: 40, oy: 5, mW: 10, mD: 8 });
+    // 总跨度 0..50，总宽 30，净间距 (50-30)/2 = 10 -> b2 应移至 ox=20
+    const distX = distributeBlocks([b1, b2, b3], ['b1', 'b2', 'b3'], 'x', 60, 40, 0.5);
+    expect(distX[0]?.ox).toBe(0);
+    expect(distX[1]?.ox).toBe(20);
+    expect(distX[2]?.ox).toBe(40);
   });
 });

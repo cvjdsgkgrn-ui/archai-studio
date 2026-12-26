@@ -349,3 +349,89 @@ export function computeLiveMetrics(
     density: Math.round((footprint / safeArea) * 100) / 100,
   };
 }
+
+export type BlockAlignAxis = 'west' | 'east' | 'centerX' | 'north' | 'south' | 'centerY';
+export type BlockDistributeAxis = 'x' | 'y';
+
+/** 将选中的多个体块沿西/东/中轴或北/南/中轴对齐，同步平移多边形并夹紧在基地范围内。 */
+export function alignBlocks(
+  blocks: readonly MassingBlock[],
+  targetIds: readonly string[],
+  axis: BlockAlignAxis,
+  siteW: number,
+  siteD: number,
+  snap: SnapStep,
+): MassingBlock[] {
+  const idSet = new Set(targetIds);
+  const targets = blocks.filter((b) => idSet.has(b.id));
+  if (targets.length < 2) return blocks as MassingBlock[];
+
+  const minX = Math.min(...targets.map((b) => b.ox));
+  const maxX = Math.max(...targets.map((b) => b.ox + b.mW));
+  const midX = (minX + maxX) / 2;
+  const minY = Math.min(...targets.map((b) => b.oy));
+  const maxY = Math.max(...targets.map((b) => b.oy + b.mD));
+  const midY = (minY + maxY) / 2;
+
+  let changed = false;
+  const next = blocks.map((b) => {
+    if (!idSet.has(b.id)) return b;
+    let dx = 0;
+    let dz = 0;
+    if (axis === 'west') dx = minX - b.ox;
+    else if (axis === 'east') dx = maxX - (b.ox + b.mW);
+    else if (axis === 'centerX') dx = midX - (b.ox + b.mW / 2);
+    else if (axis === 'north') dz = minY - b.oy;
+    else if (axis === 'south') dz = maxY - (b.oy + b.mD);
+    else if (axis === 'centerY') dz = midY - (b.oy + b.mD / 2);
+
+    const moved = moveBlock(b, dx, dz, siteW, siteD, snap);
+    if (moved !== b) changed = true;
+    return moved;
+  });
+  return changed ? next : (blocks as MassingBlock[]);
+}
+
+/** 将选中的 3 个及以上体块沿 X 或 Y 方向保持首尾固定、中间等间距分布。 */
+export function distributeBlocks(
+  blocks: readonly MassingBlock[],
+  targetIds: readonly string[],
+  axis: BlockDistributeAxis,
+  siteW: number,
+  siteD: number,
+  snap: SnapStep,
+): MassingBlock[] {
+  const idSet = new Set(targetIds);
+  const targets = blocks.filter((b) => idSet.has(b.id));
+  if (targets.length < 3) return blocks as MassingBlock[];
+
+  const sorted = [...targets].sort((a, b) => (axis === 'x' ? a.ox - b.ox : a.oy - b.oy));
+  const first = sorted[0]!;
+  const last = sorted[sorted.length - 1]!;
+  const spanStart = axis === 'x' ? first.ox : first.oy;
+  const spanEnd = axis === 'x' ? last.ox + last.mW : last.oy + last.mD;
+  const totalSize = sorted.reduce((sum, b) => sum + (axis === 'x' ? b.mW : b.mD), 0);
+  const gap = (spanEnd - spanStart - totalSize) / (sorted.length - 1);
+
+  const deltaById = new Map<string, { dx: number; dz: number }>();
+  let cursor = spanStart;
+  for (const b of sorted) {
+    if (axis === 'x') {
+      deltaById.set(b.id, { dx: cursor - b.ox, dz: 0 });
+      cursor += b.mW + gap;
+    } else {
+      deltaById.set(b.id, { dx: 0, dz: cursor - b.oy });
+      cursor += b.mD + gap;
+    }
+  }
+
+  let changed = false;
+  const next = blocks.map((b) => {
+    const d = deltaById.get(b.id);
+    if (!d) return b;
+    const moved = moveBlock(b, d.dx, d.dz, siteW, siteD, snap);
+    if (moved !== b) changed = true;
+    return moved;
+  });
+  return changed ? next : (blocks as MassingBlock[]);
+}

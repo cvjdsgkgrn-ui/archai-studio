@@ -3,7 +3,12 @@ import { Button } from '../../../components/Button.js';
 import { Input, Label, Select } from '../../../components/Field.js';
 import type { MassingEditMode } from '../../../components/MassingViewer.js';
 import { formatComplianceBadge, type BlockCompliance } from '../../../lib/massing-compliance.js';
-import { blockTotalHeight, type computeLiveMetrics } from '../../../lib/massing-edit.js';
+import {
+  blockTotalHeight,
+  type BlockAlignAxis,
+  type BlockDistributeAxis,
+  type computeLiveMetrics,
+} from '../../../lib/massing-edit.js';
 import { normalizeRoof, normalizeRotDeg, ROOF_TYPES } from '../../../lib/massing-form.js';
 import type { Massing, MassingBlock, RoofType } from '../../../lib/types.js';
 import { MassingExports } from '../MassingExports.js';
@@ -27,6 +32,12 @@ export interface MassingInspectorPaneProps {
   onDeleteVertex: (index: number) => void;
   onCloneSelected: () => void;
   onRemoveSelected: () => void;
+  multiSelectedIds?: string[];
+  onToggleMultiSelect?: (id: string) => void;
+  onSelectAllBlocks?: () => void;
+  onClearMultiSelect?: () => void;
+  onAlignBlocks?: (axis: BlockAlignAxis) => void;
+  onDistributeBlocks?: (axis: BlockDistributeAxis) => void;
   onAskAgentSolar?: () => void;
   onAskAgentForm?: () => void;
   onAskAgentCheck?: () => void;
@@ -53,6 +64,12 @@ export function MassingInspectorPane({
   onDeleteVertex,
   onCloneSelected,
   onRemoveSelected,
+  multiSelectedIds,
+  onToggleMultiSelect,
+  onSelectAllBlocks,
+  onClearMultiSelect,
+  onAlignBlocks,
+  onDistributeBlocks,
   onAskAgentSolar,
   onAskAgentForm,
   onAskAgentCheck,
@@ -61,6 +78,8 @@ export function MassingInspectorPane({
 }: MassingInspectorPaneProps) {
   const selectedCompliance = selectedBlock ? complianceById?.[selectedBlock.id] : undefined;
   const selectedAlert = formatComplianceBadge(selectedCompliance);
+  const activeMultiIds = multiSelectedIds ?? [];
+  const multiSet = new Set(activeMultiIds);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -130,6 +149,119 @@ export function MassingInspectorPane({
               })}
             />
           </div>
+
+          {draftBlocks.length >= 2 && onToggleMultiSelect ? (
+            <div className="grid gap-2 rounded-lg border border-line bg-surface-2/60 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-ink">多选对齐</span>
+                  <span className="num rounded bg-surface px-1.5 py-0.5 text-[10px] text-muted">
+                    {activeMultiIds.length}/{draftBlocks.length}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {onSelectAllBlocks ? (
+                    <button
+                      type="button"
+                      onClick={onSelectAllBlocks}
+                      disabled={activeMultiIds.length === draftBlocks.length}
+                      className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-40"
+                    >
+                      全选
+                    </button>
+                  ) : null}
+                  {onClearMultiSelect && activeMultiIds.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={onClearMultiSelect}
+                      className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+                    >
+                      清空
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {draftBlocks.map((b) => {
+                  const checked = multiSet.has(b.id);
+                  const st = complianceById?.[b.id]?.status;
+                  const dotClass =
+                    st === 'redline'
+                      ? 'bg-danger'
+                      : st === 'setback'
+                        ? 'bg-warning'
+                        : checked
+                          ? 'bg-accent'
+                          : 'bg-faint/50';
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      aria-pressed={checked}
+                      onClick={() => onToggleMultiSelect(b.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                        checked
+                          ? 'border-accent/50 bg-accent-soft text-ink'
+                          : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+                      }`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                      <span className="max-w-[96px] truncate">{b.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeMultiIds.length >= 2 && onAlignBlocks ? (
+                <div className="grid gap-1.5 border-t border-line/70 pt-2">
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ['west', '西对齐'],
+                        ['centerX', '东西居中'],
+                        ['east', '东对齐'],
+                        ['north', '北对齐'],
+                        ['centerY', '南北居中'],
+                        ['south', '南对齐'],
+                      ] as const
+                    ).map(([axis, label]) => (
+                      <button
+                        key={axis}
+                        type="button"
+                        onClick={() => onAlignBlocks(axis)}
+                        className="rounded-md border border-line bg-surface px-1.5 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {activeMultiIds.length >= 3 && onDistributeBlocks ? (
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onDistributeBlocks('x')}
+                        className="rounded-md border border-line bg-surface px-2 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
+                      >
+                        X 等距分布
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDistributeBlocks('y')}
+                        className="rounded-md border border-line bg-surface px-2 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
+                      >
+                        Y 等距分布
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-[10px] text-faint">
+                  勾选 ≥2 块可对齐，≥3 块可等距分布（支持 ⌘Z 撤销）
+                </p>
+              )}
+            </div>
+          ) : null}
 
           {selectedAlert ? (
             <div

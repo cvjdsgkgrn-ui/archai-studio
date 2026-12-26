@@ -27,14 +27,18 @@ import {
   resolveMassingSetbacks,
 } from '../../lib/massing-compliance.js';
 import {
+  alignBlocks,
   blockTotalHeight,
   computeLiveMetrics,
   createNewBlock,
+  distributeBlocks,
   duplicateBlock,
   ensureBlockPolygon,
   moveBlock,
   nudgeBlockRotation,
   removePolygonVertex,
+  type BlockAlignAxis,
+  type BlockDistributeAxis,
   type SnapStep,
 } from '../../lib/massing-edit.js';
 import { normalizeRoof, normalizeRotDeg, ROOF_TYPES } from '../../lib/massing-form.js';
@@ -80,6 +84,7 @@ function MassingWorkbenchCard({
   const [past, setPast] = useState<MassingBlock[][]>([]);
   const [future, setFuture] = useState<MassingBlock[][]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(massing.blocks[0]?.id ?? null);
+  const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [editMode, setEditMode] = useState<MassingEditMode>('transform');
   const [snap, setSnap] = useState<SnapStep>(0.5);
   const [renderStyle, setRenderStyle] = useState<RenderStyle>('solid');
@@ -117,6 +122,7 @@ function MassingWorkbenchCard({
       setPast([]);
       setFuture([]);
       setPendingRemoteRevision(null);
+      setMultiSelectedIds([]);
       setSelectedId((cur) =>
         cur && massing.blocks.some((b) => b.id === cur) ? cur : massing.blocks[0]?.id ?? null,
       );
@@ -156,6 +162,10 @@ function MassingWorkbenchCard({
     [draftBlocks, siteW, siteD, site?.boundary, site?.holes, setbacks],
   );
   const selectedBlock = draftBlocks.find((b) => b.id === selectedId) ?? null;
+  const activeMultiIds = useMemo(
+    () => multiSelectedIds.filter((id) => draftBlocks.some((b) => b.id === id)),
+    [multiSelectedIds, draftBlocks],
+  );
 
   const commitBlocks = (nextBlocks: MassingBlock[]) => {
     setPast((prev) => [...prev.slice(-29), draftBlocks]);
@@ -241,6 +251,33 @@ function MassingWorkbenchCard({
     const remaining = draftBlocks.filter((b) => b.id !== selectedBlock.id);
     commitBlocks(remaining);
     setSelectedId(remaining[0]?.id ?? null);
+    setMultiSelectedIds((prev) => prev.filter((id) => id !== selectedBlock.id));
+  };
+
+  const toggleMultiSelect = (id: string) => {
+    setMultiSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const selectAllBlocks = () => {
+    setMultiSelectedIds(draftBlocks.map((b) => b.id));
+  };
+
+  const clearMultiSelect = () => {
+    setMultiSelectedIds([]);
+  };
+
+  const handleAlignBlocks = (axis: BlockAlignAxis) => {
+    if (activeMultiIds.length < 2) return;
+    const next = alignBlocks(draftBlocks, activeMultiIds, axis, siteW, siteD, snap);
+    if (next !== draftBlocks) commitBlocks(next);
+  };
+
+  const handleDistributeBlocks = (axis: BlockDistributeAxis) => {
+    if (activeMultiIds.length < 3) return;
+    const next = distributeBlocks(draftBlocks, activeMultiIds, axis, siteW, siteD, snap);
+    if (next !== draftBlocks) commitBlocks(next);
   };
 
   const saveDraft = () => {
@@ -568,6 +605,12 @@ function MassingWorkbenchCard({
             onDeleteVertex={deleteVertex}
             onCloneSelected={cloneSelected}
             onRemoveSelected={removeSelected}
+            multiSelectedIds={activeMultiIds}
+            onToggleMultiSelect={toggleMultiSelect}
+            onSelectAllBlocks={selectAllBlocks}
+            onClearMultiSelect={clearMultiSelect}
+            onAlignBlocks={handleAlignBlocks}
+            onDistributeBlocks={handleDistributeBlocks}
             onAskAgentSolar={
               selectedBlock
                 ? () => {
@@ -631,6 +674,142 @@ function MassingWorkbenchCard({
       {update.error ? <ErrorNote error={update.error} /> : null}
       {massing.rules.tip ? <Callout tone="warn">{massing.rules.tip}</Callout> : null}
       {showTable ? <MassingBlockTable massing={massing} projectId={projectId} site={site} /> : null}
+    </Pane>
+  );
+}
+
+/** 多方案版本对比矩阵：当项目有 ≥2 版体块方案时横向对比 GFA/差值/FAR/最高高度/密度/合规，并支持一键让 Agent 评判。 */
+function MassingSchemeCompareBar({
+  massings,
+  site,
+  project,
+}: {
+  massings: Massing[];
+  site: { boundary?: { x: number; y: number }[]; holes?: { x: number; y: number }[][] } | null;
+  project: { site?: string | null; brief?: string | null; site_data?: Record<string, unknown> } | null;
+}) {
+  const rows = useMemo(() => {
+    return massings.map((m) => {
+      const siteW = Number(m.rules.site?.width) || 80;
+      const siteD = Number(m.rules.site?.depth) || 60;
+      const siteArea = Number(m.rules.site?.area) || siteW * siteD;
+      const metrics = computeLiveMetrics(m.blocks, siteArea);
+      const setbacks = resolveMassingSetbacks(project, siteW, siteD);
+      const compliance = evaluateMassingCompliance(m.blocks, {
+        siteW,
+        siteD,
+        siteBoundary: site?.boundary,
+        siteHoles: site?.holes,
+        setbacks,
+      });
+      return { massing: m, metrics, compliance };
+    });
+  }, [massings, site, project]);
+
+  const baseGfa = rows[0]?.metrics.gfa ?? 0;
+
+  const askAgentCompare = () => {
+    const summary = rows
+      .map(({ massing: m, metrics, compliance }, idx) => {
+        const status =
+          compliance.redlineCount > 0
+            ? `越红线${compliance.redlineCount}块`
+            : compliance.setbackCount > 0
+              ? `超退线${compliance.setbackCount}块`
+              : '合规';
+        return `${idx + 1}. 「${m.name}」(id=${m.id}, r${m.revision ?? 1})：GFA ${metrics.gfa}㎡、FAR ${metrics.far}、最高 ${metrics.maxHeight}m、密度 ${Math.round(metrics.density * 100)}%、${m.blocks.length}块、${status}`;
+      })
+      .join('；');
+    openAgentDrawerWithPrompt(
+      `对比以下 ${rows.length} 版体块方案的指标与合规表现，给出优缺点与首选推荐：${summary}`,
+      { autoRun: true },
+    );
+  };
+
+  return (
+    <Pane
+      role="supporting"
+      eyebrow="SCHEME MATRIX"
+      title="方案指标对比"
+      note={`共 ${rows.length} 版体块 · 以最新版「${rows[0]?.massing.name ?? ''}」为 GFA 基准`}
+      actions={
+        <Button size="sm" variant="secondary" onClick={askAgentCompare}>
+          ✦ 让 Agent 对比方案
+        </Button>
+      }
+      bodyClassName="overflow-x-auto p-0"
+    >
+      <table className="w-full min-w-[620px] border-collapse text-left text-[11.5px]">
+        <thead>
+          <tr className="border-b border-line bg-surface-2/60 text-[10.5px] font-medium text-muted">
+            <th className="px-3.5 py-2">方案版本</th>
+            <th className="px-3 py-2 text-right">体块</th>
+            <th className="px-3 py-2 text-right">GFA（较基准）</th>
+            <th className="px-3 py-2 text-right">容积率</th>
+            <th className="px-3 py-2 text-right">最高</th>
+            <th className="px-3 py-2 text-right">密度</th>
+            <th className="px-3.5 py-2 text-right">红线合规</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line/70">
+          {rows.map(({ massing: m, metrics, compliance }, idx) => {
+            const delta = Math.round((metrics.gfa - baseGfa) * 10) / 10;
+            const deltaLabel =
+              idx === 0
+                ? '基准'
+                : delta === 0
+                  ? '±0'
+                  : `${delta > 0 ? '+' : ''}${delta} ㎡`;
+            const statusBadge =
+              compliance.redlineCount > 0 ? (
+                <span className="rounded bg-danger-soft px-1.5 py-0.5 text-[10.5px] font-medium text-danger">
+                  越红线 {compliance.redlineCount}
+                </span>
+              ) : compliance.setbackCount > 0 ? (
+                <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10.5px] font-medium text-warning">
+                  超退线 {compliance.setbackCount}
+                </span>
+              ) : (
+                <span className="rounded bg-success-soft px-1.5 py-0.5 text-[10.5px] font-medium text-success">
+                  合规
+                </span>
+              );
+            return (
+              <tr key={m.id} className={idx === 0 ? 'bg-accent-soft/20' : 'hover:bg-surface-2/40'}>
+                <td className="px-3.5 py-2 font-medium text-ink">
+                  <span>{m.name}</span>
+                  <span className="num ml-1.5 rounded bg-surface-2 px-1 py-0.5 text-[10px] font-normal text-muted">
+                    r{m.revision ?? 1}
+                  </span>
+                </td>
+                <td className="num px-3 py-2 text-right text-muted">{m.blocks.length}</td>
+                <td className="num px-3 py-2 text-right text-ink">
+                  <span>{metrics.gfa} ㎡</span>
+                  <span
+                    className={`ml-1.5 text-[10.5px] ${
+                      idx === 0
+                        ? 'text-faint'
+                        : delta > 0
+                          ? 'text-success'
+                          : delta < 0
+                            ? 'text-warning'
+                            : 'text-faint'
+                    }`}
+                  >
+                    {deltaLabel}
+                  </span>
+                </td>
+                <td className="num px-3 py-2 text-right text-ink">{metrics.far}</td>
+                <td className="num px-3 py-2 text-right text-ink">{metrics.maxHeight} m</td>
+                <td className="num px-3 py-2 text-right text-muted">
+                  {Math.round(metrics.density * 100)}%
+                </td>
+                <td className="px-3.5 py-2 text-right">{statusBadge}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </Pane>
   );
 }
@@ -809,6 +988,14 @@ export function MassingStage({ projectId }: { projectId: number }) {
             </Button>
           </span>
         </Callout>
+      ) : null}
+
+      {massings.data && massings.data.length >= 2 ? (
+        <MassingSchemeCompareBar
+          massings={massings.data}
+          site={site.data ?? null}
+          project={project.data ?? null}
+        />
       ) : null}
 
       {massings.isPending ? (

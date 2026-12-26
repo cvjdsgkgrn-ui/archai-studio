@@ -361,4 +361,86 @@ describe('MassingStage', () => {
     fireEvent.click(screen.getByRole('button', { name: '立即由最新分区生成体块' }));
     expect(createMutateMock).toHaveBeenCalledWith({ zoning_id: null }, expect.any(Object));
   });
+
+  it('多选体块对齐（西对齐）后支持撤销回退原位', () => {
+    const twoBlockMassing: Massing = {
+      ...BASE_MASSING,
+      blocks: [
+        BASE_MASSING.blocks[0]!,
+        {
+          ...BASE_MASSING.blocks[0]!,
+          id: 'b2',
+          label: '辅楼报告厅',
+          ox: 28,
+          oy: 12,
+          mW: 16,
+          mD: 12,
+        },
+      ],
+    };
+    useMassingsMock.mockReturnValue({ data: [twoBlockMassing], isPending: false, error: null });
+    render(<MassingStage projectId={PROJECT_ID} />);
+
+    // 切到 b2，确认初始 X=28
+    fireEvent.change(screen.getByLabelText('当前体块'), { target: { value: 'b2' } });
+    expect(screen.getByLabelText('基点 X (m)')).toHaveValue(28);
+
+    // 全选 2 块并执行西对齐 -> b2 应贴齐到 minX=10
+    fireEvent.click(screen.getByRole('button', { name: '全选' }));
+    fireEvent.click(screen.getByRole('button', { name: '西对齐' }));
+    expect(screen.getByLabelText('基点 X (m)')).toHaveValue(10);
+    expect(screen.getByText(/未保存 · 1 步/)).toBeInTheDocument();
+
+    // 撤销后回到 28
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    expect(screen.getByLabelText('基点 X (m)')).toHaveValue(28);
+  });
+
+  it('存在多版体块方案时展示方案指标对比矩阵，并支持一键唤起 Agent 对比方案', async () => {
+    const { subscribeAgentOpen } = await import('../../lib/agent-stage-prompts.js');
+    const spy = vi.fn();
+    const unsub = subscribeAgentOpen(spy);
+    try {
+      const olderMassing: Massing = {
+        ...BASE_MASSING,
+        id: 20,
+        name: '紧凑体量 v0',
+        revision: 3,
+        total_floor_area: 1200,
+        blocks: [
+          {
+            ...BASE_MASSING.blocks[0]!,
+            id: 'old-b1',
+            layers: 2,
+            heights: [4, 4],
+            mH: 8,
+          },
+        ],
+      };
+      useMassingsMock.mockReturnValue({
+        data: [BASE_MASSING, olderMassing],
+        isPending: false,
+        error: null,
+      });
+
+      render(<MassingStage projectId={PROJECT_ID} />);
+
+      expect(screen.getByText('方案指标对比')).toBeInTheDocument();
+      expect(screen.getByText('基准')).toBeInTheDocument();
+      expect(screen.getByText('-600 ㎡')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '✦ 让 Agent 对比方案' }));
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('主楼体量 v1'),
+        }),
+      );
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('紧凑体量 v0');
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('GFA 1800㎡');
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('GFA 1200㎡');
+    } finally {
+      unsub();
+    }
+  });
 });
