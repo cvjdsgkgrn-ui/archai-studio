@@ -309,4 +309,45 @@ describe('ZoningStage', () => {
       expect.any(Object),
     );
   });
+
+  it('支持切换至泡泡图推敲模式、添加无面积泡泡并一键生成平面分区', async () => {
+    const createZoningMutate = vi.fn((_body, opts?: { onSuccess?: (z: Zoning) => void }) => {
+      opts?.onSuccess?.({ ...zoning, id: 99, name: '泡泡图规划分区', strategy: 'bubble' });
+    });
+    vi.mocked(useCreateZoning).mockReturnValue({
+      ...(mutationResult() as Record<string, unknown>),
+      mutate: createZoningMutate,
+    } as never);
+
+    render(<ZoningStage projectId={1} />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: '泡泡图推敲' }));
+    expect(screen.getByText('功能关系泡泡图 → 平面分区')).toBeInTheDocument();
+
+    // 添加一个不填面积的自由泡泡
+    fireEvent.change(screen.getByLabelText('泡泡功能名称'), { target: { value: '屋顶花园咖啡' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ 添加泡泡' }));
+    expect(screen.getByText('屋顶花园咖啡')).toBeInTheDocument();
+
+    // 理顺关系并一键转平面分区
+    fireEvent.click(screen.getByRole('button', { name: '✦ 理顺泡泡关系' }));
+    fireEvent.click(screen.getByRole('button', { name: '按泡泡生成平面分区 →' }));
+
+    expect(createZoningMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        strategy: 'bubble',
+        zones: expect.arrayContaining([
+          expect.objectContaining({ label: '屋顶花园咖啡' }),
+        ]),
+        site_data: expect.objectContaining({
+          bubbleDiagram: expect.objectContaining({
+            nodes: expect.arrayContaining([
+              expect.objectContaining({ label: '屋顶花园咖啡', area: null }),
+            ]),
+          }),
+        }),
+      }),
+      expect.any(Object),
+    );
+  });
 });

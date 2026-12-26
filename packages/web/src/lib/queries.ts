@@ -27,6 +27,7 @@ import type {
   SiteDxfImport,
   SitePdfImport,
   StyleRecord,
+  Zone,
   Zoning,
 } from './types.js';
 import { isVectorLayer, type SiteLayer } from '@archai/core';
@@ -381,6 +382,9 @@ export function useCreateZoning(projectId: number | null) {
       site_data?: Record<string, unknown>;
       name?: string;
       strategy?: string;
+      zones?: Zone[];
+      analysis?: string;
+      program_bindings?: Record<string, string[]>;
     }) => api.post<Zoning>(`/projects/${projectId}/zonings`, input),
     onSuccess: () => {
       invalidate();

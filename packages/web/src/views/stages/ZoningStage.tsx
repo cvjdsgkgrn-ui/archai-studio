@@ -28,6 +28,7 @@ import type { Zone, Zoning } from '../../lib/types.js';
 import { zoneRect } from '../../lib/zone-geometry.js';
 import { ZoneEditor } from './ZoneEditor.js';
 import { AreaBudgetPanel } from './zoning/AreaBudgetPanel.js';
+import { BubbleDiagramEditor } from './zoning/BubbleDiagramEditor.js';
 
 /** 分区矩形越出场地外接框的容差（米）。 */
 const BOX_TOL_M = 0.01;
@@ -47,6 +48,7 @@ const STRATEGY_BADGE: Record<string, string> = {
   courtyard: '院落围合',
   linear: '沿街带状',
   concept: '骨架概念',
+  bubble: '泡泡图规划',
 };
 
 /** 场地边界的外接框；没有顶点时返回 null。只比范围，不判合规。 */
@@ -108,6 +110,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   const remove = useDeleteZoning(projectId);
   const duplicate = useDuplicateZoning(projectId);
 
+  const [workspaceMode, setWorkspaceMode] = useState<'plan' | 'bubble'>('plan');
   const [name, setName] = useState('');
   const [strategy, setStrategy] = useState<string>('auto');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -425,11 +428,83 @@ export function ZoningStage({ projectId }: { projectId: number }) {
     </div>
   );
 
+  const bubbleSiteW = Number(activeZoning?.site_w) || Number(project.data?.site_data?.width) || 80;
+  const bubbleSiteD = Number(activeZoning?.site_d) || Number(project.data?.site_data?.depth) || 60;
+  const bubbleSiteArea = Number(site.data?.area) || Number(activeZoning?.site_area) || Number(project.data?.site_data?.area) || bubbleSiteW * bubbleSiteD;
+
+  const bubbleStudio = (
+    <BubbleDiagramEditor
+      project={project.data}
+      activeZoning={activeZoning}
+      siteW={bubbleSiteW}
+      siteD={bubbleSiteD}
+      siteArea={bubbleSiteArea}
+      siteBoundary={site.data ? site.data.boundary : undefined}
+      generating={create.isPending}
+      onGenerateFromBubbles={({ zones, programBindings, analysis, bubbleDiagram }) => {
+        const basePayload = buildPayload('bubble', name || '泡泡图规划分区');
+        create.mutate(
+          {
+            ...basePayload,
+            strategy: 'bubble',
+            zones,
+            analysis,
+            program_bindings: programBindings,
+            site_data: {
+              ...(basePayload.site_data ?? {}),
+              bubbleDiagram,
+            },
+          },
+          {
+            onSuccess: (created) => {
+              setName('');
+              if (created?.id) setSelectedId(created.id);
+              setWorkspaceMode('plan');
+              notify({ tone: 'ok', title: '已按功能泡泡图生成平面分区' });
+            },
+          },
+        );
+      }}
+    />
+  );
+
   return (
     <div className="grid w-full min-w-0 gap-3.5">
-      {/* 顶部紧凑工作台条：策略选择 + 生成 + 场地状态 */}
+      {/* 顶部紧凑工作台条：模式切换 + 策略选择 + 生成 + 场地状态 */}
       <div className="grid gap-2.5 rounded-xl border border-line bg-surface px-3.5 py-2.5 shadow-card">
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="分区工作模式"
+            className="flex items-center rounded-lg border border-line bg-surface-2 p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceMode === 'plan'}
+              onClick={() => setWorkspaceMode('plan')}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                workspaceMode === 'plan'
+                  ? 'bg-surface text-ink shadow-card'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              平面分区
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceMode === 'bubble'}
+              onClick={() => setWorkspaceMode('bubble')}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                workspaceMode === 'bubble'
+                  ? 'bg-surface text-ink shadow-card'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              泡泡图推敲
+            </button>
+          </div>
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:max-w-2xl">
             <Input
               value={name}
@@ -438,21 +513,25 @@ export function ZoningStage({ projectId }: { projectId: number }) {
               maxLength={80}
               className="max-w-[190px]"
             />
-            <select
-              aria-label="布局策略"
-              value={strategy}
-              onChange={(e) => setStrategy(e.target.value)}
-              className="h-8 rounded-lg border border-line bg-surface-2/60 px-2.5 text-xs text-ink outline-none focus:border-accent"
-            >
-              {STRATEGY_OPTIONS.map((opt) => (
-                <option key={opt.key} value={opt.key}>
-                  策略：{opt.label}
-                </option>
-              ))}
-            </select>
-            <Button variant="primary" size="sm" onClick={generate} disabled={create.isPending}>
-              {create.isPending ? '生成中…' : '生成一版'}
-            </Button>
+            {workspaceMode === 'plan' ? (
+              <>
+                <select
+                  aria-label="布局策略"
+                  value={strategy}
+                  onChange={(e) => setStrategy(e.target.value)}
+                  className="h-8 rounded-lg border border-line bg-surface-2/60 px-2.5 text-xs text-ink outline-none focus:border-accent"
+                >
+                  {STRATEGY_OPTIONS.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      策略：{opt.label}
+                    </option>
+                  ))}
+                </select>
+                <Button variant="primary" size="sm" onClick={generate} disabled={create.isPending}>
+                  {create.isPending ? '生成中…' : '生成一版'}
+                </Button>
+              </>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:ml-auto">
@@ -513,7 +592,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
       ) : null}
 
       <SupportingPaneLayout
-        primary={primaryStudio}
+        primary={workspaceMode === 'bubble' ? bubbleStudio : primaryStudio}
         supporting={
           <AreaBudgetPanel
             project={project.data}

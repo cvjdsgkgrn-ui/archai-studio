@@ -215,25 +215,57 @@ export class ZoningService {
     return base;
   }
 
-  /** 规则/策略分区：承接阶段 2 结构化任务书与阶段 4 锁定决策，无结构化清单时退回 core planZones。 */
+  /** 规则/策略/泡泡图分区：承接阶段 2 结构化任务书、阶段 4 锁定决策或泡泡图拓扑，无结构化清单时退回 core planZones。 */
   create(
     projectId: number,
-    input: { site?: string; brief?: string; siteData?: Record<string, unknown>; name?: string; strategy?: string } = {},
+    input: {
+      site?: string;
+      brief?: string;
+      siteData?: Record<string, unknown>;
+      name?: string;
+      strategy?: string;
+      zones?: unknown[];
+      analysis?: string;
+      programBindings?: Record<string, string[]>;
+    } = {},
   ): HydratedZoning {
     const { brief, site, siteData, boundary, holes } = this.resolvePlanInput(projectId, input);
     const name = input.name ?? '';
     const base = planZones({ brief, site, siteData });
     const info = base.info;
     const effectiveArea = Number(siteData.area) > 0 ? Number(siteData.area) : info.area;
-    const strategic = buildStrategicZones({
-      strategy: input.strategy,
-      siteArea: effectiveArea,
-      siteData,
-      fallbackZones: base.zones,
-    });
-    let zones = strategic ? strategic.zones : base.zones;
-    let analysis = strategic ? strategic.analysis : base.analysis;
-    const strategyTag = strategic ? strategic.strategyKey : 'rule';
+
+    let zones: Zone[];
+    let analysis: string;
+    let strategyTag: string;
+    let resolvedProgramBindings: Record<string, string[]> | undefined;
+    let stratLabel: string;
+
+    if (Array.isArray(input.zones) && input.zones.length > 0) {
+      ZoningService.assertZonesInput(input.zones);
+      zones = normalizeZones(input.zones, {
+        width: info.width,
+        depth: info.depth,
+        area: effectiveArea,
+      });
+      analysis = input.analysis?.trim() || '基于功能泡泡图拓扑关系生成平面分区。';
+      strategyTag = input.strategy?.trim() || 'bubble';
+      resolvedProgramBindings = input.programBindings;
+      stratLabel = strategyTag === 'bubble' ? '泡泡图规划' : '';
+    } else {
+      const strategic = buildStrategicZones({
+        strategy: input.strategy,
+        siteArea: effectiveArea,
+        siteData,
+        fallbackZones: base.zones,
+      });
+      zones = strategic ? strategic.zones : base.zones;
+      analysis = strategic ? strategic.analysis : base.analysis;
+      strategyTag = strategic ? strategic.strategyKey : 'rule';
+      resolvedProgramBindings = strategic?.programBindings;
+      stratLabel = strategic ? STRATEGY_LABELS[strategic.strategyKey] : '';
+    }
+
     let clippedIrregular = false;
     if (boundary.length >= 3) {
       const clipped = clipZonesToSite(zones, boundary, holes);
@@ -251,7 +283,6 @@ export class ZoningService {
       }
     }
     const siteArea = Number(siteData.area) > 0 && clippedIrregular ? Number(siteData.area) : info.area;
-    const stratLabel = strategic ? STRATEGY_LABELS[strategic.strategyKey] : '';
     const title = name || (stratLabel ? `${stratLabel} · ${info.width}×${info.depth} m` : `${info.width}×${info.depth} m 分区`);
     const svg = buildSvg({
       zones,
@@ -261,13 +292,13 @@ export class ZoningService {
       boundary: clippedIrregular ? boundary : undefined,
       holes: clippedIrregular ? holes : undefined,
     });
-    // 竖向信息、不规则红线与任务书功能绑定映射跟着分区一起落库，改名后面积对账不丢失。
+    // 竖向信息、不规则红线、泡泡图与任务书功能绑定映射跟着分区一起落库，改名后面积对账不丢失。
     const storedSiteData: Record<string, unknown> = {
       ...(siteData || {}),
       ...(info.vertical ? { vertical: info.vertical } : {}),
       ...(clippedIrregular ? { boundary, holes } : {}),
-      ...(strategic && Object.keys(strategic.programBindings).length > 0
-        ? { programBindings: strategic.programBindings }
+      ...(resolvedProgramBindings && Object.keys(resolvedProgramBindings).length > 0
+        ? { programBindings: resolvedProgramBindings }
         : {}),
     };
     const ts = nowIso();
