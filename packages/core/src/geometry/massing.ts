@@ -449,6 +449,20 @@ export function normalizeBlocksWithAdjustments(blocks: unknown, site: SiteInfo):
     if (rawNote.length > 200) report('note', rawNote, note, '备注最长 200 字');
 
     const polygon = normalizeBlockPolygon(b.polygon, site);
+    const rawRot = Number(b.rotDeg);
+    const rotDeg =
+      Number.isFinite(rawRot) && Math.abs(rawRot) > 0.01
+        ? round((((rawRot + 180) % 360) + 360) % 360 - 180, 1)
+        : undefined;
+    const rawRoof = b.roof as { type?: unknown; height?: unknown } | undefined;
+    const roofType = rawRoof?.type;
+    const roof =
+      rawRoof && (roofType === 'flat' || roofType === 'shed' || roofType === 'gable' || roofType === 'hip')
+        ? {
+            type: roofType,
+            height: round(clamp(Number(rawRoof.height) || 2.4, 0.5, 15), 1),
+          }
+        : undefined;
     return {
       id,
       zone_id: String(b.zone_id || ''),
@@ -470,6 +484,8 @@ export function normalizeBlocksWithAdjustments(blocks: unknown, site: SiteInfo):
       color: String(b.color || '#c3ccd4'),
       note,
       ...(polygon ? { polygon } : {}),
+      ...(rotDeg !== undefined ? { rotDeg } : {}),
+      ...(roof ? { roof } : {}),
     } as MassingBlock;
   });
   return { blocks: out, adjustments };
@@ -483,6 +499,8 @@ export interface MassingBlock extends DerivedBlock {
   insets?: { n: number; s: number; e: number; w: number }[];
   levelId?: string;
   slabThickness?: number;
+  rotDeg?: number;
+  roof?: { type: 'flat' | 'shed' | 'gable' | 'hip'; height: number };
 }
 
 /** 将任意简单多边形（含 L 形等凹多边形）沿 [y0, y1] 挤出为闭合水密棱柱，法线朝外。 */

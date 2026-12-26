@@ -250,6 +250,25 @@ describe('P4 体块模块 · 端到端', () => {
     const ifcRes = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${mId}/ifc`);
     expect(ifcRes.status).toBe(200);
     expect(ifcRes.payload).toContain('IFCAREAMEASURE(');
+
+    // 持久化 rotDeg 与 roof，并端到端验证 GET /massings/:id/3dm 返回有效 openNURBS 文件
+    const patchedBlocks = mRes.body.blocks.map((b: Record<string, unknown>) => ({
+      ...b,
+      rotDeg: 25,
+      roof: { type: 'gable', height: 3.2 },
+    }));
+    const pRes = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/massings/${mId}`, {
+      blocks: patchedBlocks,
+    });
+    expect(pRes.status).toBe(200);
+    expect(pRes.body.blocks[0].rotDeg).toBe(25);
+    expect(pRes.body.blocks[0].roof).toEqual({ type: 'gable', height: 3.2 });
+
+    const r3Res = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${mId}/3dm`);
+    expect(r3Res.status).toBe(200);
+    expect(String(r3Res.headers['content-type'])).toContain('application/octet-stream');
+    expect(String(r3Res.headers['content-disposition'])).toContain(`massing-${mId}.3dm`);
+    expect(r3Res.payload.slice(0, 32)).toContain('3D Geometry File Format');
   });
 
   it('DELETE 后 GET 404，文案一致', async () => {

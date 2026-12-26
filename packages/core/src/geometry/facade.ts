@@ -84,6 +84,23 @@ export function normalizeParams(input?: Partial<FacadeParams> | null): FacadePar
  * 关键在**用世界坐标而非局部坐标** —— 这样每一栋的波纹方向一致，
  * 远处看像整片场地被一层布罩住；各算各的会变成一堆方向乱掉的刺。
  */
+/** 若体块存在 rotDeg，将局部坐标 (x, y) 绕体块中心旋转到世界坐标用于波纹场采样。 */
+function toWorldXY(block: MassingBlock, x: number, y: number): XY {
+  const rotDeg = Number(block.rotDeg) || 0;
+  if (Math.abs(rotDeg) < 0.01) return { x, y };
+  const rad = (rotDeg * Math.PI) / 180;
+  const cx = num(block.ox, 0) + num(block.mW, 0) / 2;
+  const cy = num(block.oy, 0) + num(block.mD, 0) / 2;
+  const dx = x - cx;
+  const dy = y - cy;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return {
+    x: cx + dx * c + dy * s,
+    y: cy - dx * s + dy * c,
+  };
+}
+
 function wave(x: number, y: number, z: number, p: FacadeParams): number {
   const rad = (p.wdir * Math.PI) / 180;
   const s = x * Math.cos(rad) + y * Math.sin(rad);
@@ -170,11 +187,13 @@ function finsForFace(
 
     const a0 = at(t0);
     const a1 = at(t1);
+    const w0 = toWorldXY(block, a0.x, a0.y);
+    const w1 = toWorldXY(block, a1.x, a1.y);
     const zBottom = base + floor.bottom;
 
     // 顶点高度按顶部锯齿裁剪
-    const zTopA = base + Math.min(floor.top, totalH * topRatio(a0.x, a0.y, p));
-    const zTopB = base + Math.min(floor.top, totalH * topRatio(a1.x, a1.y, p));
+    const zTopA = base + Math.min(floor.top, totalH * topRatio(w0.x, w0.y, p));
+    const zTopB = base + Math.min(floor.top, totalH * topRatio(w1.x, w1.y, p));
     if (zTopA <= zBottom + 0.05 && zTopB <= zBottom + 0.05) continue;
 
     // 竖向按 1.1 m 细分，让外挑沿高度连续变化
@@ -186,10 +205,10 @@ function finsForFace(
     for (let k = 0; k < zs.length - 1; k += 1) {
       const zb = zs[k]!;
       const zt = zs[k + 1]!;
-      const dA = depthAt(a0.x, a0.y, zb - base, totalH, p);
-      const dB = depthAt(a1.x, a1.y, zb - base, totalH, p);
-      const dAt = depthAt(a0.x, a0.y, zt - base, totalH, p);
-      const dBt = depthAt(a1.x, a1.y, zt - base, totalH, p);
+      const dA = depthAt(w0.x, w0.y, zb - base, totalH, p);
+      const dB = depthAt(w1.x, w1.y, zb - base, totalH, p);
+      const dAt = depthAt(w0.x, w0.y, zt - base, totalH, p);
+      const dBt = depthAt(w1.x, w1.y, zt - base, totalH, p);
 
       // 内侧贴墙、外侧挑出：形成一片有厚度的鳍片
       const inA: Pt3 = { x: a0.x, y: a0.y, z: zb };
@@ -245,9 +264,11 @@ function finsForEdge(
     const t1 = ((i + 1) / count) * span;
     const a0 = { x: p0.x + ux * t0, y: p0.y + uy * t0 };
     const a1 = { x: p0.x + ux * t1, y: p0.y + uy * t1 };
+    const w0 = toWorldXY(block, a0.x, a0.y);
+    const w1 = toWorldXY(block, a1.x, a1.y);
     const zBottom = base + floor.bottom;
-    const zTopA = base + Math.min(floor.top, totalH * topRatio(a0.x, a0.y, p));
-    const zTopB = base + Math.min(floor.top, totalH * topRatio(a1.x, a1.y, p));
+    const zTopA = base + Math.min(floor.top, totalH * topRatio(w0.x, w0.y, p));
+    const zTopB = base + Math.min(floor.top, totalH * topRatio(w1.x, w1.y, p));
     if (zTopA <= zBottom + 0.05 && zTopB <= zBottom + 0.05) continue;
 
     const seg = 1.1;
@@ -258,10 +279,10 @@ function finsForEdge(
     for (let k = 0; k < zs.length - 1; k += 1) {
       const zb = zs[k]!;
       const zt = zs[k + 1]!;
-      const dA = depthAt(a0.x, a0.y, zb - base, totalH, p);
-      const dB = depthAt(a1.x, a1.y, zb - base, totalH, p);
-      const dAt = depthAt(a0.x, a0.y, zt - base, totalH, p);
-      const dBt = depthAt(a1.x, a1.y, zt - base, totalH, p);
+      const dA = depthAt(w0.x, w0.y, zb - base, totalH, p);
+      const dB = depthAt(w1.x, w1.y, zb - base, totalH, p);
+      const dAt = depthAt(w0.x, w0.y, zt - base, totalH, p);
+      const dBt = depthAt(w1.x, w1.y, zt - base, totalH, p);
 
       const outA: Pt3 = { x: a0.x + nx * dA, y: a0.y + ny * dA, z: zb };
       const outB: Pt3 = { x: a1.x + nx * dB, y: a1.y + ny * dB, z: zb };

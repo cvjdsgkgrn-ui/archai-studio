@@ -7,6 +7,7 @@ DXF 与 IFC 全部手写，不借第三方；.3dm 必须借 rhino3dm（二进制
 """
 from __future__ import annotations
 
+import math
 import uuid
 
 MM = 1000.0
@@ -292,6 +293,183 @@ def to_ifc(deepen: dict) -> str:
 
 
 # ── .3dm ─────────────────────────────────────────────────────────────────────
+def _rotate_xy(x: float, y: float, cx: float, cy: float, rot_deg: float) -> tuple[float, float]:
+    if abs(rot_deg) < 0.01:
+        return (x, y)
+    rad = math.radians(rot_deg)
+    dx = x - cx
+    dy = y - cy
+    c = math.cos(rad)
+    s = math.sin(rad)
+    return (cx + dx * c + dy * s, cy - dx * s + dy * c)
+
+
+def _get_or_add_vertex(mesh, cache: dict[tuple[float, float, float], int], pt: tuple[float, float, float]) -> int:
+    key = (round(pt[0], 6), round(pt[1], 6), round(pt[2], 6))
+    idx = cache.get(key)
+    if idx is None:
+        idx = mesh.Vertices.Add(pt[0], pt[1], pt[2])
+        cache[key] = idx
+    return idx
+
+
+def _add_tri(
+    mesh,
+    cache: dict[tuple[float, float, float], int],
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    c: tuple[float, float, float],
+) -> None:
+    i0 = _get_or_add_vertex(mesh, cache, a)
+    i1 = _get_or_add_vertex(mesh, cache, b)
+    i2 = _get_or_add_vertex(mesh, cache, c)
+    mesh.Faces.AddFace(i0, i1, i2)
+
+
+def _add_quad(
+    mesh,
+    cache: dict[tuple[float, float, float], int],
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    c: tuple[float, float, float],
+    d: tuple[float, float, float],
+) -> None:
+    i0 = _get_or_add_vertex(mesh, cache, a)
+    i1 = _get_or_add_vertex(mesh, cache, b)
+    i2 = _get_or_add_vertex(mesh, cache, c)
+    i3 = _get_or_add_vertex(mesh, cache, d)
+    mesh.Faces.AddFace(i0, i1, i2, i3)
+
+
+def _build_roof_mesh(c: dict, r3):
+    """根据构件的 roof={type, height(mm)} 生成共享顶点、封底的闭合坡屋顶 Mesh（米制，Z 轴向上）。"""
+    roof = c.get("roof")
+    if not isinstance(roof, dict):
+        return None
+    rtype = roof.get("type")
+    if rtype not in ("shed", "gable", "hip"):
+        return None
+    rh = float(roof.get("height") or 0) / MM
+    if rh <= 0.05:
+        return None
+
+    ox, oy, oz = c["origin"][0] / MM, c["origin"][1] / MM, c["origin"][2] / MM
+    w = c["width"] / MM
+    d = c["depth"] / MM
+    h = (c.get("heightZ") or c.get("thickness") or 0) / MM
+    z0 = oz + h
+    z1 = z0 + rh
+    rot_deg = float(c.get("rotDeg") or 0)
+    cx = ox + w / 2.0
+    cy = oy + d / 2.0
+
+    mesh = r3.Mesh()
+    cache: dict[tuple[float, float, float], int] = {}
+
+    poly = c.get("polygon")
+    if c.get("isPolygon") and isinstance(poly, list) and len(poly) >= 3:
+        pts = [(pt[0] / MM, pt[1] / MM) for pt in poly]
+        n = len(pts)
+        pcx = sum(p[0] for p in pts) / n
+        pcy = sum(p[1] for p in pts) / n
+        c_bot = (pcx, pcy, z0)
+        if rtype == "shed":
+            ys = [p[1] for p in pts]
+            min_y, max_y = min(ys), max(ys)
+            span = max(0.01, max_y - min_y)
+            z_at = lambda py: z0 + rh * (1.0 - (py - min_y) / span)
+            c_top = (pcx, pcy, z_at(pcy))
+            for i in range(n):
+                a = pts[i]
+                b = pts[(i + 1) % n]
+                a0 = (a[0], a[1], z0)
+                b0 = (b[0], b[1], z0)
+                a1 = (a[0], a[1], z_at(a[1]))
+                b1 = (b[0], b[1], z_at(b[1]))
+                _add_tri(mesh, cache, a1, b1, c_top)
+                _add_quad(mesh, cache, a0, b0, b1, a1)
+                _add_tri(mesh, cache, b0, a0, c_bot)
+        else:
+            apex = (pcx, pcy, z1)
+            for i in range(n):
+                a = pts[i]
+                b = pts[(i + 1) % n]
+                a0 = (a[0], a[1], z0)
+                b0 = (b[0], b[1], z0)
+                _add_tri(mesh, cache, a0, b0, apex)
+                _add_tri(mesh, cache, b0, a0, c_bot)
+    else:
+        def pt3(x: float, y: float, z: float) -> tuple[float, float, float]:
+            rx, ry = _rotate_xy(x, y, cx, cy, rot_deg)
+            return (rx, ry, z)
+
+        x0, x1 = ox, ox + w
+        y0, y1 = oy, oy + d
+        nw0 = pt3(x0, y0, z0)
+        ne0 = pt3(x1, y0, z0)
+        se0 = pt3(x1, y1, z0)
+        sw0 = pt3(x0, y1, z0)
+
+        # 封底面（保证 Brep.CreateFromMesh 输出闭合实体 IsSolid=True）
+        _add_quad(mesh, cache, nw0, ne0, se0, sw0)
+
+        if rtype == "shed":
+            nw1 = pt3(x0, y0, z1)
+            ne1 = pt3(x1, y0, z1)
+            _add_quad(mesh, cache, nw1, sw0, se0, ne1)
+            _add_quad(mesh, cache, ne0, nw0, nw1, ne1)
+            _add_tri(mesh, cache, nw0, sw0, nw1)
+            _add_tri(mesh, cache, ne0, ne1, se0)
+        elif rtype == "gable":
+            if w >= d:
+                ym = oy + d / 2.0
+                rw = pt3(x0, ym, z1)
+                re = pt3(x1, ym, z1)
+                _add_quad(mesh, cache, rw, sw0, se0, re)
+                _add_quad(mesh, cache, re, ne0, nw0, rw)
+                _add_tri(mesh, cache, nw0, sw0, rw)
+                _add_tri(mesh, cache, se0, ne0, re)
+            else:
+                xm = ox + w / 2.0
+                rn = pt3(xm, y0, z1)
+                rs = pt3(xm, y1, z1)
+                _add_quad(mesh, cache, rs, se0, ne0, rn)
+                _add_quad(mesh, cache, rn, nw0, sw0, rs)
+                _add_tri(mesh, cache, ne0, nw0, rn)
+                _add_tri(mesh, cache, sw0, se0, rs)
+        else:
+            # hip（四坡）：正方形退化为四棱锥
+            if w >= d:
+                inset = d / 2.0
+                ym = oy + d / 2.0
+                if abs(w - d) < 1e-4:
+                    apex = pt3(cx, cy, z1)
+                    _add_tri(mesh, cache, sw0, se0, apex)
+                    _add_tri(mesh, cache, se0, ne0, apex)
+                    _add_tri(mesh, cache, ne0, nw0, apex)
+                    _add_tri(mesh, cache, nw0, sw0, apex)
+                else:
+                    rw = pt3(x0 + inset, ym, z1)
+                    re = pt3(x1 - inset, ym, z1)
+                    _add_quad(mesh, cache, rw, sw0, se0, re)
+                    _add_quad(mesh, cache, re, ne0, nw0, rw)
+                    _add_tri(mesh, cache, nw0, sw0, rw)
+                    _add_tri(mesh, cache, se0, ne0, re)
+            else:
+                inset = w / 2.0
+                xm = ox + w / 2.0
+                rn = pt3(xm, y0 + inset, z1)
+                rs = pt3(xm, y1 - inset, z1)
+                _add_quad(mesh, cache, rs, se0, ne0, rn)
+                _add_quad(mesh, cache, rn, nw0, sw0, rs)
+                _add_tri(mesh, cache, ne0, nw0, rn)
+                _add_tri(mesh, cache, sw0, se0, rs)
+
+    mesh.Normals.ComputeNormals()
+    mesh.Compact()
+    return mesh
+
+
 def to_3dm(deepen: dict, path):
     """需要 rhino3dm（MIT，不需要 Rhino 许可）。Layer 与 UserString 都能带，回校靠 componentId。"""
     import rhino3dm as r3
@@ -299,7 +477,11 @@ def to_3dm(deepen: dict, path):
     model = r3.File3dm()
     model.Settings.ModelUnitSystem = r3.UnitSystem.Meters
     layers = {}
-    for name, color in (("archai::mass", (150, 150, 150, 255)), ("archai::slab", (30, 30, 150, 255))):
+    for name, color in (
+        ("archai::mass", (150, 150, 150, 255)),
+        ("archai::slab", (30, 30, 150, 255)),
+        ("archai::roof", (126, 147, 179, 255)),
+    ):
         layer = r3.Layer()
         layer.Name = name
         layer.Color = color
@@ -330,5 +512,24 @@ def to_3dm(deepen: dict, path):
             bbox = r3.BoundingBox(r3.Point3d(ox, oy, oz), r3.Point3d(ox + w, oy + d, oz + h))
             brep = r3.Brep.CreateFromBox(r3.Box(bbox))
             model.Objects.AddBrep(brep, attrs)
+
+        roof_mesh = _build_roof_mesh(c, r3)
+        if roof_mesh is not None:
+            rattrs = r3.ObjectAttributes()
+            rattrs.LayerIndex = layers["archai::roof"]
+            rattrs.Name = f"{c['id']}_roof"
+            rattrs.SetUserString("componentId", c["id"])
+            rattrs.SetUserString("archaiType", "roof")
+            rattrs.SetUserString("roofType", str(c["roof"]["type"]))
+            roof_brep = (
+                r3.Brep.CreateFromMesh(roof_mesh, True)
+                if hasattr(r3.Brep, "CreateFromMesh")
+                else None
+            )
+            if roof_brep is not None:
+                model.Objects.AddBrep(roof_brep, rattrs)
+            else:
+                model.Objects.AddMesh(roof_mesh, rattrs)
+
     model.Write(str(path), 6)
     return str(path)

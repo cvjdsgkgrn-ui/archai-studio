@@ -81,8 +81,17 @@ def _raw_components(geo: dict):
         first_poly = _poly_mm(first.get("polygon"))
         if first_poly:
             mass["polygon"] = first_poly
+            mass["isPolygon"] = True
         if first.get("area") is not None:
             mass["area"] = round(float(first["area"]), 2)
+        rot_deg = block.get("rotDeg")
+        if isinstance(rot_deg, (int, float)) and abs(float(rot_deg)) >= 0.01:
+            mass["rotDeg"] = round(float(rot_deg), 1)
+        roof = block.get("roof")
+        if isinstance(roof, dict) and roof.get("type") in ("shed", "gable", "hip"):
+            rh_mm = _mm(roof.get("height") or 0)
+            if rh_mm > 50:
+                mass["roof"] = {"type": roof["type"], "height": rh_mm}
         out.append(mass)
     return out
 

@@ -13,6 +13,14 @@ export const InsetSchema = z.object({
 
 export type Inset = z.infer<typeof InsetSchema>;
 
+/** 屋顶形态与坡高（米）。 */
+export const RoofSchema = z.object({
+  type: z.enum(['flat', 'shed', 'gable', 'hip']).default('flat'),
+  height: z.number().min(0.5).max(15).default(2.4),
+});
+
+export type Roof = z.infer<typeof RoofSchema>;
+
 /**
  * 一个体块。
  * 硬约束：heights 的长度必须等于 layers，否则退台会沿用旧数组（这是旧实现修过的 bug）。
@@ -37,6 +45,8 @@ export const BlockSchema = z.object({
   color: z.string().max(20).default('#c3ccd4'),
   note: z.string().max(200).default(''),
   polygon: z.array(PointSchema).min(3).optional(),
+  rotDeg: z.number().min(-180).max(180).optional(),
+  roof: RoofSchema.optional(),
 });
 
 export type Block = z.infer<typeof BlockSchema>;

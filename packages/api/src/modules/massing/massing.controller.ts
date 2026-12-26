@@ -17,6 +17,7 @@ import type { FastifyReply } from 'fastify';
 import { toDxf, dxfSummary, toIfc, ifcSummary, facadeToObj, facadeSummary, themeSvg } from '@archai/core';
 import { MassingService } from './massing.service.js';
 import { MASSING_SVC } from './massing.tokens.js';
+import { exportMassingTo3dm } from './rhino-export.js';
 
 @ApiTags('massings')
 @Controller()
@@ -151,6 +152,18 @@ export class MassingController {
   facade(@Param('id', ParseIntPipe) id: number, @Query('style') style: string | undefined) {
     const massing = this.svc.get(id);
     return facadeSummary(massing.blocks, style ? { style: style as never } : {});
+  }
+
+  @Get('massings/:id/3dm')
+  @ApiOperation({ summary: 'Rhino .3dm 体量（通过 bridge/rhino3dm 生成，支持多边形与旋转）' })
+  async threeDm(@Param('id', ParseIntPipe) id: number, @Res() reply: FastifyReply): Promise<void> {
+    const massing = this.svc.get(id);
+    const buf = await exportMassingTo3dm(massing.blocks);
+    reply
+      .status(200)
+      .header('Content-Type', 'application/octet-stream')
+      .header('Content-Disposition', `attachment; filename="massing-${id}.3dm"`)
+      .send(buf);
   }
 
   @Get('massings/:id/facade.obj')
