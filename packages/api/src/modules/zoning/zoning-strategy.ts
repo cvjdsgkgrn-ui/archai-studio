@@ -177,7 +177,12 @@ export function buildStrategicZones(params: {
   siteArea: number;
   siteData: Record<string, unknown>;
   fallbackZones?: Zone[];
-}): { zones: Zone[]; analysis: string; strategyKey: ZoningStrategyKey } | null {
+}): {
+  zones: Zone[];
+  analysis: string;
+  strategyKey: ZoningStrategyKey;
+  programBindings: Record<string, string[]>;
+} | null {
   const rawStrat = String(params.strategy ?? 'auto').toLowerCase() as ZoningStrategyKey;
   const strategyInput: ZoningStrategyKey = ['auto', 'rule', 'brief', 'atrium', 'courtyard', 'linear'].includes(rawStrat)
     ? rawStrat
@@ -193,17 +198,22 @@ export function buildStrategicZones(params: {
     strategyInput === 'auto' ? inferAutoStrategy(decisions) : strategyInput;
 
   // 若用户主动选了 atrium/courtyard/linear 但尚未录入结构化任务书，用 fallbackZones 里的功能项重新排布
+  const programBindings: Record<string, string[]> = {};
   const seedItems =
     programs.length > 0
-      ? programs.map((p, idx) => ({
-          id: `prog-${idx + 1}`,
-          label: p.count > 1 ? `${p.name}×${p.count}` : p.name,
-          kind: p.kind,
-          floors: p.floors,
-          weight: p.area / Math.max(1, p.floors || 1),
-          targetArea: p.area,
-          note: `任务书目标 ${Math.round(p.area)} ㎡${p.floors > 0 ? `（约 ${p.floors}F）` : ''}`,
-        }))
+      ? programs.map((p, idx) => {
+          const id = `prog-${idx + 1}`;
+          programBindings[p.name] = [...(programBindings[p.name] ?? []), id];
+          return {
+            id,
+            label: p.count > 1 ? `${p.name}×${p.count}` : p.name,
+            kind: p.kind,
+            floors: p.floors,
+            weight: p.area / Math.max(1, p.floors || 1),
+            targetArea: p.area,
+            note: `任务书目标 ${Math.round(p.area)} ㎡${p.floors > 0 ? `（约 ${p.floors}F）` : ''}`,
+          };
+        })
       : (params.fallbackZones ?? []).map((z, idx) => ({
           id: z.id || `z-${idx + 1}`,
           label: z.label,
@@ -327,5 +337,6 @@ export function buildStrategicZones(params: {
     zones,
     analysis: `${parts.join('。')}。`,
     strategyKey: resolvedStrategy,
+    programBindings,
   };
 }

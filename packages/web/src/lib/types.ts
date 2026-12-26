@@ -102,6 +102,7 @@ export interface Zoning {
   revision: number;
   zone_count: number;
   legacy_note: string;
+  site_data?: Record<string, unknown>;
   adjustments?: ClampAdjustment[];
   created_at: string;
 }

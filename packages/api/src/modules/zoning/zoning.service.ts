@@ -261,11 +261,14 @@ export class ZoningService {
       boundary: clippedIrregular ? boundary : undefined,
       holes: clippedIrregular ? holes : undefined,
     });
-    // 竖向信息与不规则红线要跟着分区一起落库，后续出图与体块阶段才能读到同一份口径。
+    // 竖向信息、不规则红线与任务书功能绑定映射跟着分区一起落库，改名后面积对账不丢失。
     const storedSiteData: Record<string, unknown> = {
       ...(siteData || {}),
       ...(info.vertical ? { vertical: info.vertical } : {}),
       ...(clippedIrregular ? { boundary, holes } : {}),
+      ...(strategic && Object.keys(strategic.programBindings).length > 0
+        ? { programBindings: strategic.programBindings }
+        : {}),
     };
     const ts = nowIso();
     const inserted = this.db
@@ -325,6 +328,26 @@ export class ZoningService {
     const analysis =
       patch.analysis !== undefined ? String(patch.analysis).slice(0, 2000) : (current.analysis ?? '');
     const svg = buildSvg({ zones: normalized, info, title, analysis });
+    const nextSiteData: Record<string, unknown> = { ...(current.site_data || {}) };
+    if (
+      patch.program_bindings &&
+      typeof patch.program_bindings === 'object' &&
+      !Array.isArray(patch.program_bindings)
+    ) {
+      const sanitized: Record<string, string[]> = {};
+      for (const [progName, ids] of Object.entries(
+        patch.program_bindings as Record<string, unknown>,
+      )) {
+        const key = progName.trim().slice(0, 60);
+        if (!key || !Array.isArray(ids)) continue;
+        const cleanIds = ids
+          .map((x) => String(x ?? '').trim())
+          .filter(Boolean)
+          .slice(0, 12);
+        if (cleanIds.length > 0) sanitized[key] = cleanIds;
+      }
+      nextSiteData.programBindings = sanitized;
+    }
     this.db
       .update(zonings)
       .set({
@@ -335,6 +358,7 @@ export class ZoningService {
         site_w: info.width,
         site_d: info.depth,
         site_area: info.area,
+        site_data: JSON.stringify(nextSiteData),
         revision: (Number(current.revision) || 1) + 1,
         updated_at: nowIso(),
       })

@@ -193,6 +193,36 @@ describe('P4 images + debates', () => {
     const proj = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}`);
     expect(proj.body.site_data.debateDecisions[0].debateId).toBe(debateId);
     expect(proj.body.site_data.brief_spec.checklist[0].text).toContain('核验中庭防火分区');
+
+    // 辩论进行中支持改名与换色/换头像，并同步更新评审矩阵和历史群聊消息中的角色名
+    const renameRes = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/debates/${debateId}`, {
+      roles: [
+        {
+          id: 'architect',
+          name: '林筑',
+          dimension: '方案开放性',
+          persona: '空间原型',
+          weight: 4,
+          color: 'teal',
+          avatar: 'dome',
+        },
+        {
+          id: 'heritage',
+          name: '沈脉',
+          dimension: '历史风貌',
+          persona: '最小干预原则',
+          weight: 5,
+          color: 'plum',
+          avatar: 'bot',
+          custom: true,
+        },
+      ],
+    });
+    expect(renameRes.status).toBe(200);
+    expect(renameRes.body.roles[0].color).toBe('teal');
+    expect(renameRes.body.roles[0].avatar).toBe('dome');
+    expect(renameRes.body.rounds.map((r: { roleName: string }) => r.roleName)).toEqual(['林筑', '沈脉']);
+    expect(renameRes.body.groupMessages.at(-1).roleName).toBe('沈脉');
   });
 
   it('autoTag 的判定与 core 完全一致（api 不重算）', () => {

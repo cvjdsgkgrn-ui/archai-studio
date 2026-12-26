@@ -19,6 +19,7 @@ import {
   useOverview,
   useProject,
   useSite,
+  useUpdateZoning,
   useZonings,
 } from '../../lib/queries.js';
 import { download, fileUrl } from '../../lib/api.js';
@@ -103,6 +104,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   const staleZoning = overview.data?.stale?.zoning;
   const create = useCreateZoning(projectId);
   const createMassing = useCreateMassing(projectId);
+  const updateZoning = useUpdateZoning(projectId);
   const remove = useDeleteZoning(projectId);
   const duplicate = useDuplicateZoning(projectId);
 
@@ -512,7 +514,20 @@ export function ZoningStage({ projectId }: { projectId: number }) {
 
       <SupportingPaneLayout
         primary={primaryStudio}
-        supporting={<AreaBudgetPanel project={project.data} zoning={activeZoning} />}
+        supporting={
+          <AreaBudgetPanel
+            project={project.data}
+            zoning={activeZoning}
+            savingBindings={updateZoning.isPending}
+            onSaveBindings={(nextBindings) => {
+              if (!activeZoning) return;
+              updateZoning.mutate(
+                { id: activeZoning.id, patch: { program_bindings: nextBindings } },
+                { onSuccess: () => notify({ tone: 'ok', title: '已更新任务书功能绑定' }) },
+              );
+            }}
+          />
+        }
         supportingTitle="面积对账与决策核查"
         storageKey="zoning-studio-inspector"
         defaultSupportingWidth={320}

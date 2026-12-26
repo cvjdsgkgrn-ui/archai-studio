@@ -28,6 +28,7 @@ vi.mock('../../lib/queries.js', async (importOriginal) => {
     useZonings: vi.fn(),
     useMeta: vi.fn(),
     useCreateZoning: vi.fn(),
+    useUpdateZoning: vi.fn(),
     useCreateMassing: vi.fn(),
     useDeleteZoning: vi.fn(),
     useDuplicateZoning: vi.fn(),
@@ -44,6 +45,7 @@ import {
   useOverview,
   useProject,
   useSite,
+  useUpdateZoning,
   useZonings,
 } from '../../lib/queries.js';
 import { ZoningStage } from './ZoningStage.js';
@@ -145,6 +147,7 @@ beforeEach(() => {
   vi.mocked(useOverview).mockReturnValue(queryResult({ stale: {} }));
   vi.mocked(useMeta).mockReturnValue(queryResult(meta));
   vi.mocked(useCreateZoning).mockReturnValue(mutationResult());
+  vi.mocked(useUpdateZoning).mockReturnValue(mutationResult());
   vi.mocked(useCreateMassing).mockReturnValue(mutationResult());
   vi.mocked(useDeleteZoning).mockReturnValue(mutationResult());
   vi.mocked(useDuplicateZoning).mockReturnValue(mutationResult());
@@ -256,5 +259,54 @@ describe('ZoningStage', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('分区改名后支持通过右侧面积对账面板手动绑定并持久化 program_bindings', async () => {
+    const updateZoningMutate = vi.fn();
+    vi.mocked(useUpdateZoning).mockReturnValue({
+      ...(mutationResult() as Record<string, unknown>),
+      mutate: updateZoningMutate,
+    } as never);
+    vi.mocked(useProject).mockReturnValue(
+      queryResult({
+        ...project,
+        site_data: {
+          width: 60,
+          depth: 40,
+          brief_spec: {
+            programs: [{ name: '主阅览大厅', area: 960, count: 1 }],
+          },
+        },
+      }),
+    );
+    setZonings([
+      {
+        ...zoning,
+        zones: [
+          {
+            ...zoning.zones[0]!,
+            id: 'z-renamed',
+            label: '光影盒',
+            area: 480,
+            floors: 2,
+          },
+        ],
+      },
+    ]);
+
+    render(<ZoningStage projectId={1} />);
+
+    expect(await screen.findByText('未落位')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '绑定' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ 光影盒' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存绑定' }));
+
+    expect(updateZoningMutate).toHaveBeenCalledWith(
+      {
+        id: 7,
+        patch: { program_bindings: { 主阅览大厅: ['z-renamed'] } },
+      },
+      expect.any(Object),
+    );
   });
 });
