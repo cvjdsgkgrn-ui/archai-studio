@@ -4,7 +4,14 @@ import type { SiteLocation } from '@archai/core';
 import { Button } from '../../../components/Button.js';
 import { Input, Label } from '../../../components/Field.js';
 import { IconCamera, IconClose, IconMapPin, IconSearch } from '../../../components/Icons.js';
-import { fileUrl, searchSiteMap, type SiteMapSearchItem } from '../../../lib/api.js';
+import {
+  fileUrl,
+  getSiteMapConfig,
+  saveSiteMapConfig,
+  searchSiteMap,
+  testSiteMapTile,
+  type SiteMapSearchItem,
+} from '../../../lib/api.js';
 import {
   latLngToTile,
   mercatorMetersPerPixel,
@@ -88,6 +95,10 @@ export function SiteMapPickerModal({
   const [style, setStyle] = useState<TileStyle>('osm');
   const [customTileDraft, setCustomTileDraft] = useState(readSavedCustomTileUrl);
   const [customTileActive, setCustomTileActive] = useState(readSavedCustomTileUrl);
+  const [customTileRevision, setCustomTileRevision] = useState(0);
+  const [serverTileSource, setServerTileSource] = useState<'settings' | 'env' | 'none'>('none');
+  const [savingCustomTile, setSavingCustomTile] = useState(false);
+  const [testingCustomTile, setTestingCustomTile] = useState(false);
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -109,6 +120,22 @@ export function SiteMapPickerModal({
     }
     setSearchResults([]);
     setStatusMsg(null);
+    let active = true;
+    void getSiteMapConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setServerTileSource(cfg.activeSource);
+        if (cfg.customTileUrl) {
+          setCustomTileDraft(cfg.customTileUrl);
+          setCustomTileActive('');
+        }
+      })
+      .catch(() => {
+        /* 测试环境或离线时忽略 */
+      });
+    return () => {
+      active = false;
+    };
   }, [initialLocation, open]);
 
   useEffect(() => {
@@ -138,7 +165,7 @@ export function SiteMapPickerModal({
         const top = offsetY + dy * TILE_SIZE;
         if (left + TILE_SIZE < 0 || left > VIEW_W || top + TILE_SIZE < 0 || top > VIEW_H) continue;
         list.push({
-          key: `${style}-${customTileActive}-${zoom}-${tx}-${ty}`,
+          key: `${style}-${customTileActive}-${customTileRevision}-${zoom}-${tx}-${ty}`,
           url: tileUrl(style, zoom, tx, ty, customTileActive),
           left,
           top,
@@ -148,7 +175,7 @@ export function SiteMapPickerModal({
       }
     }
     return list;
-  }, [centerTile.x, centerTile.y, customTileActive, style, zoom]);
+  }, [centerTile.x, centerTile.y, customTileActive, customTileRevision, style, zoom]);
 
   if (!open) return null;
 
@@ -196,15 +223,49 @@ export function SiteMapPickerModal({
     }
   };
 
-  const handleApplyCustomTile = () => {
+  const handleSaveCustomTile = async () => {
     const next = customTileDraft.trim();
     if (next && (!next.includes('{z}') || !next.includes('{x}') || !next.includes('{y}'))) {
-      setStatusMsg('自定义瓦片模板需包含 {z}、{x}、{y} 占位符，留空则使用服务端 .env 中的 ARCHAI_MAP_TILE_URL。');
+      setStatusMsg('自定义瓦片模板需包含 {z}、{x}、{y} 占位符，留空则恢复使用服务端 .env 配置。');
       return;
     }
-    saveCustomTileUrl(next);
-    setCustomTileActive(next);
-    setStatusMsg(next ? '已应用并记住自定义瓦片图源。' : '已清空本地模板，将使用服务端 .env 配置。');
+    setSavingCustomTile(true);
+    setStatusMsg(null);
+    try {
+      const cfg = await saveSiteMapConfig(next);
+      setServerTileSource(cfg.activeSource);
+      saveCustomTileUrl('');
+      setCustomTileActive('');
+      setCustomTileRevision((v) => v + 1);
+      setStatusMsg(
+        next
+          ? '已保存为本机图源（写入 settings.json，支持公网 HTTPS 及内网 HTTP 自建瓦片服务）。'
+          : '已清空本机自定义图源。',
+      );
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : '保存本机图源失败');
+    } finally {
+      setSavingCustomTile(false);
+    }
+  };
+
+  const handleTestCustomTile = async () => {
+    setTestingCustomTile(true);
+    setStatusMsg(null);
+    try {
+      const res = await testSiteMapTile('custom', customTileActive || undefined);
+      if (res.ok) {
+        setStatusMsg(
+          `图源连通正常（耗时 ${res.latencyMs} ms，样本瓦片 ${Math.round(((res.bytes ?? 0) / 1024) * 10) / 10} KB）。`,
+        );
+      } else {
+        setStatusMsg(`图源连通失败：${res.error || '无法读取样本瓦片'}`);
+      }
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : '连通测试失败');
+    } finally {
+      setTestingCustomTile(false);
+    }
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -517,17 +578,40 @@ export function SiteMapPickerModal({
           {route === 'online' ? (
             <>
               {style === 'custom' ? (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-line bg-surface-2/60 p-2">
-                  <Input
-                    aria-label="自定义瓦片模板"
-                    className="min-w-[260px] flex-1 text-[11px]"
-                    placeholder="https://你的高速瓦片域名/{z}/{x}/{y}.png（留空则用 .env 配置）"
-                    value={customTileDraft}
-                    onChange={(e) => setCustomTileDraft(e.target.value)}
-                  />
-                  <Button size="sm" onClick={handleApplyCustomTile}>
-                    应用图源
-                  </Button>
+                <div className="grid gap-1.5 rounded-[8px] border border-line bg-surface-2/60 p-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Input
+                      aria-label="自定义瓦片模板"
+                      className="min-w-[240px] flex-1 text-[11px]"
+                      placeholder="支持公网 https:// 或内网 http:// 自建瓦片模板，含 {z}/{x}/{y}"
+                      value={customTileDraft}
+                      onChange={(e) => setCustomTileDraft(e.target.value)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={savingCustomTile}
+                      onClick={() => void handleSaveCustomTile()}
+                    >
+                      {savingCustomTile ? '保存中…' : '保存为本机图源'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={testingCustomTile}
+                      onClick={() => void handleTestCustomTile()}
+                    >
+                      {testingCustomTile ? '测试中…' : '测试连通'}
+                    </Button>
+                  </div>
+                  <p className="text-[10px] text-faint">
+                    当前生效：{
+                      serverTileSource === 'settings'
+                        ? '本机已保存图源（支持内网/HTTP，无需改 .env）'
+                        : serverTileSource === 'env'
+                          ? '服务端 .env（ARCHAI_MAP_TILE_URL）'
+                          : '尚未配置自定义图源'
+                    }
+                  </p>
                 </div>
               ) : null}
 

@@ -8,6 +8,8 @@ import { CHAIN_SVC } from '../chain/chain.tokens.js';
 import { CONFIG } from '../db/db.tokens.js';
 import { DB_HANDLE } from '../project/project.tokens.js';
 import type { ChainService } from '../project/chain.service.js';
+import type { SettingsService } from '../settings/settings.service.js';
+import { SETTINGS_SVC } from '../settings/settings.tokens.js';
 import { SiteAssetService } from './site-asset.service.js';
 import { SiteImportService } from './site-import.service.js';
 import { SiteMapProxyService } from './site-map-proxy.service.js';
@@ -54,5 +56,6 @@ export const siteMigrationServiceProvider: Provider = {
 
 export const siteMapProxyServiceProvider: Provider = {
   provide: SITE_MAP_PROXY_SVC,
-  useFactory: () => new SiteMapProxyService(),
+  useFactory: (settings: SettingsService) => new SiteMapProxyService(globalThis.fetch, settings),
+  inject: [SETTINGS_SVC],
 };

@@ -218,10 +218,39 @@ export interface SiteMapSearchItem {
   source: 'nominatim' | 'builtin';
 }
 
+export interface SiteMapConfig {
+  customTileUrl: string;
+  hasEnvCustomTile: boolean;
+  activeSource: 'settings' | 'env' | 'none';
+}
+
+export interface SiteMapTestResult {
+  ok: boolean;
+  latencyMs: number;
+  bytes?: number;
+  contentType?: string;
+  error?: string;
+}
+
 export function searchSiteMap(query: string): Promise<{ results: SiteMapSearchItem[] }> {
   return api.get<{ results: SiteMapSearchItem[] }>(
     `/site-map/search?q=${encodeURIComponent(query)}`,
   );
+}
+
+export function getSiteMapConfig(): Promise<SiteMapConfig> {
+  return api.get<SiteMapConfig>('/site-map/config');
+}
+
+export function saveSiteMapConfig(customTileUrl: string): Promise<SiteMapConfig> {
+  return api.put<SiteMapConfig>('/site-map/config', { customTileUrl });
+}
+
+export function testSiteMapTile(
+  source: 'osm' | 'satellite' | 'custom',
+  template?: string,
+): Promise<SiteMapTestResult> {
+  return api.post<SiteMapTestResult>('/site-map/test', { source, template });
 }
 
 /** 触发浏览器下载。用 <a download> 而不是 fetch+blob，省一次内存拷贝。 */

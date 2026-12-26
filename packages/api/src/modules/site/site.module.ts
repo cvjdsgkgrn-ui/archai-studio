@@ -9,9 +9,10 @@ import {
 } from './site.providers.js';
 import { ChainModule } from '../chain/chain.module.js';
 import { AttachmentModule } from '../attachment/attachment.module.js';
+import { SettingsModule } from '../settings/settings.module.js';
 
 @Module({
-  imports: [ChainModule, AttachmentModule],
+  imports: [ChainModule, AttachmentModule, SettingsModule],
   controllers: [SiteController],
   providers: [
     siteServiceProvider,

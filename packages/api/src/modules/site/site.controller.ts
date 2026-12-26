@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
   Res,
 } from '@nestjs/common';
@@ -92,9 +93,21 @@ export class SiteController {
   }
 
   @Get('site-map/config')
-  @ApiOperation({ summary: '读取地图代理配置状态（是否已配置服务端自定义图源）' })
+  @ApiOperation({ summary: '读取地图代理配置状态（含本机已保存的自定义图源）' })
   mapConfig() {
     return this.mapProxy.getConfig();
+  }
+
+  @Put('site-map/config')
+  @ApiOperation({ summary: '保存本机自定义地图瓦片图源（持久化到 settings.json，支持内网/HTTP 自建图源）' })
+  saveMapConfig(@Body() body: { customTileUrl?: string }) {
+    return this.mapProxy.saveConfig(body?.customTileUrl);
+  }
+
+  @Post('site-map/test')
+  @ApiOperation({ summary: '测试指定地图图源或自定义瓦片模板的连通性与延迟' })
+  testMapTile(@Body() body: { source?: string; template?: string }) {
+    return this.mapProxy.testTile(body?.source, body?.template);
   }
 
   @Get('site-map/tile')

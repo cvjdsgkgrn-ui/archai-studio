@@ -87,4 +87,35 @@ describe('SiteMapProxyService', () => {
       source: 'nominatim',
     });
   });
+
+  it('通过本机设置保存的内网 HTTP 自定义图源可正常代理并通过连通性测试', async () => {
+    const storeState: Record<string, unknown> = { map: { customTileUrl: '' } };
+    const mockSettings = {
+      all: () => storeState,
+      update: (patch: Record<string, unknown>) => {
+        storeState.map = { ...(storeState.map as Record<string, unknown>), ...(patch.map as Record<string, unknown>) };
+        return storeState;
+      },
+    };
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const fetchMock = vi.fn(async () =>
+      new Response(pngBytes, { status: 200, headers: { 'Content-Type': 'image/png' } }),
+    );
+    const svc = new SiteMapProxyService(fetchMock as unknown as typeof fetch, mockSettings);
+    const lanTemplate = ['http:', '', '192.168.1.10:8080', 'tiles', '{z}', '{x}', '{y}.png'].join('/');
+
+    // 显式保存到本机设置后允许内网 HTTP 自建图源
+    const cfg = svc.saveConfig(lanTemplate);
+    expect(cfg.activeSource).toBe('settings');
+    expect(cfg.customTileUrl).toBe(lanTemplate);
+
+    const probe = await svc.testTile('custom');
+    expect(probe.ok).toBe(true);
+    expect(probe.bytes).toBe(8);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 清空本机配置后恢复 none
+    const cleared = svc.saveConfig('');
+    expect(cleared.activeSource).toBe('none');
+  });
 });

@@ -39,6 +39,9 @@ export const SETTINGS_DEFAULTS = {
   style: {
     enabledDims: [] as string[],
   },
+  map: {
+    customTileUrl: '',
+  },
 };
 
 type Json = Record<string, unknown>;
@@ -245,6 +248,15 @@ export class SettingsService {
       }
       allowed.style = next;
     }
+    if (isPlainObject(patch.map)) {
+      const map = patch.map;
+      const curMap = (current.map ?? {}) as Json;
+      const next: Json = {};
+      if (map.customTileUrl !== undefined) {
+        next.customTileUrl = asString(map.customTileUrl, curMap.customTileUrl, 400);
+      }
+      allowed.map = next;
+    }
 
     const next = merge(current, allowed);
     writeJson(this.paths.settings, next, 0o600);
@@ -292,6 +304,7 @@ export class SettingsService {
       account: { ...account, hasToken: Boolean(this.accountToken()), baseUrl: account.baseUrl || '' },
       ui: s.ui,
       style: s.style,
+      map: s.map,
     };
   }
 

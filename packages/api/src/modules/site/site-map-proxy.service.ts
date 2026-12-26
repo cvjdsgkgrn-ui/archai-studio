@@ -1,6 +1,8 @@
 // 场地地图瓦片与地名搜索同源代理服务：
 // 1. 瓦片走服务端同源转发 + 内存 LRU 缓存，彻底消除浏览器 Canvas 截屏的 CORS 污染风险；
-// 2. 支持标准 OSM / Esri 卫星影像，并支持通过 ARCHAI_MAP_TILE_URL 配置自定义图源，严格白名单防 SSRF；
+// 2. 支持标准 OSM / Esri 卫星影像 / 自定义图源：
+//    - 通过本机设置持久化保存（settings.json）或 .env ARCHAI_MAP_TILE_URL 配置的图源支持内网/HTTP 自建瓦片服务；
+//    - GET 查询参数透传的临时模板仅允许公网 HTTPS，防止未授权 GET SSRF；
 // 3. 地名搜索在 Nominatim 不可达或超时时自动降级到内置中国主要城市与地标索引。
 import { HttpError, badRequest } from '../../common/http-error.js';
 
@@ -17,6 +19,17 @@ export interface MapSearchResult {
   lng: number;
   displayName: string;
   source: 'nominatim' | 'builtin';
+}
+
+export interface MapProxyConfigView {
+  customTileUrl: string;
+  hasEnvCustomTile: boolean;
+  activeSource: 'settings' | 'env' | 'none';
+}
+
+export interface MapSettingsStore {
+  all(): Record<string, unknown>;
+  update(patch: Record<string, unknown>): Record<string, unknown>;
 }
 
 interface CacheEntry {
@@ -104,7 +117,7 @@ function isBlockedHost(hostname: string): boolean {
 
 export function validateCustomTileTemplate(
   rawTemplate: string,
-  allowHttp = false,
+  allowLocalHttp = false,
 ): string {
   const tpl = rawTemplate.trim();
   if (!tpl) {
@@ -126,11 +139,11 @@ export function validateCustomTileTemplate(
   } catch {
     throw badRequest('自定义瓦片 URL 模板格式不合法');
   }
-  if (parsed.protocol !== 'https:' && !(allowHttp && parsed.protocol === 'http:')) {
-    throw badRequest('自定义瓦片图源仅支持 https:// 地址');
+  if (parsed.protocol !== 'https:' && !(allowLocalHttp && parsed.protocol === 'http:')) {
+    throw badRequest('临时自定义瓦片仅支持 https://；内网/HTTP 自建图源请先点“保存为本机图源”');
   }
-  if (!allowHttp && isBlockedHost(parsed.hostname)) {
-    throw badRequest('自定义瓦片图源不允许指向本机或内网地址');
+  if (!allowLocalHttp && isBlockedHost(parsed.hostname)) {
+    throw badRequest('临时查询参数不允许指向本机或内网地址；内网图源请先点“保存为本机图源”');
   }
   return tpl;
 }
@@ -140,14 +153,17 @@ export function buildUpstreamTileUrl(
   z: number,
   x: number,
   y: number,
-  customTemplate?: string,
+  options?: { queryTemplate?: string; savedTemplate?: string },
 ): string {
   if (source === 'custom') {
-    const userTpl = customTemplate?.trim();
+    const queryTpl = options?.queryTemplate?.trim();
+    const savedTpl = options?.savedTemplate?.trim();
     const envTpl = process.env.ARCHAI_MAP_TILE_URL?.trim() || '';
-    const validated = userTpl
-      ? validateCustomTileTemplate(userTpl, false)
-      : validateCustomTileTemplate(envTpl, true);
+    const validated = queryTpl
+      ? validateCustomTileTemplate(queryTpl, false)
+      : savedTpl
+        ? validateCustomTileTemplate(savedTpl, true)
+        : validateCustomTileTemplate(envTpl, true);
     return validated
       .replaceAll('{z}', String(z))
       .replaceAll('{x}', String(x))
@@ -162,10 +178,63 @@ export function buildUpstreamTileUrl(
 export class SiteMapProxyService {
   private readonly cache = new Map<string, CacheEntry>();
 
-  constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch) {}
+  constructor(
+    private readonly fetchImpl: typeof fetch = globalThis.fetch,
+    private readonly settings?: MapSettingsStore,
+  ) {}
 
-  getConfig(): { hasEnvCustomTile: boolean } {
-    return { hasEnvCustomTile: Boolean(process.env.ARCHAI_MAP_TILE_URL?.trim()) };
+  private readSavedTemplate(): string {
+    if (!this.settings) return '';
+    const all = this.settings.all();
+    const map = all.map as { customTileUrl?: unknown } | undefined;
+    return typeof map?.customTileUrl === 'string' ? map.customTileUrl.trim() : '';
+  }
+
+  getConfig(): MapProxyConfigView {
+    const saved = this.readSavedTemplate();
+    const hasEnvCustomTile = Boolean(process.env.ARCHAI_MAP_TILE_URL?.trim());
+    return {
+      customTileUrl: saved,
+      hasEnvCustomTile,
+      activeSource: saved ? 'settings' : hasEnvCustomTile ? 'env' : 'none',
+    };
+  }
+
+  saveConfig(rawTemplate: string | undefined): MapProxyConfigView {
+    const trimmed = (rawTemplate ?? '').trim();
+    if (trimmed) {
+      validateCustomTileTemplate(trimmed, true);
+    }
+    if (this.settings) {
+      this.settings.update({ map: { customTileUrl: trimmed } });
+    }
+    // 清理旧 custom 缓存，避免切图源后命中旧瓦片
+    for (const key of Array.from(this.cache.keys())) {
+      if (key.startsWith('custom:')) this.cache.delete(key);
+    }
+    return this.getConfig();
+  }
+
+  async testTile(
+    sourceRaw: string | undefined,
+    templateRaw?: string | undefined,
+  ): Promise<{ ok: boolean; latencyMs: number; bytes?: number; contentType?: string; error?: string }> {
+    const start = Date.now();
+    try {
+      const res = await this.fetchTile(sourceRaw ?? 'custom', '15', '27440', '13373', templateRaw);
+      return {
+        ok: true,
+        latencyMs: Math.max(1, Date.now() - start),
+        bytes: res.buffer.byteLength,
+        contentType: res.contentType,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Math.max(1, Date.now() - start),
+        error: err instanceof Error ? err.message : '瓦片连通性测试失败',
+      };
+    }
   }
 
   async fetchTile(
@@ -190,7 +259,10 @@ export class SiteMapProxyService {
       throw badRequest(`瓦片坐标 (x, y) 超出 z=${z} 合法范围 [0, ${maxTile}]`);
     }
 
-    const url = buildUpstreamTileUrl(source, z, x, y, templateRaw);
+    const url = buildUpstreamTileUrl(source, z, x, y, {
+      queryTemplate: templateRaw,
+      savedTemplate: this.readSavedTemplate(),
+    });
     const key = `${source}:${url}`;
     const now = Date.now();
     const cached = this.cache.get(key);
