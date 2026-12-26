@@ -5,7 +5,16 @@ import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { useWorkspaceUi } from '../../components/Notifications.js';
 import { openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
-import { useCreateStyle, useDeleteStyle, useStyles } from '../../lib/queries.js';
+import type { FacadeMaterialSpec } from '../../lib/facade-elevation.js';
+import {
+  useCreateStyle,
+  useDeleteStyle,
+  useMassings,
+  useProject,
+  useStyles,
+  useUpdateProject,
+} from '../../lib/queries.js';
+import { FacadeElevationStudio } from './style/FacadeElevationStudio.js';
 
 interface StyleDimItem {
   label: string;
@@ -110,10 +119,25 @@ function StyleRadar({ dims }: { dims: StyleDimItem[] }) {
 /** 风格评估：分数只是提示，用来确认主调；支持一键交给 Agent 转译立面与材质控制项。 */
 export function StyleStage({ projectId }: { projectId: number }) {
   const { notify } = useWorkspaceUi();
+  const project = useProject(projectId);
+  const massings = useMassings(projectId);
+  const updateProject = useUpdateProject();
   const styles = useStyles(projectId);
   const create = useCreateStyle(projectId);
   const remove = useDeleteStyle(projectId);
   const { askConfirm, dialog } = useConfirmDialog();
+
+  const latestMassing = massings.data?.[0] ?? null;
+  const latestStyle = styles.data?.[0] ?? null;
+
+  const handleSaveFacadeSpec = async (facadeSpec: FacadeMaterialSpec) => {
+    const nextSiteData = {
+      ...(project.data?.site_data ?? {}),
+      facadeSpec,
+    };
+    await updateProject.mutateAsync({ id: projectId, patch: { site_data: nextSiteData } });
+    notify({ tone: 'ok', title: '已保存立面与材质方案' });
+  };
 
   const askAgentEvaluate = () => {
     openAgentDrawerWithPrompt(
@@ -156,6 +180,16 @@ export function StyleStage({ projectId }: { projectId: number }) {
         </div>
         {create.error ? <ErrorNote error={create.error} /> : null}
       </Pane>
+
+      {updateProject.error ? <ErrorNote error={updateProject.error} /> : null}
+
+      <FacadeElevationStudio
+        project={project.data}
+        latestMassing={latestMassing}
+        latestStyle={latestStyle}
+        saving={updateProject.isPending}
+        onSaveFacadeSpec={handleSaveFacadeSpec}
+      />
 
       {styles.isPending ? (
         <p className="py-8 text-center text-sm text-faint">读取中…</p>
