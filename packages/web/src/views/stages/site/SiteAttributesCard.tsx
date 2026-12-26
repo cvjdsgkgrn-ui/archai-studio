@@ -10,10 +10,20 @@ import { Card, CardHead } from '../../../components/Card.js';
 import { Input, Label } from '../../../components/Field.js';
 import { num } from './site-helpers.js';
 
+export interface SiteSetbacksValue {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+}
+
 export interface SiteAttributesCardProps {
   revision: number;
   name: string;
   northAngle: number;
+  setbacks?: SiteSetbacksValue;
+  setbacksDirty?: boolean;
+  savingSetbacks?: boolean;
   draft: XY[];
   holes: XY[][];
   layers: SiteLayer[];
@@ -23,6 +33,8 @@ export interface SiteAttributesCardProps {
   saving: boolean;
   onNameChange: (value: string) => void;
   onNorthAngleChange: (value: number) => void;
+  onSetbackChange?: (side: keyof SiteSetbacksValue, value: number) => void;
+  onSaveSetbacks?: () => void;
   onSetExtentToBoundary: () => void;
   onResetExtent: () => void;
 }
@@ -31,6 +43,9 @@ export function SiteAttributesCard({
   revision,
   name,
   northAngle,
+  setbacks,
+  setbacksDirty = false,
+  savingSetbacks = false,
   draft,
   holes,
   layers,
@@ -40,6 +55,8 @@ export function SiteAttributesCard({
   saving,
   onNameChange,
   onNorthAngleChange,
+  onSetbackChange,
+  onSaveSetbacks,
   onSetExtentToBoundary,
   onResetExtent,
 }: SiteAttributesCardProps) {
@@ -77,6 +94,49 @@ export function SiteAttributesCard({
             }}
           />
         </div>
+        {setbacks && onSetbackChange ? (
+          <div className="grid gap-1.5 rounded-[9px] border border-line bg-surface-2/60 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-ink">规划退线（m）</span>
+              {onSaveSetbacks ? (
+                <Button
+                  size="sm"
+                  variant={setbacksDirty ? 'primary' : 'ghost'}
+                  className="h-6 px-2 text-[10.5px]"
+                  disabled={!setbacksDirty || savingSetbacks}
+                  onClick={onSaveSetbacks}
+                >
+                  {savingSetbacks ? '保存中…' : '保存退线'}
+                </Button>
+              ) : null}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([
+                ['north', '北侧退线'],
+                ['south', '南侧退线'],
+                ['east', '东侧退线'],
+                ['west', '西侧退线'],
+              ] as const).map(([side, label]) => (
+                <label key={side} className="grid gap-0.5 text-[10.5px] text-muted">
+                  <span>{label}</span>
+                  <Input
+                    type="number"
+                    aria-label={label}
+                    min="0"
+                    step="0.5"
+                    value={setbacks[side]}
+                    disabled={saving || savingSetbacks}
+                    onChange={(event) => {
+                      const value = Number(event.target.value);
+                      if (!Number.isFinite(value) || value < 0) return;
+                      onSetbackChange(side, value);
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11.5px]">
           <dt className="text-muted">顶点</dt>
           <dd className="num text-right font-medium">{draft.length}</dd>

@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { subscribeAgentOpen } from '../../lib/agent-stage-prompts.js';
 import { BriefStage } from './BriefStage.js';
 
 const PROJECT_ID = 3;
@@ -15,17 +16,45 @@ const PROJECT = {
 };
 
 // vi.mock 会被提升到 import 之前，桩函数得先用 vi.hoisted 建好。
-const { useProjectMock, useSiteMock, mutateMock } = vi.hoisted(() => ({
+const {
+  useProjectMock,
+  useSiteMock,
+  mutateMock,
+  mutateAsyncMock,
+  createZoningMutateAsyncMock,
+  navigateMock,
+} = vi.hoisted(() => ({
   useProjectMock: vi.fn(),
   useSiteMock: vi.fn(),
   mutateMock: vi.fn(),
+  mutateAsyncMock: vi.fn(),
+  createZoningMutateAsyncMock: vi.fn(),
+  navigateMock: vi.fn(),
 }));
+
+vi.mock('../../lib/router.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/router.js')>();
+  return {
+    ...actual,
+    navigate: navigateMock,
+  };
+});
 
 // 路径必须与 BriefStage.tsx 内部的 '../../lib/queries.js' 指向同一个模块。
 vi.mock('../../lib/queries.js', () => ({
   useProject: useProjectMock,
   useSite: useSiteMock,
-  useUpdateProject: () => ({ mutate: mutateMock, isPending: false, error: null }),
+  useUpdateProject: () => ({
+    mutate: mutateMock,
+    mutateAsync: mutateAsyncMock,
+    isPending: false,
+    error: null,
+  }),
+  useCreateZoning: () => ({
+    mutateAsync: createZoningMutateAsyncMock,
+    isPending: false,
+    error: null,
+  }),
 }));
 
 beforeEach(() => {
@@ -95,5 +124,46 @@ describe('BriefStage', () => {
       }),
       expect.any(Object),
     );
+  });
+
+  it('点击「让 Agent 核对预算」唤起 AgentDrawer 并自动执行', () => {
+    const onOpen = vi.fn();
+    const unsubscribe = subscribeAgentOpen(onOpen);
+    try {
+      render(<BriefStage projectId={PROJECT_ID} />);
+      fireEvent.click(screen.getByRole('button', { name: '让 Agent 核对预算' }));
+      expect(onOpen).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('任务书'),
+        }),
+      );
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('改动后点击「保存并生成分区 →」串联保存任务书、生成分区并跳转', async () => {
+    mutateAsyncMock.mockResolvedValue({});
+    createZoningMutateAsyncMock.mockResolvedValue({});
+    render(<BriefStage projectId={PROJECT_ID} />);
+
+    fireEvent.change(screen.getByDisplayValue('原文'), { target: { value: '新增多功能厅 500㎡' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存并生成分区 →' }));
+
+    await waitFor(() => {
+      expect(mutateAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: PROJECT_ID,
+          patch: expect.objectContaining({ brief: '新增多功能厅 500㎡' }),
+        }),
+      );
+      expect(createZoningMutateAsyncMock).toHaveBeenCalledWith(expect.any(Object));
+      expect(navigateMock).toHaveBeenCalledWith({
+        name: 'project',
+        projectId: PROJECT_ID,
+        stage: 'zoning',
+      });
+    });
   });
 });

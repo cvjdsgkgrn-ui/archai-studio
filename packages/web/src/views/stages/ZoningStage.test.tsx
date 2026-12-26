@@ -23,7 +23,8 @@ vi.mock('../../lib/queries.js', async (importOriginal) => {
   return {
     ...actual,
     useProject: vi.fn(),
-    useSite: () => ({ data: null }),
+    useSite: vi.fn(),
+    useOverview: vi.fn(),
     useZonings: vi.fn(),
     useMeta: vi.fn(),
     useCreateZoning: vi.fn(),
@@ -33,13 +34,16 @@ vi.mock('../../lib/queries.js', async (importOriginal) => {
   };
 });
 
+import { subscribeAgentOpen } from '../../lib/agent-stage-prompts.js';
 import {
   useCreateMassing,
   useCreateZoning,
   useDeleteZoning,
   useDuplicateZoning,
   useMeta,
+  useOverview,
   useProject,
+  useSite,
   useZonings,
 } from '../../lib/queries.js';
 import { ZoningStage } from './ZoningStage.js';
@@ -137,6 +141,8 @@ function setZonings(zonings: Zoning[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(useProject).mockReturnValue(queryResult(project));
+  vi.mocked(useSite).mockReturnValue(queryResult(null));
+  vi.mocked(useOverview).mockReturnValue(queryResult({ stale: {} }));
   vi.mocked(useMeta).mockReturnValue(queryResult(meta));
   vi.mocked(useCreateZoning).mockReturnValue(mutationResult());
   vi.mocked(useCreateMassing).mockReturnValue(mutationResult());
@@ -180,5 +186,75 @@ describe('ZoningStage', () => {
     fireEvent.click(screen.getByRole('button', { name: '生成体块 →' }));
     expect(createMassingMutate).toHaveBeenCalledWith({ zoning_id: 7 }, expect.any(Object));
     expect(navigateMock).toHaveBeenCalledWith({ name: 'project', projectId: 1, stage: 'massing' });
+  });
+
+  it('上游更新触发 stale.zoning 提示条并支持一键按最新条件重算分区', async () => {
+    const createZoningMutate = vi.fn();
+    vi.mocked(useOverview).mockReturnValue(
+      queryResult({ stale: { zoning: { reasons: ['场地边界已更新'] } } }),
+    );
+    vi.mocked(useCreateZoning).mockReturnValue({
+      ...(mutationResult() as Record<string, unknown>),
+      mutate: createZoningMutate,
+    } as never);
+
+    render(<ZoningStage projectId={1} />);
+
+    expect(await screen.findByText('上游场地或任务书已更新，当前分区可能已过期')).toBeInTheDocument();
+    expect(screen.getByText('场地边界已更新')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '按最新条件重算分区' }));
+    expect(createZoningMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        brief: project.brief,
+        site: project.site,
+      }),
+      expect.any(Object),
+    );
+  });
+
+  it('分区超出场地红线时提供「让 Agent 优化越界」一键唤起入口', async () => {
+    const baseZone = zoning.zones[0];
+    if (!baseZone) throw new Error('missing fixture zone');
+    setZonings([
+      {
+        ...zoning,
+        zones: [
+          {
+            ...baseZone,
+            x: 80,
+            y: 80,
+            w: 40,
+            h: 40,
+          },
+        ],
+      },
+    ]);
+    vi.mocked(useSite).mockReturnValue(
+      queryResult({
+        area: 100,
+        boundary: [
+          { x: 0, y: 0 },
+          { x: 10, y: 0 },
+          { x: 10, y: 10 },
+          { x: 0, y: 10 },
+        ],
+        holes: [],
+      }),
+    );
+    const onOpen = vi.fn();
+    const unsubscribe = subscribeAgentOpen(onOpen);
+    try {
+      render(<ZoningStage projectId={1} />);
+      const btn = await screen.findByRole('button', { name: '让 Agent 优化越界' });
+      fireEvent.click(btn);
+      expect(onOpen).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('越出场地红线'),
+        }),
+      );
+    } finally {
+      unsubscribe();
+    }
   });
 });

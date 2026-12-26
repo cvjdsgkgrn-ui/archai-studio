@@ -26,13 +26,15 @@ import {
   useImportSiteDxf,
   useImportSitePdf,
   useImportSiteSvg,
+  useProject,
   useSite,
   useSiteLayerAssets,
+  useUpdateProject,
   useUpdateSite,
   useUpdateSitePdfPage,
   useUploadAttachment,
 } from '../../lib/queries.js';
-import { SiteAttributesCard } from './site/SiteAttributesCard.js';
+import { SiteAttributesCard, type SiteSetbacksValue } from './site/SiteAttributesCard.js';
 import { SiteLayersCard } from './site/SiteLayersCard.js';
 import { SiteTerrainCard } from './site/SiteTerrainCard.js';
 import { SiteVertexCard } from './site/SiteVertexCard.js';
@@ -49,11 +51,50 @@ import {
  * 场地工作台：项目级模型，无限视口只是观察方式，场地本身没有画布边界。
  * 所有持久化数值以后端为准；画布上的面积/周长只是拖点时的实时预览。
  */
+function readSiteSetbacks(siteData: Record<string, unknown> | undefined): SiteSetbacksValue {
+  const raw = (siteData?.setbacks ?? {}) as Record<string, unknown>;
+  const numOrZero = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+  return {
+    north: numOrZero(raw.north),
+    south: numOrZero(raw.south),
+    east: numOrZero(raw.east),
+    west: numOrZero(raw.west),
+  };
+}
+
 export function SiteStage({ projectId }: { projectId: number }) {
   const { notify } = useWorkspaceUi();
+  const project = useProject(projectId);
+  const updateProject = useUpdateProject();
   const site = useSite(projectId);
   const update = useUpdateSite(projectId);
   const upload = useUploadAttachment(projectId);
+  const [setbacks, setSetbacks] = useState<SiteSetbacksValue>({ north: 0, south: 0, east: 0, west: 0 });
+  const [setbacksDirty, setSetbacksDirty] = useState(false);
+
+  useEffect(() => {
+    if (!project.data || setbacksDirty) return;
+    setSetbacks(readSiteSetbacks(project.data.site_data));
+  }, [project.data, setbacksDirty]);
+
+  const saveSetbacks = () => {
+    const nextSiteData = {
+      ...(project.data?.site_data ?? {}),
+      setbacks,
+    };
+    updateProject.mutate(
+      { id: projectId, patch: { site_data: nextSiteData } },
+      {
+        onSuccess: () => {
+          setSetbacksDirty(false);
+          notify({ tone: 'ok', title: '规划退线已保存' });
+        },
+      },
+    );
+  };
   const importDxf = useImportSiteDxf(projectId);
   const importSvg = useImportSiteSvg(projectId);
   const importPdf = useImportSitePdf(projectId);
@@ -791,10 +832,14 @@ export function SiteStage({ projectId }: { projectId: number }) {
       }
       supporting={
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
+          {updateProject.error ? <ErrorNote error={updateProject.error} /> : null}
           <SiteAttributesCard
             revision={site.data.revision}
             name={name}
             northAngle={northAngle}
+            setbacks={setbacks}
+            setbacksDirty={setbacksDirty}
+            savingSetbacks={updateProject.isPending}
             draft={draft}
             holes={holes}
             layers={layers}
@@ -810,6 +855,11 @@ export function SiteStage({ projectId }: { projectId: number }) {
               setNorthAngle(value);
               setDirty(true);
             }}
+            onSetbackChange={(side, value) => {
+              setSetbacks((prev) => ({ ...prev, [side]: value }));
+              setSetbacksDirty(true);
+            }}
+            onSaveSetbacks={saveSetbacks}
             onSetExtentToBoundary={() => update.mutate({ extent: draft })}
             onResetExtent={() => update.mutate({ extent: null })}
           />

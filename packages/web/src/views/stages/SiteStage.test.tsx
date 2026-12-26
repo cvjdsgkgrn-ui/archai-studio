@@ -24,15 +24,19 @@ const BASE_SITE = {
   terrain: null,
 };
 
-const { useSiteMock, updateMutateMock, notifyMock } = vi.hoisted(() => ({
+const { useSiteMock, useProjectMock, updateMutateMock, updateProjectMutateMock, notifyMock } = vi.hoisted(() => ({
   useSiteMock: vi.fn(),
+  useProjectMock: vi.fn(),
   updateMutateMock: vi.fn(),
+  updateProjectMutateMock: vi.fn(),
   notifyMock: vi.fn(),
 }));
 
 vi.mock('../../lib/queries.js', () => ({
   useSite: useSiteMock,
+  useProject: useProjectMock,
   useUpdateSite: () => ({ mutate: updateMutateMock, isPending: false, error: null }),
+  useUpdateProject: () => ({ mutate: updateProjectMutateMock, isPending: false, error: null }),
   useUploadAttachment: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useImportSiteDxf: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useImportSiteSvg: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -84,6 +88,16 @@ vi.mock('../../components/SiteCanvas.js', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   useSiteMock.mockReturnValue({ data: BASE_SITE, isLoading: false, error: null });
+  useProjectMock.mockReturnValue({
+    data: {
+      id: PROJECT_ID,
+      site_data: {
+        width: 60,
+        depth: 40,
+        setbacks: { north: 5, south: 6, east: 4, west: 4 },
+      },
+    },
+  });
 });
 
 describe('SiteStage', () => {
@@ -179,5 +193,36 @@ describe('SiteStage', () => {
     expect(svg).toContain('>N</text>');
     expect(svg).toContain('points="0 0 60 0 60 40 0 40"');
     expect(svg).toContain('points="28 18 32 18 32 22 28 22"');
+  });
+
+  it('支持录入四向规划退线并写回项目 site_data.setbacks', () => {
+    updateProjectMutateMock.mockImplementation((_payload, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.();
+    });
+    render(<SiteStage projectId={PROJECT_ID} />);
+
+    const saveSetbacksBtn = screen.getByRole('button', { name: '保存退线' });
+    expect(saveSetbacksBtn).toBeDisabled();
+    expect(screen.getByLabelText('南侧退线')).toHaveValue(6);
+
+    fireEvent.change(screen.getByLabelText('南侧退线'), { target: { value: '8' } });
+    fireEvent.change(screen.getByLabelText('东侧退线'), { target: { value: '5' } });
+    expect(saveSetbacksBtn).toBeEnabled();
+
+    fireEvent.click(saveSetbacksBtn);
+    expect(updateProjectMutateMock).toHaveBeenCalledWith(
+      {
+        id: PROJECT_ID,
+        patch: {
+          site_data: {
+            width: 60,
+            depth: 40,
+            setbacks: { north: 5, south: 8, east: 5, west: 4 },
+          },
+        },
+      },
+      expect.any(Object),
+    );
+    expect(notifyMock).toHaveBeenCalledWith({ tone: 'ok', title: '规划退线已保存' });
   });
 });

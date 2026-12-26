@@ -5,8 +5,9 @@ import { Button } from '../../components/Button.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Textarea } from '../../components/Field.js';
 import { useWorkspaceUi } from '../../components/Notifications.js';
-import { useProject, useSite, useUpdateProject } from '../../lib/queries.js';
-import { projectPath } from '../../lib/router.js';
+import { openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
+import { useCreateZoning, useProject, useSite, useUpdateProject } from '../../lib/queries.js';
+import { navigate, projectPath } from '../../lib/router.js';
 
 const STREET_LABELS: Record<string, string> = {
   south: '南侧',
@@ -36,11 +37,13 @@ export function BriefStage({ projectId }: { projectId: number }) {
   const project = useProject(projectId);
   const siteQuery = useSite(projectId);
   const update = useUpdateProject();
+  const createZoning = useCreateZoning(projectId);
 
   const [name, setName] = useState('');
   const [brief, setBrief] = useState('');
   const [site, setSite] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [generatingZoning, setGeneratingZoning] = useState(false);
 
   // 首次加载与切换项目时灌入当前值；用户改过就不覆盖（避免打字被后台刷新冲掉）
   useEffect(() => {
@@ -64,7 +67,7 @@ export function BriefStage({ projectId }: { projectId: number }) {
   const siteBounds = boundsOfPoints(siteQuery.data?.boundary ?? []);
   const siteNetArea = siteQuery.data?.area ?? 0;
 
-  const save = () => {
+  const buildSavePatch = () => {
     const patch: {
       name: string;
       brief: string;
@@ -78,6 +81,11 @@ export function BriefStage({ projectId }: { projectId: number }) {
         ...(hasExplicitStreet ? { street: parsed.street } : {}),
       };
     }
+    return patch;
+  };
+
+  const save = () => {
+    const patch = buildSavePatch();
     update.mutate(
       { id: projectId, patch },
       {
@@ -87,6 +95,37 @@ export function BriefStage({ projectId }: { projectId: number }) {
         },
       },
     );
+  };
+
+  const askAgentBudget = () => {
+    openAgentDrawerWithPrompt(
+      `核对当前项目任务书面积预算与场地指标是否匹配（${siteNetArea > 0 ? `第 1 阶段净用地 ${Math.round(siteNetArea)}㎡，` : ''}请核对总建面需求、可建基底与功能配比并给出分区建议）`,
+      { autoRun: true },
+    );
+  };
+
+  const saveAndGenerateZoning = async () => {
+    setGeneratingZoning(true);
+    try {
+      const patch = buildSavePatch();
+      if (dirty) {
+        await update.mutateAsync({ id: projectId, patch });
+        setDirty(false);
+      }
+      const baseSiteData = { ...(patch.site_data ?? siteData) } as Record<string, unknown>;
+      if (siteQuery.data && siteQuery.data.boundary.length >= 3) {
+        delete baseSiteData.width;
+        delete baseSiteData.depth;
+        delete baseSiteData.area;
+      }
+      await createZoning.mutateAsync({ brief, site, site_data: baseSiteData, name: '' });
+      notify({ tone: 'ok', title: '已按最新任务书生成分区' });
+      navigate({ name: 'project', projectId, stage: 'zoning' });
+    } catch {
+      // 错误由 update.error / createZoning.error 原样展示
+    } finally {
+      setGeneratingZoning(false);
+    }
   };
 
   const saveRef = useRef({ save, dirty, saving: update.isPending });
@@ -214,14 +253,29 @@ export function BriefStage({ projectId }: { projectId: number }) {
       </Pane>
 
       {update.error ? <ErrorNote error={update.error} /> : null}
+      {createZoning.error ? <ErrorNote error={createZoning.error} /> : null}
 
       <Pane
         role="toolbar"
         bodyClassName="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
       >
         <div className="flex flex-wrap items-center gap-2.5">
-          <Button variant="primary" onClick={save} disabled={!dirty || update.isPending}>
+          <Button variant="primary" onClick={save} disabled={!dirty || update.isPending || generatingZoning}>
             {update.isPending ? '保存中…' : '保存任务书'}
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={askAgentBudget}
+            disabled={generatingZoning}
+          >
+            让 Agent 核对预算
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => void saveAndGenerateZoning()}
+            disabled={update.isPending || createZoning.isPending || generatingZoning}
+          >
+            {generatingZoning ? '生成分区中…' : dirty ? '保存并生成分区 →' : '生成分区 →'}
           </Button>
           {dirty ? <span className="text-xs text-warning">有未保存的改动</span> : null}
           {!dirty && project.data ? <span className="text-xs text-faint">已保存</span> : null}

@@ -9,12 +9,14 @@ import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label } from '../../components/Field.js';
 import { useWorkspaceUi } from '../../components/Notifications.js';
 import { ZoneCanvas } from '../../components/ZoneCanvas.js';
+import { openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
 import {
   useCreateMassing,
   useCreateZoning,
   useDeleteZoning,
   useDuplicateZoning,
   useMeta,
+  useOverview,
   useProject,
   useSite,
   useZonings,
@@ -72,7 +74,9 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   const project = useProject(projectId);
   const site = useSite(projectId);
   const zonings = useZonings(projectId);
+  const overview = useOverview(projectId);
   const meta = useMeta();
+  const staleZoning = overview.data?.stale?.zoning;
   const create = useCreateZoning(projectId);
   const createMassing = useCreateMassing(projectId);
   const remove = useDeleteZoning(projectId);
@@ -215,6 +219,17 @@ export function ZoningStage({ projectId }: { projectId: number }) {
         {create.error ? <ErrorNote error={create.error} /> : null}
       </div>
 
+      {staleZoning && zonings.data && zonings.data.length > 0 ? (
+        <Callout tone="warn" title="上游场地或任务书已更新，当前分区可能已过期">
+          <span>{staleZoning.reasons.join('；')}</span>
+          <span className="ml-2 inline-flex flex-wrap items-center gap-2 align-middle">
+            <Button size="sm" variant="primary" onClick={generate} disabled={create.isPending}>
+              {create.isPending ? '重算中…' : '按最新条件重算分区'}
+            </Button>
+          </span>
+        </Callout>
+      ) : null}
+
       {zonings.isPending ? (
         <p className="py-8 text-center text-sm text-faint">读取中…</p>
       ) : zonings.error ? (
@@ -251,6 +266,20 @@ export function ZoningStage({ projectId }: { projectId: number }) {
               note={`${z.zone_count} 个分区 · 基地 ${z.site_w}×${z.site_d} m · ${z.site_area} ㎡ · revision ${z.revision}`}
               actions={
                 <>
+                  {outCount > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        openAgentDrawerWithPrompt(
+                          `分区方案「${z.name}」有 ${outCount} 个功能区越出场地红线，请结合场地边界与任务书重新排布功能分区并核对面积预算`,
+                          { autoRun: true },
+                        )
+                      }
+                    >
+                      让 Agent 优化越界
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="primary"
