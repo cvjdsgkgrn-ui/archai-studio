@@ -51,6 +51,7 @@ const {
   createMutateMock,
   createMutateAsyncMock,
   createZoningMutateAsyncMock,
+  duplicateMutateMock,
   updateMutateMock,
   deleteMutateMock,
   notifyMock,
@@ -63,6 +64,7 @@ const {
   createMutateMock: vi.fn(),
   createMutateAsyncMock: vi.fn(),
   createZoningMutateAsyncMock: vi.fn(),
+  duplicateMutateMock: vi.fn(),
   updateMutateMock: vi.fn(),
   deleteMutateMock: vi.fn(),
   notifyMock: vi.fn(),
@@ -82,6 +84,11 @@ vi.mock('../../lib/queries.js', () => ({
   }),
   useCreateZoning: () => ({
     mutateAsync: createZoningMutateAsyncMock,
+    isPending: false,
+    error: null,
+  }),
+  useDuplicateMassing: () => ({
+    mutate: duplicateMutateMock,
     isPending: false,
     error: null,
   }),
@@ -458,5 +465,60 @@ describe('MassingStage', () => {
     } finally {
       setAgentDrawerOpenState(false);
     }
+  });
+
+  it('形体草模面板支持单块雕塑与前序限高/决策核查，且多版方案仅挂载单一 3D 视口并支持切换', () => {
+    const olderMassing: Massing = {
+      ...BASE_MASSING,
+      id: 20,
+      name: '紧凑体量 v0',
+      revision: 3,
+      total_floor_area: 1200,
+      blocks: [
+        {
+          ...BASE_MASSING.blocks[0]!,
+          id: 'old-b1',
+          layers: 2,
+          heights: [4, 4],
+          mH: 8,
+        },
+      ],
+    };
+    useProjectMock.mockReturnValue({
+      data: {
+        site: '',
+        brief: '',
+        site_data: {
+          maxHeight: 10,
+          debateDecisions: {
+            spacePrinciples: ['南向退台留出露台'],
+          },
+        },
+      },
+    });
+    useMassingsMock.mockReturnValue({
+      data: [BASE_MASSING, olderMassing],
+      isPending: false,
+      error: null,
+    });
+
+    render(<MassingStage projectId={PROJECT_ID} />);
+
+    // 仅挂载 1 个 3D 视口而不是 2 个
+    expect(screen.getAllByTestId('massing-viewer-mock')).toHaveLength(1);
+
+    // 切到形体草模页签，验证限高超标预警与第 4 阶段决策展示
+    fireEvent.click(screen.getByRole('tab', { name: /形体草模/ }));
+    expect(screen.getByText('超限高 +2 m')).toBeInTheDocument();
+    expect(screen.getByText('南向退台留出露台')).toBeInTheDocument();
+
+    // 点击平面切角，触发未保存草稿
+    fireEvent.click(screen.getByRole('button', { name: '平面切角' }));
+    expect(screen.getByText(/未保存 · 1 步/)).toBeInTheDocument();
+
+    // 点击对比矩阵里的旧版方案行，直接切换当前 3D 工作台（验证切换后工作台显示 8 m 高度与 1200 ㎡）
+    fireEvent.click(screen.getAllByText('紧凑体量 v0')[0]!);
+    expect(screen.getAllByText('1200 ㎡').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/最高 8 m/)).toBeInTheDocument();
   });
 });

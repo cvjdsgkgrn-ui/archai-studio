@@ -472,6 +472,19 @@ export function useDeleteMassing(projectId: number | null) {
   });
 }
 
+export function useDuplicateMassing(projectId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.post<Massing>(`/massings/${id}/duplicate`),
+    onSuccess: () => {
+      if (projectId) {
+        void qc.invalidateQueries({ queryKey: qk.massings(projectId) });
+        void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+      }
+    },
+  });
+}
+
 export function useCreateCase(projectId: number | null) {
   const invalidate = useInvalidateProject(projectId);
   const qc = useQueryClient();

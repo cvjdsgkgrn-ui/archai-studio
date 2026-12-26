@@ -249,6 +249,43 @@ export class MassingService {
       string,
       unknown
     >;
+
+    const existingFormMeta =
+      current.rules.formMeta && typeof current.rules.formMeta === 'object'
+        ? (current.rules.formMeta as Record<string, unknown>)
+        : undefined;
+    const incomingFormMeta =
+      patch.form_meta && typeof patch.form_meta === 'object' && !Array.isArray(patch.form_meta)
+        ? (patch.form_meta as Record<string, unknown>)
+        : undefined;
+    const mergedFormMeta =
+      existingFormMeta || incomingFormMeta
+        ? { ...(existingFormMeta ?? {}), ...(incomingFormMeta ?? {}) }
+        : undefined;
+    if (mergedFormMeta) {
+      rules.formMeta = mergedFormMeta;
+    }
+
+    // 若本次标记为主推方案，则清除同项目其他体块的主推标记，确保唯一主推草模。
+    if (incomingFormMeta?.preferred === true) {
+      const siblings = this.list(Number(current.project_id));
+      for (const sibling of siblings) {
+        if (sibling.id === id) continue;
+        const sibMeta = sibling.rules.formMeta as Record<string, unknown> | undefined;
+        if (sibMeta?.preferred) {
+          const nextRules = {
+            ...sibling.rules,
+            formMeta: { ...sibMeta, preferred: false },
+          };
+          this.db
+            .update(massings)
+            .set({ rules: JSON.stringify(nextRules) })
+            .where(eq(massings.id, sibling.id))
+            .run();
+        }
+      }
+    }
+
     this.db
       .update(massings)
       .set({
@@ -263,6 +300,43 @@ export class MassingService {
       .run();
     this.touchProject(Number(current.project_id));
     return { ...this.get(id), adjustments };
+  }
+
+  duplicate(id: number): HydratedMassing {
+    const src = this.get(id);
+    const copyName = `${src.name || '体块方案'} 副本`.slice(0, 80);
+    const nextRules = { ...src.rules };
+    if (nextRules.formMeta && typeof nextRules.formMeta === 'object') {
+      nextRules.formMeta = {
+        ...(nextRules.formMeta as Record<string, unknown>),
+        preferred: false,
+      };
+    }
+    const ts = nowIso();
+    const inserted = this.db
+      .insert(massings)
+      .values({
+        project_id: src.project_id,
+        zoning_id: src.zoning_id,
+        name: copyName,
+        blocks: JSON.stringify(src.blocks),
+        rules: JSON.stringify(nextRules),
+        levels: JSON.stringify(src.levels),
+        revision: 1,
+        created_at: ts,
+        updated_at: ts,
+      })
+      .returning({ id: massings.id })
+      .get();
+    this.touchProject(Number(src.project_id));
+    this.chain.append(Number(src.project_id), {
+      kind: 'model',
+      title: '复制体块方案',
+      body: `基于「${src.name || '体块'}」创建形体草模分支「${copyName}」（${src.blocks.length} 块）。`,
+      refType: 'massing',
+      refId: inserted!.id,
+    });
+    return this.get(inserted!.id);
   }
 
   remove(id: number): { ok: true; deleted: number } {

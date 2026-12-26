@@ -53,6 +53,12 @@ export class MassingController {
     return this.svc.update(id, body);
   }
 
+  @Post('massings/:id/duplicate')
+  @ApiOperation({ summary: '复制一版体块方案作为形体草模分支' })
+  duplicate(@Param('id', ParseIntPipe) id: number) {
+    return this.svc.duplicate(id);
+  }
+
   @Delete('massings/:id')
   @ApiOperation({ summary: '删除体块' })
   remove(@Param('id', ParseIntPipe) id: number) {

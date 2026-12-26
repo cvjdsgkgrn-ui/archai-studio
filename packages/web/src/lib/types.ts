@@ -137,6 +137,18 @@ export interface MassingBlock {
   roof?: MassingRoof;
 }
 
+export interface MassingFormMeta {
+  preset?: string;
+  preferred?: boolean;
+  designNotes?: string;
+  facade?: {
+    enabled: boolean;
+    style: 'fin' | 'eave' | 'louver';
+    spacing: number;
+    depth: number;
+  };
+}
+
 export interface Massing {
   id: number;
   project_id: number;
@@ -154,6 +166,7 @@ export interface Massing {
     };
     site?: { width?: number; depth?: number; area?: number };
     tip?: string;
+    formMeta?: MassingFormMeta;
   };
   total_floor_area: number;
   revision?: number;

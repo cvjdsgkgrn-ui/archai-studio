@@ -12,6 +12,7 @@ import {
   useCreateMassing,
   useCreateZoning,
   useDeleteMassing,
+  useDuplicateMassing,
   useMassings,
   useOverview,
   useProject,
@@ -43,35 +44,54 @@ import {
   type SnapStep,
 } from '../../lib/massing-edit.js';
 import { normalizeRoof, normalizeRotDeg, ROOF_TYPES } from '../../lib/massing-form.js';
+import {
+  applySchemePrototype,
+  carveLShapeBlock,
+  chamferBlock,
+  createSkybridgeBlock,
+  evaluateDesignTargets,
+  toggleBlockSteppedTerrace,
+  toggleGroundDoubleHeight,
+  togglePilotiLift,
+  toggleTopCantilever,
+  type MorphologyPresetId,
+} from '../../lib/massing-morphology.js';
 import type { ClipAxis, RenderStyle, SolarTerm } from '../../lib/massing-env.js';
 import { fileUrl } from '../../lib/api.js';
+import { navigate } from '../../lib/router.js';
 import type { MassingEditMode, MassingViewerHandle } from '../../components/MassingViewer.js';
-import type { Massing, MassingBlock } from '../../lib/types.js';
+import type { Massing, MassingBlock, MassingFormMeta } from '../../lib/types.js';
 import { MassingBlockTable, adjustmentText, blockOutsideSite } from './MassingBlockTable.js';
 import { MassingEditToolbar } from './massing/MassingEditToolbar.js';
 import { MassingEnvBar } from './massing/MassingEnvBar.js';
-import { MassingInspectorPane } from './massing/MassingInspectorPane.js';
+import { MassingInspectorPane, type MassingInspectorTab } from './massing/MassingInspectorPane.js';
 
 // three.js 只进体块阶段，首屏不背这份体积。
 const MassingViewer = lazy(() =>
   import('../../components/MassingViewer.js').then((m) => ({ default: m.MassingViewer })),
 );
 
-/** 单个体块方案工作台：3D 直接推拉/平移/缩放 + 撤销重做 + 右侧实时属性检查器。 */
+/** 单个体块/形体草模工作台：3D 直接推拉/雕塑 + 撤销重做 + 右侧实时检查器与深化交接。 */
 function MassingWorkbenchCard({
   massing,
   projectId,
   index,
   site,
   project,
+  onDuplicate,
+  duplicating,
   onDelete,
+  onJumpToDeepen,
 }: {
   massing: Massing;
   projectId: number;
   index: number;
   site: { boundary?: { x: number; y: number }[]; holes?: { x: number; y: number }[][] } | null;
   project: { site?: string | null; brief?: string | null; site_data?: Record<string, unknown> } | null;
+  onDuplicate: () => void;
+  duplicating: boolean;
   onDelete: () => void;
+  onJumpToDeepen: () => void;
 }) {
   const { notify } = useWorkspaceUi();
   const update = useUpdateMassing(projectId);
@@ -80,6 +100,8 @@ function MassingWorkbenchCard({
   const siteW = Number(massing.rules.site?.width) || 80;
   const siteD = Number(massing.rules.site?.depth) || 60;
   const siteArea = Number(massing.rules.site?.area) || siteW * siteD;
+
+  const savedMeta = massing.rules.formMeta;
 
   const [draftBlocks, setDraftBlocks] = useState<MassingBlock[]>(massing.blocks);
   const [past, setPast] = useState<MassingBlock[][]>([]);
@@ -100,11 +122,15 @@ function MassingWorkbenchCard({
   const [solarHour, setSolarHour] = useState(14);
   const [clipAxis, setClipAxis] = useState<ClipAxis>('none');
   const [clipRatio, setClipRatio] = useState(0.6);
-  const [facadeEnabled, setFacadeEnabled] = useState(false);
-  const [facadeStyle, setFacadeStyle] = useState<FacadeStyle>('fin');
-  const [facadeSpacing, setFacadeSpacing] = useState(1.55);
-  const [facadeDepth, setFacadeDepth] = useState(1.2);
-  const [inspectorTab, setInspectorTab] = useState<'inspector' | 'export'>('inspector');
+  const [facadeEnabled, setFacadeEnabled] = useState(() => Boolean(savedMeta?.facade?.enabled));
+  const [facadeStyle, setFacadeStyle] = useState<FacadeStyle>(
+    () => savedMeta?.facade?.style ?? 'fin',
+  );
+  const [facadeSpacing, setFacadeSpacing] = useState(() => savedMeta?.facade?.spacing ?? 1.55);
+  const [facadeDepth, setFacadeDepth] = useState(() => savedMeta?.facade?.depth ?? 1.2);
+  const [activePreset, setActivePreset] = useState<string | undefined>(() => savedMeta?.preset);
+  const [designNotes, setDesignNotes] = useState(() => savedMeta?.designNotes ?? '');
+  const [inspectorTab, setInspectorTab] = useState<MassingInspectorTab>('inspector');
   const [showTable, setShowTable] = useState(false);
   const [pendingRemoteRevision, setPendingRemoteRevision] = useState<number | null>(null);
   const viewerRef = useRef<MassingViewerHandle | null>(null);
@@ -132,6 +158,13 @@ function MassingWorkbenchCard({
       setSelectedId((cur) =>
         cur && massing.blocks.some((b) => b.id === cur) ? cur : massing.blocks[0]?.id ?? null,
       );
+      const nextMeta = massing.rules.formMeta;
+      setFacadeEnabled(Boolean(nextMeta?.facade?.enabled));
+      setFacadeStyle(nextMeta?.facade?.style ?? 'fin');
+      setFacadeSpacing(nextMeta?.facade?.spacing ?? 1.55);
+      setFacadeDepth(nextMeta?.facade?.depth ?? 1.2);
+      setActivePreset(nextMeta?.preset);
+      setDesignNotes(nextMeta?.designNotes ?? '');
       return;
     }
 
@@ -148,7 +181,7 @@ function MassingWorkbenchCard({
     setSelectedId((cur) =>
       cur && massing.blocks.some((b) => b.id === cur) ? cur : massing.blocks[0]?.id ?? null,
     );
-  }, [massing.id, massing.revision, massing.blocks]);
+  }, [massing.id, massing.revision, massing.blocks, massing.rules.formMeta]);
 
   const dirty = past.length > 0;
   const liveMetrics = useMemo(() => computeLiveMetrics(draftBlocks, siteArea), [draftBlocks, siteArea]);
@@ -166,6 +199,10 @@ function MassingWorkbenchCard({
         setbacks,
       }),
     [draftBlocks, siteW, siteD, site?.boundary, site?.holes, setbacks],
+  );
+  const designTargets = useMemo(
+    () => evaluateDesignTargets(liveMetrics, project?.site_data),
+    [liveMetrics, project?.site_data],
   );
   const selectedBlock = draftBlocks.find((b) => b.id === selectedId) ?? null;
   const activeMultiIds = useMemo(
@@ -286,14 +323,111 @@ function MassingWorkbenchCard({
     if (next !== draftBlocks) commitBlocks(next);
   };
 
+  const handleSculptBlock = (
+    action: 'chamfer' | 'lshape' | 'doubleHeight' | 'piloti' | 'cantilever' | 'terrace',
+  ) => {
+    if (!selectedBlock) return;
+    let next: MassingBlock = selectedBlock;
+    if (action === 'chamfer') next = chamferBlock(selectedBlock);
+    else if (action === 'lshape') next = carveLShapeBlock(selectedBlock);
+    else if (action === 'doubleHeight') next = toggleGroundDoubleHeight(selectedBlock);
+    else if (action === 'piloti') next = togglePilotiLift(selectedBlock);
+    else if (action === 'cantilever') next = toggleTopCantilever(selectedBlock);
+    else if (action === 'terrace') next = toggleBlockSteppedTerrace(selectedBlock);
+    if (next === selectedBlock) return;
+    commitBlocks(draftBlocks.map((b) => (b.id === selectedBlock.id ? next : b)));
+  };
+
+  const handleAddSkybridge = () => {
+    const bridge = createSkybridgeBlock(draftBlocks, activeMultiIds, siteW, siteD);
+    if (!bridge) {
+      notify({ tone: 'warn', title: '至少需要 2 个体块才能架设空中连廊' });
+      return;
+    }
+    commitBlocks([...draftBlocks, bridge]);
+    setSelectedId(bridge.id);
+    notify({ tone: 'ok', title: `已架设${bridge.note || '空中连廊'}` });
+  };
+
+  const handleApplyPreset = (preset: MorphologyPresetId) => {
+    const next = applySchemePrototype(draftBlocks, preset);
+    setActivePreset(preset);
+    commitBlocks(next);
+    notify({ tone: 'ok', title: '已应用形体草模原型（可 ⌘Z 撤销或 ⌘S 保存）' });
+  };
+
+  const buildCurrentFormMeta = (override?: Partial<MassingFormMeta>): MassingFormMeta => ({
+    ...(massing.rules.formMeta ?? {}),
+    preset: activePreset,
+    designNotes: designNotes.trim(),
+    facade: {
+      enabled: facadeEnabled,
+      style: facadeStyle,
+      spacing: facadeSpacing,
+      depth: facadeDepth,
+    },
+    ...(override ?? {}),
+  });
+
   const saveDraft = () => {
     selfSavingRef.current = true;
     update.mutate(
-      { id: massing.id, patch: { blocks: draftBlocks } },
+      {
+        id: massing.id,
+        patch: {
+          blocks: draftBlocks,
+          form_meta: buildCurrentFormMeta(),
+        },
+      },
       {
         onSuccess: () => {
           setPendingRemoteRevision(null);
           notify({ tone: 'ok', title: '体块已保存' });
+        },
+        onError: () => {
+          selfSavingRef.current = false;
+        },
+      },
+    );
+  };
+
+  const saveFormMetaOnly = () => {
+    selfSavingRef.current = true;
+    update.mutate(
+      {
+        id: massing.id,
+        patch: {
+          ...(dirty ? { blocks: draftBlocks } : {}),
+          form_meta: buildCurrentFormMeta(),
+        },
+      },
+      {
+        onSuccess: () => {
+          notify({ tone: 'ok', title: '草模形态与深化意图已保存' });
+        },
+        onError: () => {
+          selfSavingRef.current = false;
+        },
+      },
+    );
+  };
+
+  const togglePreferred = () => {
+    const nextPreferred = !massing.rules.formMeta?.preferred;
+    selfSavingRef.current = true;
+    update.mutate(
+      {
+        id: massing.id,
+        patch: {
+          form_meta: buildCurrentFormMeta({ preferred: nextPreferred }),
+        },
+      },
+      {
+        onSuccess: () => {
+          notify({
+            tone: 'ok',
+            title: nextPreferred ? `已将「${massing.name}」设为主推草模` : '已取消主推标记',
+          });
         },
         onError: () => {
           selfSavingRef.current = false;
@@ -383,7 +517,7 @@ function MassingWorkbenchCard({
     snap,
   };
 
-  // 首位工作台响应 CAD/3D 常用快捷键：⌘Z/⇧⌘Z 撤销重做、⌘S 保存、⌘D 复制、方向键平移、[/] 旋转、Delete 删除、T/V 切模式。
+  // 当前工作台响应 CAD/3D 常用快捷键：⌘Z/⇧⌘Z 撤销重做、⌘S 保存、⌘D 复制、方向键平移、[/] 旋转、Delete 删除、T/V 切模式。
   useEffect(() => {
     if (index !== 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -458,14 +592,27 @@ function MassingWorkbenchCard({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [index]);
 
+  const isPreferred = Boolean(massing.rules.formMeta?.preferred);
+
   return (
     <Pane
       role="primary"
-      eyebrow="体块工作台 · 3D 直接塑形 + 实时检查器"
-      title={massing.name}
-      note={`${draftBlocks.length} 块 · ${massing.levels.length} 个 Level · GFA ${liveMetrics.gfa} ㎡ · 最高 ${liveMetrics.maxHeight} m · FAR ${liveMetrics.far} · 修订 ${massing.revision ?? 1}${compliance.redlineCount ? ` · 越红线 ${compliance.redlineCount} 块` : ''}${compliance.setbackCount ? ` · 超退线 ${compliance.setbackCount} 块` : ''}${dirty ? ' · 未保存' : ''}`}
+      eyebrow="体块 → 形体草模工作台 · 3D 塑形 + 指标校核"
+      title={isPreferred ? `★ ${massing.name}` : massing.name}
+      note={`${draftBlocks.length} 块 · ${massing.levels.length} 个 Level · GFA ${liveMetrics.gfa} ㎡ · 最高 ${liveMetrics.maxHeight} m · FAR ${liveMetrics.far} · 修订 ${massing.revision ?? 1}${compliance.redlineCount ? ` · 越红线 ${compliance.redlineCount} 块` : ''}${compliance.setbackCount ? ` · 超退线 ${compliance.setbackCount} 块` : ''}${designTargets.failCount ? ` · 指标超标 ${designTargets.failCount} 项` : ''}${dirty ? ' · 未保存' : ''}`}
       actions={
         <>
+          <Button
+            size="sm"
+            variant={isPreferred ? 'primary' : 'secondary'}
+            onClick={togglePreferred}
+            disabled={update.isPending}
+          >
+            {isPreferred ? '★ 主推草模' : '设为主推'}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={onDuplicate} disabled={duplicating}>
+            {duplicating ? '复制中…' : '复制分支'}
+          </Button>
           <Button
             size="sm"
             variant={showTable ? 'primary' : undefined}
@@ -548,7 +695,7 @@ function MassingWorkbenchCard({
 
       <SupportingPaneLayout
         storageKey="massing-inspector"
-        supportingTitle="检查器与导出"
+        supportingTitle="检查器与形体草模"
         enableShortcut={index === 0}
         primary={
           <Suspense
@@ -675,6 +822,34 @@ function MassingWorkbenchCard({
               if (!handle) throw new Error('三维视口尚未加载完成，请稍后重试');
               return handle.exportModel(format, `massing-${massing.id}.${format}`);
             }}
+            activePreset={activePreset}
+            designNotes={designNotes}
+            facadeEnabled={facadeEnabled}
+            facadeStyle={facadeStyle}
+            facadeSpacing={facadeSpacing}
+            facadeDepth={facadeDepth}
+            savingMeta={update.isPending}
+            targets={designTargets}
+            onSculptBlock={handleSculptBlock}
+            onAddSkybridge={handleAddSkybridge}
+            onApplyPreset={handleApplyPreset}
+            onDesignNotesChange={setDesignNotes}
+            onSaveFormMeta={saveFormMetaOnly}
+            onAskAgentOptimizeTargets={
+              designTargets.failCount > 0
+                ? () => {
+                    const issues = designTargets.items
+                      .filter((i) => i.status === 'fail')
+                      .map((i) => `${i.label}（当前 ${i.actual}，要求 ${i.target}，${i.detail}）`)
+                      .join('；');
+                    openAgentDrawerWithPrompt(
+                      `体块方案「${massing.name}」(massingId=${massing.id}) 存在规划指标超标：${issues}。请在不破坏主要功能布局的前提下调整层数/体量使其达标。`,
+                      { autoRun: true, requiresWrite: true },
+                    );
+                  }
+                : undefined
+            }
+            onJumpToDeepen={onJumpToDeepen}
           />
         }
       />
@@ -692,13 +867,17 @@ function MassingWorkbenchCard({
   );
 }
 
-/** 多方案版本对比矩阵：当项目有 ≥2 版体块方案时横向对比 GFA/差值/FAR/最高高度/密度/合规，并支持一键让 Agent 评判。 */
+/** 多方案版本对比矩阵：当项目有 ≥2 版体块方案时横向对比 GFA/差值/FAR/最高高度/密度/合规，点击行即可切换 3D 视口。 */
 function MassingSchemeCompareBar({
   massings,
+  activeId,
+  onSelectActive,
   site,
   project,
 }: {
   massings: Massing[];
+  activeId: number | null;
+  onSelectActive: (id: number) => void;
   site: { boundary?: { x: number; y: number }[]; holes?: { x: number; y: number }[][] } | null;
   project: { site?: string | null; brief?: string | null; site_data?: Record<string, unknown> } | null;
 }) {
@@ -745,7 +924,7 @@ function MassingSchemeCompareBar({
       role="supporting"
       eyebrow="SCHEME MATRIX"
       title="方案指标对比"
-      note={`共 ${rows.length} 版体块 · 以最新版「${rows[0]?.massing.name ?? ''}」为 GFA 基准`}
+      note={`共 ${rows.length} 版体块 · 点击任意行切换下方 3D 工作台 · 以最新版「${rows[0]?.massing.name ?? ''}」为 GFA 基准`}
       actions={
         <Button size="sm" variant="secondary" onClick={askAgentCompare}>
           <IconCompare size={12} />
@@ -768,6 +947,8 @@ function MassingSchemeCompareBar({
         </thead>
         <tbody className="divide-y divide-line/70">
           {rows.map(({ massing: m, metrics, compliance }, idx) => {
+            const isActive = m.id === activeId;
+            const isPreferred = Boolean(m.rules.formMeta?.preferred);
             const delta = Math.round((metrics.gfa - baseGfa) * 10) / 10;
             const deltaLabel =
               idx === 0
@@ -790,11 +971,27 @@ function MassingSchemeCompareBar({
                 </span>
               );
             return (
-              <tr key={m.id} className={idx === 0 ? 'bg-accent-soft/20' : 'hover:bg-surface-2/40'}>
+              <tr
+                key={m.id}
+                onClick={() => onSelectActive(m.id)}
+                className={`cursor-pointer transition-colors ${
+                  isActive ? 'bg-accent-soft/30' : 'hover:bg-surface-2/40'
+                }`}
+              >
                 <td className="px-3.5 py-2 font-medium text-ink">
-                  <span>{m.name}</span>
-                  <span className="num ml-1.5 rounded bg-surface-2 px-1 py-0.5 text-[10px] font-normal text-muted">
-                    r{m.revision ?? 1}
+                  <span className="inline-flex items-center gap-1.5">
+                    {isActive ? (
+                      <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+                    ) : null}
+                    <span>{m.name}</span>
+                    {isPreferred ? (
+                      <span className="rounded bg-accent px-1 py-0.5 text-[9.5px] font-medium text-surface">
+                        主推
+                      </span>
+                    ) : null}
+                    <span className="num rounded bg-surface-2 px-1 py-0.5 text-[10px] font-normal text-muted">
+                      r{m.revision ?? 1}
+                    </span>
                   </span>
                 </td>
                 <td className="num px-3 py-2 text-right text-muted">{m.blocks.length}</td>
@@ -838,24 +1035,36 @@ export function MassingStage({ projectId }: { projectId: number }) {
   const overview = useOverview(projectId);
   const create = useCreateMassing(projectId);
   const createZoning = useCreateZoning(projectId);
+  const duplicate = useDuplicateMassing(projectId);
   const remove = useDeleteMassing(projectId);
   const [zoningId, setZoningId] = useState<string>('');
+  const [activeMassingId, setActiveMassingId] = useState<number | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [syncingPipeline, setSyncingPipeline] = useState(false);
   const { askConfirm, dialog } = useConfirmDialog();
 
-  const latestMassing = massings.data?.[0] ?? null;
+  const massingList = massings.data ?? [];
+  const activeMassing = useMemo(() => {
+    if (!massingList.length) return null;
+    if (activeMassingId !== null) {
+      const hit = massingList.find((m) => m.id === activeMassingId);
+      if (hit) return hit;
+    }
+    // 默认优先展示标记为「主推」的草模，否则展示最新一版
+    return massingList.find((m) => m.rules.formMeta?.preferred) ?? massingList[0] ?? null;
+  }, [massingList, activeMassingId]);
+
   const siteAreaRounded = site.data ? Math.round(site.data.area) : null;
-  const massingSiteArea = latestMassing ? Number(latestMassing.rules.site?.area) : Number.NaN;
+  const massingSiteArea = activeMassing ? Number(activeMassing.rules.site?.area) : Number.NaN;
   const massingAreaRounded = Number.isFinite(massingSiteArea) ? Math.round(massingSiteArea) : null;
   const areaKnown = siteAreaRounded !== null && massingAreaRounded !== null;
   const areaMatch = areaKnown && siteAreaRounded === massingAreaRounded;
   const areaMismatch = areaKnown && siteAreaRounded !== massingAreaRounded;
 
   const topSiteW =
-    Number(latestMassing?.rules.site?.width) || Number(project.data?.site_data?.width) || 80;
+    Number(activeMassing?.rules.site?.width) || Number(project.data?.site_data?.width) || 80;
   const topSiteD =
-    Number(latestMassing?.rules.site?.depth) || Number(project.data?.site_data?.depth) || 60;
+    Number(activeMassing?.rules.site?.depth) || Number(project.data?.site_data?.depth) || 60;
   const topSetbacks = useMemo(
     () => resolveMassingSetbacks(project.data ?? null, topSiteW, topSiteD),
     [project.data, topSiteW, topSiteD],
@@ -864,15 +1073,18 @@ export function MassingStage({ projectId }: { projectId: number }) {
   const staleMassing = overview.data?.stale?.massing;
   const staleZoning = overview.data?.stale?.zoning;
 
-  const blocksOutside = massings.data?.[0]
-    ? massings.data[0].blocks.filter((b) => blockOutsideSite(b, site.data ?? null)).length
+  const blocksOutside = activeMassing
+    ? activeMassing.blocks.filter((b) => blockOutsideSite(b, site.data ?? null)).length
     : 0;
 
   const generate = () => {
     create.mutate(
       { zoning_id: zoningId ? Number(zoningId) : null },
       {
-        onSuccess: () => notify({ tone: 'ok', title: '已生成一版新体块' }),
+        onSuccess: (created) => {
+          setActiveMassingId(created.id);
+          notify({ tone: 'ok', title: '已生成一版新体块' });
+        },
       },
     );
   };
@@ -881,9 +1093,33 @@ export function MassingStage({ projectId }: { projectId: number }) {
     create.mutate(
       { zoning_id: null },
       {
-        onSuccess: () => notify({ tone: 'ok', title: '已按最新分区生成体块' }),
+        onSuccess: (created) => {
+          setActiveMassingId(created.id);
+          notify({ tone: 'ok', title: '已按最新分区生成体块' });
+        },
       },
     );
+  };
+
+  const batchLiftZonings = async () => {
+    const candidates = (zonings.data ?? []).slice(0, 3);
+    if (!candidates.length) return;
+    setSyncingPipeline(true);
+    let createdCount = 0;
+    let lastCreatedId: number | null = null;
+    try {
+      for (const z of candidates) {
+        const res = await create.mutateAsync({ zoning_id: z.id });
+        createdCount += 1;
+        lastCreatedId = res.id;
+      }
+      if (lastCreatedId !== null) setActiveMassingId(lastCreatedId);
+      notify({ tone: 'ok', title: `已按 ${createdCount} 版分区批量抬起体块，可在对比矩阵一键切换` });
+    } catch {
+      // 错误由 create.error 展示
+    } finally {
+      setSyncingPipeline(false);
+    }
   };
 
   const syncZoningAndGenerateMassing = async () => {
@@ -901,7 +1137,8 @@ export function MassingStage({ projectId }: { projectId: number }) {
         site_data: baseSiteData,
         name: '',
       });
-      await create.mutateAsync({ zoning_id: nextZoning.id });
+      const created = await create.mutateAsync({ zoning_id: nextZoning.id });
+      setActiveMassingId(created.id);
       notify({ tone: 'ok', title: '已同步最新分区并生成体块' });
     } catch {
       // 错误由 createZoning.error / create.error 原样展示
@@ -910,13 +1147,15 @@ export function MassingStage({ projectId }: { projectId: number }) {
     }
   };
 
+  const jumpToDeepen = () => navigate({ name: 'project', projectId, stage: 'deepen' });
+
   const busyGenerating = create.isPending || createZoning.isPending || syncingPipeline;
 
   return (
     <div className="grid w-full min-w-0 gap-3.5 [&>*]:min-w-0">
       <div className="grid gap-2.5 rounded-xl border border-line bg-surface px-3.5 py-2.5 shadow-card">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2 sm:max-w-md">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:max-w-lg">
             <span className="shrink-0 text-[11px] font-medium text-muted">来源分区</span>
             <div className="min-w-0 flex-1">
               <Select
@@ -932,9 +1171,19 @@ export function MassingStage({ projectId }: { projectId: number }) {
             <Button variant="primary" size="sm" onClick={generate} disabled={busyGenerating}>
               {create.isPending ? '生成中…' : '生成体块'}
             </Button>
+            {(zonings.data?.length ?? 0) >= 2 ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void batchLiftZonings()}
+                disabled={busyGenerating}
+              >
+                批量抬 {Math.min(3, zonings.data?.length ?? 0)} 版
+              </Button>
+            ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:ml-auto">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] sm:ml-auto">
             {site.data ? (
               <>
                 <span className="text-muted">
@@ -959,6 +1208,11 @@ export function MassingStage({ projectId }: { projectId: number }) {
                 退线 N{topSetbacks.north} S{topSetbacks.south} E{topSetbacks.east} W{topSetbacks.west} m
               </span>
             ) : null}
+            {activeMassing ? (
+              <Button size="sm" variant="secondary" onClick={jumpToDeepen}>
+                进入第 7 阶段 · 深化 →
+              </Button>
+            ) : null}
             <button
               type="button"
               onClick={() => setShowInfo((v) => !v)}
@@ -970,16 +1224,46 @@ export function MassingStage({ projectId }: { projectId: number }) {
           </div>
         </div>
 
+        {/* 方案切换胶囊栏：多版方案共用单一 3D WebGL 视口，避免多画布堆叠 */}
+        {massingList.length >= 2 ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-2">
+            <span className="text-[11px] font-medium text-muted">当前草模</span>
+            {massingList.map((m) => {
+              const selected = activeMassing?.id === m.id;
+              const preferred = Boolean(m.rules.formMeta?.preferred);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setActiveMassingId(m.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                    selected
+                      ? 'border-accent bg-accent text-surface shadow-sm'
+                      : 'border-line bg-surface-2/60 text-ink hover:border-accent/45 hover:bg-accent-soft/40'
+                  }`}
+                >
+                  {preferred ? <span>★</span> : null}
+                  <span className="max-w-[160px] truncate">{m.name}</span>
+                  <span className={`num text-[10px] ${selected ? 'text-surface/80' : 'text-muted'}`}>
+                    {Math.round(m.total_floor_area)}㎡
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
         {showInfo ? (
           <div className="border-t border-line pt-2 text-[11.5px] leading-relaxed text-muted">
-            把分区抬成米制体块（不选分区默认用最新一版）。层数、层高、GFA、容积率在 3D 拖动时前端实时预演，点击「保存体块」后由后端确定性校验并写入版本；分区删了也不会错——生成时已把基地快照写进 rules。
+            把分区抬成米制体块后，可在右侧「形体草模」面板做切角、L 形凹口、首层挑高、底层架空、顶部悬挑、空中连廊与整案原型推敲，并核查前序限高/容积率/第 4 阶段决策单；保存后可直接流转至第 7 阶段深化。
           </div>
         ) : null}
         {createZoning.error ? <ErrorNote error={createZoning.error} /> : null}
         {create.error ? <ErrorNote error={create.error} /> : null}
+        {duplicate.error ? <ErrorNote error={duplicate.error} /> : null}
       </div>
 
-      {staleMassing && massings.data && massings.data.length > 0 ? (
+      {staleMassing && massingList.length > 0 ? (
         <Callout tone="warn" title="上游设计条件已更新，当前体块可能已过期">
           <span>{staleMassing.reasons.join('；')}</span>
           <span className="ml-2 inline-flex flex-wrap items-center gap-2 align-middle">
@@ -1005,9 +1289,11 @@ export function MassingStage({ projectId }: { projectId: number }) {
         </Callout>
       ) : null}
 
-      {massings.data && massings.data.length >= 2 ? (
+      {massingList.length >= 2 ? (
         <MassingSchemeCompareBar
-          massings={massings.data}
+          massings={massingList}
+          activeId={activeMassing?.id ?? null}
+          onSelectActive={setActiveMassingId}
           site={site.data ?? null}
           project={project.data ?? null}
         />
@@ -1017,7 +1303,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
         <p className="py-8 text-center text-sm text-faint">读取中…</p>
       ) : massings.error ? (
         <ErrorNote error={massings.error} />
-      ) : massings.data.length === 0 ? (
+      ) : !activeMassing ? (
         <Pane role="supporting">
           <Empty>
             {(zonings.data?.length ?? 0) === 0 ? (
@@ -1058,24 +1344,38 @@ export function MassingStage({ projectId }: { projectId: number }) {
           </Empty>
         </Pane>
       ) : (
-        massings.data.map((m, index) => (
-          <MassingWorkbenchCard
-            key={m.id}
-            massing={m}
-            projectId={projectId}
-            index={index}
-            site={site.data ?? null}
-            project={project.data ?? null}
-            onDelete={async () => {
-              const ok = await askConfirm({
-                title: '删除体块',
-                message: `删除体块「${m.name}」？`,
-                confirmLabel: '删除',
+        <MassingWorkbenchCard
+          key={activeMassing.id}
+          massing={activeMassing}
+          projectId={projectId}
+          index={0}
+          site={site.data ?? null}
+          project={project.data ?? null}
+          duplicating={duplicate.isPending}
+          onDuplicate={() => {
+            duplicate.mutate(activeMassing.id, {
+              onSuccess: (copy) => {
+                setActiveMassingId(copy.id);
+                notify({ tone: 'ok', title: `已复制草模分支「${copy.name}」` });
+              },
+            });
+          }}
+          onDelete={async () => {
+            const ok = await askConfirm({
+              title: '删除体块',
+              message: `删除体块「${activeMassing.name}」？`,
+              confirmLabel: '删除',
+            });
+            if (ok) {
+              remove.mutate(activeMassing.id, {
+                onSuccess: () => {
+                  setActiveMassingId(null);
+                },
               });
-              if (ok) remove.mutate(m.id);
-            }}
-          />
-        ))
+            }
+          }}
+          onJumpToDeepen={jumpToDeepen}
+        />
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
       {dialog}

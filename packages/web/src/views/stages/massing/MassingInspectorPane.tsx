@@ -1,3 +1,4 @@
+import type { FacadeStyle } from '@archai/core';
 import { MetricStrip, Pane } from '../../../components/AdaptiveLayout.js';
 import { Button } from '../../../components/Button.js';
 import { Input, Label, Select } from '../../../components/Field.js';
@@ -22,8 +23,12 @@ import {
   type computeLiveMetrics,
 } from '../../../lib/massing-edit.js';
 import { normalizeRoof, normalizeRotDeg, ROOF_TYPES } from '../../../lib/massing-form.js';
+import type { DesignTargetsReport, MorphologyPresetId } from '../../../lib/massing-morphology.js';
 import type { Massing, MassingBlock, RoofType } from '../../../lib/types.js';
 import { MassingExports } from '../MassingExports.js';
+import { MassingFormStudioPanel } from './MassingFormStudioPanel.js';
+
+export type MassingInspectorTab = 'inspector' | 'form' | 'export';
 
 export interface MassingInspectorPaneProps {
   massing: Massing;
@@ -34,11 +39,11 @@ export interface MassingInspectorPaneProps {
   selectedId: string | null;
   selectedBlock: MassingBlock | null;
   editMode: MassingEditMode;
-  inspectorTab: 'inspector' | 'export';
+  inspectorTab: MassingInspectorTab;
   liveMetrics: ReturnType<typeof computeLiveMetrics>;
   complianceById?: Record<string, BlockCompliance>;
   dirty?: boolean;
-  onTabChange: (tab: 'inspector' | 'export') => void;
+  onTabChange: (tab: MassingInspectorTab) => void;
   onSelectBlock: (id: string | null) => void;
   onPatchSelected: (patch: Partial<MassingBlock>) => void;
   onDeleteVertex: (index: number) => void;
@@ -55,6 +60,21 @@ export interface MassingInspectorPaneProps {
   onAskAgentCheck?: () => void;
   onAskAgentFixCompliance?: () => void;
   onExportModel: (format: 'glb' | 'gltf') => Promise<{ bytes: number; filename: string }>;
+  activePreset?: string;
+  designNotes: string;
+  facadeEnabled: boolean;
+  facadeStyle: FacadeStyle;
+  facadeSpacing: number;
+  facadeDepth: number;
+  savingMeta: boolean;
+  targets: DesignTargetsReport;
+  onSculptBlock: (action: 'chamfer' | 'lshape' | 'doubleHeight' | 'piloti' | 'cantilever' | 'terrace') => void;
+  onAddSkybridge: () => void;
+  onApplyPreset: (preset: MorphologyPresetId) => void;
+  onDesignNotesChange: (notes: string) => void;
+  onSaveFormMeta: () => void;
+  onAskAgentOptimizeTargets?: () => void;
+  onJumpToDeepen?: () => void;
 }
 
 export function MassingInspectorPane({
@@ -87,6 +107,21 @@ export function MassingInspectorPane({
   onAskAgentCheck,
   onAskAgentFixCompliance,
   onExportModel,
+  activePreset,
+  designNotes,
+  facadeEnabled,
+  facadeStyle,
+  facadeSpacing,
+  facadeDepth,
+  savingMeta,
+  targets,
+  onSculptBlock,
+  onAddSkybridge,
+  onApplyPreset,
+  onDesignNotesChange,
+  onSaveFormMeta,
+  onAskAgentOptimizeTargets,
+  onJumpToDeepen,
 }: MassingInspectorPaneProps) {
   const selectedCompliance = selectedBlock ? complianceById?.[selectedBlock.id] : undefined;
   const selectedAlert = formatComplianceBadge(selectedCompliance);
@@ -109,11 +144,12 @@ export function MassingInspectorPane({
       <div
         role="tablist"
         aria-label="右侧工作面板切换"
-        className="grid shrink-0 grid-cols-2 gap-1 rounded-lg border border-line bg-surface-2 p-1"
+        className="grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-line bg-surface-2 p-1"
       >
         {(
           [
             ['inspector', `属性检查器（${draftBlocks.length}）`],
+            ['form', targets.failCount > 0 ? `形体草模 ⚠${targets.failCount}` : '形体草模'],
             ['export', '模型与导出'],
           ] as const
         ).map(([tab, label]) => (
@@ -123,7 +159,7 @@ export function MassingInspectorPane({
             role="tab"
             aria-selected={inspectorTab === tab}
             onClick={() => onTabChange(tab)}
-            className={`rounded-md px-2.5 py-1.5 text-[11.5px] font-medium transition-colors ${
+            className={`truncate rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
               inspectorTab === tab ? 'bg-surface text-ink shadow-card' : 'text-muted hover:text-ink'
             }`}
           >
@@ -580,19 +616,57 @@ export function MassingInspectorPane({
             </>
           ) : null}
         </Pane>
+      ) : inspectorTab === 'form' ? (
+        <MassingFormStudioPanel
+          selectedBlock={selectedBlock}
+          blockCount={draftBlocks.length}
+          activePreset={activePreset}
+          designNotes={designNotes}
+          facadeEnabled={facadeEnabled}
+          facadeStyle={facadeStyle}
+          facadeSpacing={facadeSpacing}
+          facadeDepth={facadeDepth}
+          savedFormMeta={massing.rules.formMeta}
+          savingMeta={savingMeta}
+          targets={targets}
+          onSculptBlock={onSculptBlock}
+          onAddSkybridge={onAddSkybridge}
+          onApplyPreset={onApplyPreset}
+          onDesignNotesChange={onDesignNotesChange}
+          onSaveFormMeta={onSaveFormMeta}
+          onAskAgentOptimizeTargets={onAskAgentOptimizeTargets}
+        />
       ) : (
         <Pane
           role="supporting"
           eyebrow="EXPORT"
           title="模型与图纸导出"
           className="flex min-h-0 flex-1 flex-col"
-          bodyClassName="p-3.5"
+          bodyClassName="grid gap-3.5 p-3.5"
         >
           <MassingExports
             massing={massing}
             projectId={projectId}
             onExportModel={onExportModel}
           />
+          {onJumpToDeepen ? (
+            <div className="grid gap-2 rounded-lg border border-accent/30 bg-accent-soft/30 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-ink">交接至第 7 阶段 · 深化</span>
+                {massing.rules.formMeta?.preferred ? (
+                  <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-medium text-surface">
+                    主推草模
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted">
+                当前草模（{draftBlocks.length} 块 · GFA {liveMetrics.gfa} ㎡）可直接生成结构柱网深化指令与回校清单。
+              </p>
+              <Button size="sm" variant="primary" onClick={onJumpToDeepen}>
+                进入第 7 阶段 · 深化 →
+              </Button>
+            </div>
+          ) : null}
         </Pane>
       )}
     </div>

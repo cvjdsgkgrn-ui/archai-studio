@@ -271,6 +271,40 @@ describe('P4 体块模块 · 端到端', () => {
     expect(r3Res.payload.slice(0, 32)).toContain('3D Geometry File Format');
   });
 
+  it('POST /massings/:id/duplicate 复制草模分支，PATCH form_meta 持久保存且主推标记互斥', async () => {
+    const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
+    const src = list.body[0];
+    const patch1 = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/massings/${src.id}`, {
+      form_meta: {
+        preset: 'terrace',
+        preferred: true,
+        designNotes: '主入口保留首层通高与南向露台',
+        facade: { enabled: true, style: 'fin', spacing: 1.8, depth: 1.2 },
+      },
+    });
+    expect(patch1.status).toBe(200);
+    expect(patch1.body.rules.formMeta.preferred).toBe(true);
+    expect(patch1.body.rules.formMeta.facade.style).toBe('fin');
+
+    const dup = await inject(app as NestFastifyApplication, 'POST', `/api/v1/massings/${src.id}/duplicate`);
+    expect(dup.status).toBe(201);
+    expect(dup.body.id).not.toBe(src.id);
+    expect(dup.body.name).toContain('副本');
+    expect(dup.body.blocks).toHaveLength(src.blocks.length);
+    // 副本不自动抢占主推标记，但保留表皮与形态备忘
+    expect(dup.body.rules.formMeta.preferred).toBe(false);
+    expect(dup.body.rules.formMeta.designNotes).toBe('主入口保留首层通高与南向露台');
+
+    // 将副本设为主推时，原方案的主推标记应自动清零
+    const promote = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/massings/${dup.body.id}`, {
+      form_meta: { preferred: true },
+    });
+    expect(promote.status).toBe(200);
+    expect(promote.body.rules.formMeta.preferred).toBe(true);
+    const reloadedSrc = await inject(app as NestFastifyApplication, 'GET', `/api/v1/massings/${src.id}`);
+    expect(reloadedSrc.body.rules.formMeta.preferred).toBe(false);
+  });
+
   it('DELETE 后 GET 404，文案一致', async () => {
     const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/massings`);
     const id = list.body[0].id;
