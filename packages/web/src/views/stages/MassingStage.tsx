@@ -85,13 +85,44 @@ function MassingWorkbenchCard({
   const [facadeDepth, setFacadeDepth] = useState(1.2);
   const [inspectorTab, setInspectorTab] = useState<'inspector' | 'export'>('inspector');
   const [showTable, setShowTable] = useState(false);
+  const [pendingRemoteRevision, setPendingRemoteRevision] = useState<number | null>(null);
   const viewerRef = useRef<MassingViewerHandle | null>(null);
+  const lastSyncedRef = useRef<{ id: number; revision: number | undefined }>({
+    id: massing.id,
+    revision: massing.revision,
+  });
+  const selfSavingRef = useRef(false);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = past.length > 0;
 
-  // 服务端版本更新时同步草稿并清空撤销栈。
+  // 服务端版本更新时保护未保存的 3D 拖拽草稿：若用户有未保存修改且更新来自外部（如 Agent），弹出冲突保护条而不静默覆盖。
   useEffect(() => {
+    const prev = lastSyncedRef.current;
+    const sameMassing = prev.id === massing.id;
+    const revChanged = prev.revision !== massing.revision;
+    lastSyncedRef.current = { id: massing.id, revision: massing.revision };
+
+    if (!sameMassing) {
+      setDraftBlocks(massing.blocks);
+      setPast([]);
+      setFuture([]);
+      setPendingRemoteRevision(null);
+      setSelectedId((cur) =>
+        cur && massing.blocks.some((b) => b.id === cur) ? cur : massing.blocks[0]?.id ?? null,
+      );
+      return;
+    }
+
+    if (revChanged && dirtyRef.current && !selfSavingRef.current) {
+      setPendingRemoteRevision(massing.revision ?? 1);
+      return;
+    }
+
+    selfSavingRef.current = false;
     setDraftBlocks(massing.blocks);
     setPast([]);
     setFuture([]);
+    setPendingRemoteRevision(null);
     setSelectedId((cur) =>
       cur && massing.blocks.some((b) => b.id === cur) ? cur : massing.blocks[0]?.id ?? null,
     );
@@ -188,20 +219,37 @@ function MassingWorkbenchCard({
   };
 
   const saveDraft = () => {
+    selfSavingRef.current = true;
     update.mutate(
       { id: massing.id, patch: { blocks: draftBlocks } },
       {
         onSuccess: () => {
+          setPendingRemoteRevision(null);
           notify({ tone: 'ok', title: '体块已保存' });
+        },
+        onError: () => {
+          selfSavingRef.current = false;
         },
       },
     );
+  };
+
+  const acceptRemoteVersion = () => {
+    setDraftBlocks(massing.blocks);
+    setPast([]);
+    setFuture([]);
+    setPendingRemoteRevision(null);
+    setSelectedId((cur) =>
+      cur && massing.blocks.some((b) => b.id === cur) ? cur : massing.blocks[0]?.id ?? null,
+    );
+    notify({ tone: 'ok', title: `已切换到服务端修订 r${massing.revision ?? 1}` });
   };
 
   const discardDraft = () => {
     setDraftBlocks(massing.blocks);
     setPast([]);
     setFuture([]);
+    setPendingRemoteRevision(null);
   };
 
   const captureSnapshot = async () => {
@@ -412,6 +460,23 @@ function MassingWorkbenchCard({
         />
       </div>
 
+      {pendingRemoteRevision !== null ? (
+        <Callout
+          tone="warn"
+          title={`服务端体块已更新至修订 r${pendingRemoteRevision}，已保护当前未保存草稿`}
+        >
+          <span>外部操作（如 Agent 形态调整）更新了服务端版本，当前 3D 视口仍保留你的未保存修改。</span>
+          <span className="ml-2 inline-flex flex-wrap items-center gap-2 align-middle">
+            <Button size="sm" variant="primary" onClick={acceptRemoteVersion}>
+              采用服务端新版本
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setPendingRemoteRevision(null)}>
+              保留当前草稿
+            </Button>
+          </span>
+        </Callout>
+      ) : null}
+
       <SupportingPaneLayout
         storageKey="massing-inspector"
         supportingTitle="检查器与导出"
@@ -494,6 +559,16 @@ function MassingWorkbenchCard({
                     openAgentDrawerWithPrompt(
                       `调整体块「${selectedBlock.label}」（id=${selectedBlock.id}，当前 ${selectedBlock.mW}×${selectedBlock.mD}m、${selectedBlock.layers}层、层高 ${selectedBlock.floorH}m、旋转 ${rot}°、${ROOF_TYPES[roof.type]}）：`,
                       { autoRun: false },
+                    );
+                  }
+                : undefined
+            }
+            onAskAgentCheck={
+              selectedBlock
+                ? () => {
+                    openAgentDrawerWithPrompt(
+                      `核验体块方案（massingId=${massing.id}）及体块「${selectedBlock.label}」是否越界或触及红线退线限制`,
+                      { autoRun: true },
                     );
                   }
                 : undefined

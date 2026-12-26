@@ -338,6 +338,12 @@ export class AgentToolExecutor {
         const hasFloorH = args.floorH !== undefined && Number.isFinite(Number(args.floorH));
         const hasBaseElev = args.baseElev !== undefined && Number.isFinite(Number(args.baseElev));
         const hasSetback = args.setback !== undefined && Number.isFinite(Number(args.setback));
+        const hasSetbackN = args.setbackN !== undefined && Number.isFinite(Number(args.setbackN));
+        const hasSetbackS = args.setbackS !== undefined && Number.isFinite(Number(args.setbackS));
+        const hasSetbackE = args.setbackE !== undefined && Number.isFinite(Number(args.setbackE));
+        const hasSetbackW = args.setbackW !== undefined && Number.isFinite(Number(args.setbackW));
+        const hasAnySetback = hasSetback || hasSetbackN || hasSetbackS || hasSetbackE || hasSetbackW;
+        const clampSetback = (v: unknown) => Math.max(0, Math.min(15, Math.round(Number(v) * 100) / 100));
 
         let matchedCount = 0;
         const nextBlocks = current.blocks.map((b) => {
@@ -372,14 +378,17 @@ export class AgentToolExecutor {
           const nextBaseElev = hasBaseElev
             ? Math.max(-60, Math.min(60, Math.round(Number(args.baseElev) * 100) / 100))
             : b.baseElev;
-          const nextInsets = hasSetback
+          const nextInsets = hasAnySetback
             ? (() => {
-                const s = Math.max(0, Math.min(15, Math.round(Number(args.setback) * 100) / 100));
-                if (s === 0) return [];
+                const uniform = hasSetback ? clampSetback(args.setback) : null;
+                const existingUpper = b.insets?.[nextLayers > 1 ? 1 : 0] ?? { n: 0, s: 0, e: 0, w: 0 };
+                const n = hasSetbackN ? clampSetback(args.setbackN) : (uniform ?? existingUpper.n ?? 0);
+                const s = hasSetbackS ? clampSetback(args.setbackS) : (uniform ?? existingUpper.s ?? 0);
+                const e = hasSetbackE ? clampSetback(args.setbackE) : (uniform ?? existingUpper.e ?? 0);
+                const w = hasSetbackW ? clampSetback(args.setbackW) : (uniform ?? existingUpper.w ?? 0);
+                if (n === 0 && s === 0 && e === 0 && w === 0) return [];
                 return Array.from({ length: nextLayers }, (_, idx) =>
-                  nextLayers > 1 && idx === 0
-                    ? { n: 0, s: 0, e: 0, w: 0 }
-                    : { n: s, s: s, e: s, w: s },
+                  nextLayers > 1 && idx === 0 ? { n: 0, s: 0, e: 0, w: 0 } : { n, s, e, w },
                 );
               })()
             : b.insets;
@@ -418,6 +427,7 @@ export class AgentToolExecutor {
             baseElev: b.baseElev,
             rotDeg: b.rotDeg ?? 0,
             roof: b.roof ?? { type: 'flat', height: 0 },
+            insets: b.insets,
             hasSetback: Array.isArray(b.insets) && b.insets.some((i) => i.n > 0 || i.s > 0 || i.e > 0 || i.w > 0),
           })),
         };

@@ -27,6 +27,7 @@ export interface MassingInspectorPaneProps {
   onRemoveSelected: () => void;
   onAskAgentSolar?: () => void;
   onAskAgentForm?: () => void;
+  onAskAgentCheck?: () => void;
   onExportModel: (format: 'glb' | 'gltf') => Promise<{ bytes: number; filename: string }>;
 }
 
@@ -50,6 +51,7 @@ export function MassingInspectorPane({
   onRemoveSelected,
   onAskAgentSolar,
   onAskAgentForm,
+  onAskAgentCheck,
   onExportModel,
 }: MassingInspectorPaneProps) {
   return (
@@ -350,7 +352,7 @@ export function MassingInspectorPane({
                 </div>
               ) : null}
 
-              {onAskAgentSolar || onAskAgentForm ? (
+              {onAskAgentSolar || onAskAgentForm || onAskAgentCheck ? (
                 <div className="grid gap-1.5 rounded-lg border border-accent/25 bg-accent-soft/35 p-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-ink">✦ Agent 协同</span>
@@ -369,6 +371,11 @@ export function MassingInspectorPane({
                     {onAskAgentForm ? (
                       <Button size="sm" variant="secondary" onClick={onAskAgentForm}>
                         让 Agent 调形态
+                      </Button>
+                    ) : null}
+                    {onAskAgentCheck ? (
+                      <Button size="sm" variant="secondary" onClick={onAskAgentCheck}>
+                        核验红线合规
                       </Button>
                     ) : null}
                   </div>

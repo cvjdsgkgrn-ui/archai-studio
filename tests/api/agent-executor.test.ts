@@ -158,6 +158,23 @@ describe('Agent 工具执行器', () => {
     expect(result.blocks[0]?.baseElev).toBe(0.6);
     expect(result.blocks[0]?.hasSetback).toBe(true);
     expect(result.blocks[0]?.roof).toEqual({ type: 'gable', height: 3.5 });
+
+    // 按方向独立退台（仅改南侧与西侧，保留或覆盖指定边）
+    const dirOut = await exec.run('save_massing_form', {
+      projectId,
+      massingId: massings.id,
+      setbackS: 3.5,
+      setbackW: 1.5,
+    });
+    expect(dirOut.ok).toBe(true);
+    const dirResult = dirOut.result as {
+      saved: boolean;
+      blocks: { insets: { n: number; s: number; e: number; w: number }[] }[];
+    };
+    expect(dirResult.saved).toBe(true);
+    const upperInset = dirResult.blocks[0]?.insets[1] ?? dirResult.blocks[0]?.insets[0];
+    expect(upperInset?.s).toBe(3.5);
+    expect(upperInset?.w).toBe(1.5);
   });
 
   it('inspect_exports 拒绝跨项目访问', async () => {

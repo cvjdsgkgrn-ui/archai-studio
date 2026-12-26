@@ -190,8 +190,48 @@ describe('MassingStage', () => {
         }),
       );
       expect(spy.mock.calls[1]?.[0]?.prompt).toContain('30×20m');
+
+      fireEvent.click(screen.getByRole('button', { name: '核验红线合规' }));
+      expect(spy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('massingId=21'),
+        }),
+      );
     } finally {
       unsub();
     }
+  });
+
+  it('有未保存 3D 草稿时若服务端 revision 递增，弹出冲突保护条且不静默覆盖草稿', () => {
+    const { rerender } = render(<MassingStage projectId={PROJECT_ID} />);
+
+    // 先在本地制造未保存修改（新增一块）
+    fireEvent.click(screen.getByRole('button', { name: '+ 新建体块' }));
+    expect(screen.getByText('属性检查器（2）')).toBeInTheDocument();
+
+    // 模拟外部（如 Agent）把服务端版本推升到 revision=2
+    const remoteUpdated: Massing = {
+      ...BASE_MASSING,
+      revision: 2,
+      blocks: [
+        {
+          ...BASE_MASSING.blocks[0]!,
+          label: '主展厅（Agent 调优）',
+        },
+      ],
+    };
+    useMassingsMock.mockReturnValue({ data: [remoteUpdated], isPending: false, error: null });
+    rerender(<MassingStage projectId={PROJECT_ID} />);
+
+    // 冲突条出现，且本地草稿仍保留 2 块，未被静默覆盖
+    expect(screen.getByText(/服务端体块已更新至修订 r2/)).toBeInTheDocument();
+    expect(screen.getByText('属性检查器（2）')).toBeInTheDocument();
+
+    // 点击「采用服务端新版本」后切换到远端版本并收起冲突条
+    fireEvent.click(screen.getByRole('button', { name: '采用服务端新版本' }));
+    expect(screen.getByText('属性检查器（1）')).toBeInTheDocument();
+    expect(screen.queryByText(/服务端体块已更新至修订 r2/)).not.toBeInTheDocument();
+    expect(notifyMock).toHaveBeenCalledWith({ tone: 'ok', title: '已切换到服务端修订 r2' });
   });
 });

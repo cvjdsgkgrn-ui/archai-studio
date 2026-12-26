@@ -254,5 +254,34 @@ describe('P5 Agent API', () => {
     expect(formStep?.args.roofHeight).toBe(3);
     expect(formStep?.args.setback).toBe(2);
     expect(formBody.reply).toContain('已更新 1 个体块形态并落库');
+
+    // 3. 离线按方向独立退台 + 红线合规直查
+    const dirRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId,
+      question: `调整体块（id=${firstBlockId}）：南侧退台 3m，西侧退台 1.5m`,
+      allowOfflineTools: true,
+    });
+    expect(dirRes.status).toBe(201);
+    const dirStep = (
+      dirRes.body as { steps: { tool: string; args: Record<string, unknown>; ok: boolean }[] }
+    ).steps.find((s) => s.tool === 'save_massing_form');
+    expect(dirStep?.ok).toBe(true);
+    expect(dirStep?.args.setbackS).toBe(3);
+    expect(dirStep?.args.setbackW).toBe(1.5);
+    expect(dirStep?.args.setback).toBeUndefined();
+
+    const massingId = (mRes.body as { id: number }).id;
+    const checkRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId,
+      question: `核验体块方案（massingId=${massingId}）是否越界或触及红线退线限制`,
+      allowOfflineTools: true,
+    });
+    expect(checkRes.status).toBe(201);
+    const checkBody = checkRes.body as {
+      reply: string;
+      steps: { tool: string; ok: boolean }[];
+    };
+    expect(checkBody.steps.some((s) => s.tool === 'check_constraints' && s.ok)).toBe(true);
+    expect(checkBody.reply).toContain('红线与退线校核');
   });
 });

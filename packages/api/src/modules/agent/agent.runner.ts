@@ -584,12 +584,48 @@ export class AgentRunner {
             ? 'flat'
             : null;
     const formRoofHMatch = /(?:坡高|屋顶高)\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
-    const formSetbackMatch = /退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const formSetbackNMatch = /北侧?退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const formSetbackSMatch = /南侧?退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const formSetbackEMatch = /东侧?退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const formSetbackWMatch = /西侧?退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const hasDirectionalSetback = Boolean(
+      formSetbackNMatch || formSetbackSMatch || formSetbackEMatch || formSetbackWMatch,
+    );
+    const formSetbackMatch = hasDirectionalSetback
+      ? /(?:统一|四周)退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q)
+      : /退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
     const formBaseElevMatch = /底标高\s*(-?\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
     const formIdMatch = /id\s*=\s*([a-zA-Z0-9_-]+)/i.exec(q);
     const wantsFormEdit = Boolean(
-      formRotMatch || formRoofType || formRoofHMatch || formSetbackMatch || formBaseElevMatch,
+      formRotMatch ||
+        formRoofType ||
+        formRoofHMatch ||
+        formSetbackMatch ||
+        hasDirectionalSetback ||
+        formBaseElevMatch,
     );
+
+    const massingIdMatch = /massingId\s*=\s*(\d+)/i.exec(q);
+    if (/越界|退线|合规/.test(q) && massingIdMatch?.[1]) {
+      matched = true;
+      const cOut = await invoke('check_constraints', {
+        projectId: pid,
+        massingId: Number(massingIdMatch[1]),
+        setbacks: q,
+      });
+      if (cOut?.ok) {
+        const d = cOut.result as {
+          ok?: boolean;
+          movedOut?: number;
+          blocksOutOfBounds?: string[];
+          disclaimer?: string;
+        };
+        const statusText = d.ok
+          ? '未发现越界体块'
+          : `发现 ${d.movedOut ?? 0} 块越界（${(d.blocksOutOfBounds ?? []).join('、') || '见详情'}）`;
+        lines.push(`• 红线与退线校核：${statusText}（${d.disclaimer ?? '几何估算，不构成规范合规判定'}）。`);
+      }
+    }
 
     if (wantsFormEdit) {
       matched = true;
@@ -599,6 +635,10 @@ export class AgentRunner {
       if (formRoofType) formArgs.roofType = formRoofType;
       if (formRoofHMatch?.[1]) formArgs.roofHeight = Number(formRoofHMatch[1]);
       if (formSetbackMatch?.[1]) formArgs.setback = Number(formSetbackMatch[1]);
+      if (formSetbackNMatch?.[1]) formArgs.setbackN = Number(formSetbackNMatch[1]);
+      if (formSetbackSMatch?.[1]) formArgs.setbackS = Number(formSetbackSMatch[1]);
+      if (formSetbackEMatch?.[1]) formArgs.setbackE = Number(formSetbackEMatch[1]);
+      if (formSetbackWMatch?.[1]) formArgs.setbackW = Number(formSetbackWMatch[1]);
       if (formBaseElevMatch?.[1]) formArgs.baseElev = Number(formBaseElevMatch[1]);
       const fOut = await invoke('save_massing_form', formArgs);
       if (fOut?.ok) {
@@ -616,7 +656,7 @@ export class AgentRunner {
           lines.push(`• 体块形态调整未执行：${d.error}`);
         }
       }
-    } else if (/体块|体量|层数|建筑/.test(q)) {
+    } else if (/体块|体量|层数|建筑/.test(q) && !massingIdMatch) {
       matched = true;
       const mOut = await invoke(wantsSave ? 'save_massing' : 'compute_massing', { projectId: pid });
       if (mOut?.ok) {
