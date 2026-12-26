@@ -93,9 +93,28 @@ describe('Overview latest 产物聚合与项目全阶段克隆', () => {
     expect(latest.debate).not.toBeNull();
     expect(latest.debate?.direction).toBe('坡屋顶连廊串联庭院');
     expect(Array.isArray(latest.debate?.rounds)).toBe(true);
+    expect((latest.debate?.rounds as unknown[]).length).toBeGreaterThan(0);
+    expect(latest.debate?.mode).toBe('single');
 
     expect(latest.style).not.toBeNull();
     expect(Array.isArray(latest.style?.dims)).toBe(true);
+
+    // 兼容历史 v1 数组格式 debates.draft
+    const legacyProj = projects.create({ name: '历史辩论兼容项目' });
+    raw
+      .prepare(
+        `INSERT INTO debates (project_id, case_ids, direction, draft, resolution, confidence, model, created_at)
+         VALUES (?, '[]', '旧版数组草稿', ?, '旧版结论', 0.8, 'offline', ?)`,
+      )
+      .run(
+        Number(legacyProj.id),
+        JSON.stringify([{ dimension: '空间', pro: '通透', con: '造价高', stance: 'support', weight: 4 }]),
+        new Date().toISOString(),
+      );
+    const legacyLatest = projects.latestArtifacts(Number(legacyProj.id));
+    expect(Array.isArray(legacyLatest.debate?.rounds)).toBe(true);
+    expect((legacyLatest.debate?.rounds as unknown[]).length).toBe(1);
+    expect(legacyLatest.debate?.mode).toBe('single');
 
     const empty = projects.create({ name: '空项目' });
     expect(projects.latestArtifacts(Number(empty.id))).toEqual({

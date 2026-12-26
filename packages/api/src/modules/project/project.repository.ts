@@ -444,17 +444,31 @@ export class ProjectRepository {
       .limit(1)
       .get();
     const debate = dRow
-      ? {
-          id: Number(dRow.id),
-          project_id: Number(dRow.project_id),
-          case_ids: parseJsonColumn<number[]>(dRow.case_ids, []),
-          direction: String(dRow.direction ?? ''),
-          rounds: parseJsonColumn<unknown[]>(dRow.draft, []),
-          resolution: String(dRow.resolution ?? ''),
-          confidence: Number(dRow.confidence ?? 0),
-          model: String(dRow.model ?? 'offline'),
-          created_at: String(dRow.created_at ?? ''),
-        }
+      ? (() => {
+          const parsedCaseIds = parseJsonColumn<unknown>(dRow.case_ids, []);
+          const rawDraft = parseJsonColumn<unknown>(dRow.draft, []);
+          const isV2 = isPlainObject(rawDraft);
+          const rounds = Array.isArray(rawDraft)
+            ? rawDraft
+            : isV2 && Array.isArray(rawDraft.rounds)
+              ? rawDraft.rounds
+              : [];
+          return {
+            id: Number(dRow.id),
+            project_id: Number(dRow.project_id),
+            case_ids: Array.isArray(parsedCaseIds) ? parsedCaseIds : [],
+            direction: String(dRow.direction ?? ''),
+            mode: isV2 && rawDraft.mode === 'ab' ? 'ab' : 'single',
+            optionA: isV2 ? String(rawDraft.optionA ?? '') : '',
+            optionB: isV2 ? String(rawDraft.optionB ?? '') : '',
+            rounds,
+            decision: isV2 && isPlainObject(rawDraft.decision) ? rawDraft.decision : null,
+            resolution: String(dRow.resolution ?? ''),
+            confidence: Number(dRow.confidence ?? 0),
+            model: String(dRow.model ?? 'offline'),
+            created_at: String(dRow.created_at ?? ''),
+          };
+        })()
       : null;
 
     const sRow = this.db
