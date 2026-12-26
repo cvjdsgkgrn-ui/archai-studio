@@ -548,6 +548,60 @@ export function buildGroupedFloorPlanDxf(
   ].join('\n');
 }
 
+/** 将 2D 分层 SVG 规范化序列化（补齐 xmlns 命名空间，兼容 Illustrator / Figma / 离屏光栅化）。 */
+export function serializeLayeredSvg(
+  svgEl: SVGSVGElement,
+  dims?: { width: number; height: number },
+): string {
+  const clone = svgEl.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+  if (dims) {
+    clone.setAttribute('width', String(dims.width));
+    clone.setAttribute('height', String(dims.height));
+  }
+  return new XMLSerializer().serializeToString(clone);
+}
+
+function loadImageWithTimeout(src: string, timeoutMs: number): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('SVG 图像解码超时'));
+    }, timeoutMs);
+    image.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(image);
+    };
+    image.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error('SVG 光栅化失败'));
+    };
+    image.src = src;
+  });
+}
+
+async function loadSvgImage(serialized: string, timeoutMs = 8000): Promise<HTMLImageElement> {
+  const svgBlob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(svgBlob);
+  try {
+    return await loadImageWithTimeout(blobUrl, timeoutMs);
+  } catch {
+    // 部分受限 WebView/CSP 禁止 Image 加载 blob: URL，自动降级为 UTF-8 Data URL
+    const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`;
+    return await loadImageWithTimeout(dataUrl, timeoutMs);
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
 /** 将 2D 分层 SVG 光栅化为 2400×1600 高清白底 PNG（带图签）并下载。 */
 export async function exportSvgElementToPng(
   svgEl: SVGSVGElement,
@@ -556,55 +610,38 @@ export async function exportSvgElementToPng(
 ): Promise<void> {
   const width = 2400;
   const height = 1600;
-  const clone = svgEl.cloneNode(true) as SVGSVGElement;
-  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  clone.setAttribute('width', String(width));
-  clone.setAttribute('height', String(height - 96));
+  const serialized = serializeLayeredSvg(svgEl, { width, height: height - 96 });
+  const img = await loadSvgImage(serialized, 8000);
 
-  const serialized = new XMLSerializer().serializeToString(clone);
-  const svgBlob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
-  const url = URL.createObjectURL(svgBlob);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法创建 2D 画布上下文');
 
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error('SVG 光栅化失败'));
-      image.src = url;
-    });
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height - 96);
 
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('无法创建 2D 画布上下文');
+  // 底部建筑规范图签栏
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, height - 96, width, 96);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, height - 96);
+  ctx.lineTo(width, height - 96);
+  ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height - 96);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '600 30px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  ctx.fillText(titleText, 48, height - 38);
 
-    // 底部建筑规范图签栏
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, height - 96, width, 96);
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, height - 96);
-    ctx.lineTo(width, height - 96);
-    ctx.stroke();
-
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '600 30px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText(titleText, 48, height - 38);
-
-    const pngBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('PNG 编码失败'));
-      }, 'image/png');
-    });
-    triggerBlobDownload(pngBlob, filename);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const pngBlob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('PNG 编码失败'));
+    }, 'image/png');
+  });
+  triggerBlobDownload(pngBlob, filename);
 }

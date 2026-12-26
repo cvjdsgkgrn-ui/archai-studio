@@ -427,4 +427,47 @@ describe('DeepenStage', () => {
     expect(await screen.findByText(/保存失败：模拟保存失败/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存平面构件' })).toBeEnabled();
   });
+
+  it('平面工作台支持重做栈与 ⌘Z / ⌘⇧Z / ⌘S 快捷键（输入框聚焦时不劫持撤销）', async () => {
+    const user = userEvent.setup();
+    renderStage();
+    await settle();
+
+    const redoBtn = screen.getByRole('button', { name: '重做' });
+    expect(redoBtn).toBeDisabled();
+
+    // 切换到 +1.5m，然后用 Ctrl+Z 撤销回 +1.20m，此时重做可用
+    await user.click(screen.getByRole('button', { name: '+1.5m' }));
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
+
+    await user.keyboard('{Control>}z{/Control}');
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.20 m）/)).toBeInTheDocument();
+    expect(redoBtn).toBeEnabled();
+
+    // 用 Ctrl+Shift+Z 重做回 +1.50m
+    await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
+    expect(redoBtn).toBeDisabled();
+
+    // 聚焦在剖切高度输入框内按 Ctrl+Z，不应误触发画布撤销
+    const cutInput = screen.getByLabelText('水平剖切偏移高度');
+    await user.click(cutInput);
+    await user.keyboard('{Control>}z{/Control}');
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
+
+    // Ctrl+S 触发持久化保存
+    await user.keyboard('{Control>}s{/Control}');
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        `/projects/${PROJECT_ID}`,
+        expect.objectContaining({
+          site_data: expect.objectContaining({
+            floorPlan: expect.objectContaining({
+              cutOffsetM: 1.5,
+            }),
+          }),
+        }),
+      );
+    });
+  });
 });

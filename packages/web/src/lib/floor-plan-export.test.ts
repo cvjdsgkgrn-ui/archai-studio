@@ -5,6 +5,7 @@ import {
   buildGroupedFloorPlanDxf,
   serializeGroupedObj,
   serializeGroupedObjWithMtl,
+  serializeLayeredSvg,
 } from './floor-plan-export.js';
 import { deriveFloorLevels, type FloorPlanModel } from './floor-plan-model.js';
 import type { Massing } from './types.js';
@@ -195,5 +196,18 @@ describe('floor-plan-export', () => {
     expect(mtl).toContain('newmtl ');
     expect(mtl).toContain('Kd ');
     expect(mtl).toContain('d 0.450');
+  });
+
+  it('serializeLayeredSvg 自动补齐 xmlns 与指定画幅尺寸以便离屏光栅化', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.setAttribute('id', '03_Walls_墙体');
+    svg.appendChild(g);
+
+    const out = serializeLayeredSvg(svg, { width: 2400, height: 1504 });
+    expect(out).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(out).toContain('width="2400"');
+    expect(out).toContain('height="1504"');
+    expect(out).toContain('03_Walls_墙体');
   });
 });

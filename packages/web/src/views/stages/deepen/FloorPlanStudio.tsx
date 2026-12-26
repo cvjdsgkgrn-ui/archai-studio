@@ -7,6 +7,7 @@ import {
   buildGroupedFloorPlanDxf,
   downloadTextFile,
   exportSvgElementToPng,
+  serializeLayeredSvg,
 } from '../../../lib/floor-plan-export.js';
 import {
   COLUMN_SHAPE_META,
@@ -301,9 +302,11 @@ export function FloorPlanStudio({
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
 
   const viewer3DRef = useRef<FloorPlan3DHandle | null>(null);
   const historyRef = useRef<FloorPlanModel[]>([]);
+  const redoRef = useRef<FloorPlanModel[]>([]);
   const pendingExportRef = useRef<'glb' | 'obj' | '3d-png' | 'svg' | '2d-png' | null>(null);
 
   // 解决异步水合风险：当 project.site_data.floorPlan 或 latestMassing 异步到达且用户未修改时自动水合
@@ -316,7 +319,9 @@ export function FloorPlanStudio({
     if (dirty) return;
     setModel(buildInitialFloorPlanModel(project, latestMassing, gridX, gridY));
     historyRef.current = [];
+    redoRef.current = [];
     setCanUndo(false);
+    setCanRedo(false);
     hydratedKeyRef.current = nextKey;
   }, [project, latestMassing, gridX, gridY, dirty]);
 
@@ -367,7 +372,9 @@ export function FloorPlanStudio({
     const stack = historyRef.current;
     if (stack[stack.length - 1] === snapshot) return;
     historyRef.current = [...stack.slice(-19), snapshot];
+    redoRef.current = [];
     setCanUndo(true);
+    setCanRedo(false);
   };
 
   const updateModel = (
@@ -386,8 +393,23 @@ export function FloorPlanStudio({
     if (stack.length === 0) return;
     const prev = stack[stack.length - 1]!;
     historyRef.current = stack.slice(0, -1);
+    redoRef.current = [...redoRef.current.slice(-19), model];
     setCanUndo(historyRef.current.length > 0);
+    setCanRedo(true);
     setModel(prev);
+    setSelection(null);
+    setDirty(true);
+  };
+
+  const handleRedo = () => {
+    const stack = redoRef.current;
+    if (stack.length === 0) return;
+    const next = stack[stack.length - 1]!;
+    redoRef.current = stack.slice(0, -1);
+    historyRef.current = [...historyRef.current.slice(-19), model];
+    setCanUndo(true);
+    setCanRedo(redoRef.current.length > 0);
+    setModel(next);
     setSelection(null);
     setDirty(true);
   };
@@ -607,7 +629,7 @@ export function FloorPlanStudio({
   const exportStem = `project-${project?.id ?? 'plan'}-${currentLevel.label}-cut-${cutZ.toFixed(2)}m`;
 
   const runExportSvg = useCallback((el: SVGSVGElement) => {
-    const serialized = new XMLSerializer().serializeToString(el);
+    const serialized = serializeLayeredSvg(el);
     downloadTextFile(serialized, `${exportStem}-layered.svg`, 'image/svg+xml;charset=utf-8');
     setExportNotice('已导出分层 .SVG（可直接导入 Illustrator / Figma 按图层编辑）');
   }, [exportStem]);
@@ -762,6 +784,43 @@ export function FloorPlanStudio({
     }
   };
 
+  const shortcutRef = useRef({ handleUndo, handleRedo, handleSave, dirty, saving, hasSave: Boolean(onSaveFloorPlan) });
+  shortcutRef.current = { handleUndo, handleRedo, handleSave, dirty, saving, hasSave: Boolean(onSaveFloorPlan) };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isMod = e.metaKey || e.ctrlKey;
+      if (!isMod) return;
+      const key = e.key.toLowerCase();
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        Boolean(target) &&
+        (target!.tagName === 'INPUT' ||
+          target!.tagName === 'TEXTAREA' ||
+          target!.tagName === 'SELECT' ||
+          target!.isContentEditable);
+
+      if (key === 's') {
+        const { hasSave, dirty: isDirty, saving: isSaving, handleSave: saveFn } = shortcutRef.current;
+        if (hasSave && isDirty && !isSaving) {
+          e.preventDefault();
+          void saveFn();
+        }
+        return;
+      }
+      if (isEditable) return;
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        shortcutRef.current.handleUndo();
+      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && e.ctrlKey && !e.metaKey)) {
+        e.preventDefault();
+        shortcutRef.current.handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const openings = model.openings ?? [];
   const selectedWall =
     selection?.type === 'wall' ? model.walls.find((w) => w.id === selection.id) ?? null : null;
@@ -808,8 +867,23 @@ export function FloorPlanStudio({
               </button>
             ))}
           </div>
-          <Button size="sm" variant="secondary" disabled={!canUndo} onClick={handleUndo}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!canUndo}
+            onClick={handleUndo}
+            title="撤销 (⌘Z / Ctrl+Z)"
+          >
             撤销
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!canRedo}
+            onClick={handleRedo}
+            title="重做 (⌘⇧Z / Ctrl+Y)"
+          >
+            重做
           </Button>
           <Button size="sm" variant="secondary" onClick={handleSyncAxesFromGrid}>
             按轴网重置柱网（{gridX}×{gridY}m）
@@ -820,6 +894,7 @@ export function FloorPlanStudio({
               variant="primary"
               disabled={saving || !dirty}
               onClick={() => void handleSave()}
+              title="保存平面构件 (⌘S / Ctrl+S)"
             >
               {saving ? '保存中…' : dirty ? '保存平面构件' : '已保存'}
             </Button>
@@ -1488,7 +1563,10 @@ export function FloorPlanStudio({
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted">
           <span>3D 分组规范：{EXPORT_GROUP_SUMMARY.join(' · ')}</span>
-          {exportNotice ? <span className="font-medium text-accent">{exportNotice}</span> : null}
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-faint">快捷键：⌘Z 撤销 · ⌘⇧Z 重做 · ⌘S 保存</span>
+            {exportNotice ? <span className="font-medium text-accent">{exportNotice}</span> : null}
+          </div>
         </div>
       </div>
 
