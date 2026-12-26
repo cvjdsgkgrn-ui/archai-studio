@@ -1,4 +1,4 @@
-// 案例服务：网页抓取或手动录入，自动分类，正文图片进故事板。
+// 案例服务：网页抓取或手动录入，自动分类，正文图片进故事板，多源检索初筛与批量采纳。
 //
 // 分类的**维度定义与关键词打分在 core**（metrics/classifier.ts），
 // AI 打分在这里（要调模型）。
@@ -14,6 +14,12 @@ import * as schema from '../../db/schema.js';
 import { HttpError, badRequest, notFound } from '../../common/http-error.js';
 import { ChainService } from '../project/chain.service.js';
 import type { CaseAiPort, CaseCrawlerPort, ImagePort } from './case.ports.js';
+import {
+  discoverCases,
+  type CaseDiscoveryCandidate,
+  type DiscoverCasesResult,
+  type DiscoverySourceId,
+} from './case-discovery.js';
 
 type Db = BetterSQLite3Database<typeof schema>;
 
@@ -68,6 +74,7 @@ export interface HydratedCase extends Omit<CaseRow, 'tags' | 'external_meta'> {
   tags: string[];
   external_meta: Record<string, unknown>;
   image_count?: number;
+  cover_image_id?: number | null;
 }
 
 function hydrate(row: CaseRow & { id: number }): HydratedCase {
@@ -111,6 +118,7 @@ export class CaseService {
         // 必须写全表名 cases.id：Drizzle 把 ${cases.id} 渲染成不带表名的 "id"，
         // 相关子查询里会被绑到内层表 images.id，条件退化成 i.case_id = i.id。
         image_count: sql<number>`(SELECT COUNT(*) FROM images i WHERE i.case_id = cases.id)`,
+        cover_image_id: sql<number | null>`(SELECT i.id FROM images i WHERE i.case_id = cases.id ORDER BY i.sort ASC, i.id ASC LIMIT 1)`,
       })
       .from(cases)
       .where(eq(cases.project_id, projectId))
@@ -135,6 +143,7 @@ export class CaseService {
         category_function: cases.category_function,
         created_at: cases.created_at,
         image_count: sql<number>`(SELECT COUNT(*) FROM images i WHERE i.case_id = cases.id)`,
+        cover_image_id: sql<number | null>`(SELECT i.id FROM images i WHERE i.case_id = cases.id ORDER BY i.sort ASC, i.id ASC LIMIT 1)`,
       })
       .from(cases)
       .where(eq(cases.id, id))
@@ -145,36 +154,82 @@ export class CaseService {
 
   async create(
     projectId: number,
-    input: { title?: unknown; url?: unknown; content?: unknown; note?: unknown; classify?: boolean } = {},
+    input: {
+      title?: unknown;
+      url?: unknown;
+      source?: unknown;
+      content?: unknown;
+      note?: unknown;
+      tags?: unknown;
+      external_meta?: unknown;
+      category_shape?: unknown;
+      category_function?: unknown;
+      coverUrl?: unknown;
+      classify?: boolean;
+    } = {},
   ): Promise<HydratedCase> {
-    const { title, url = '', content = '', note = '', classify = true } = input;
+    const {
+      title,
+      url = '',
+      source,
+      content = '',
+      note = '',
+      tags,
+      external_meta,
+      category_shape,
+      category_function,
+      coverUrl,
+      classify = true,
+    } = input;
     // 任意一个文本字段传对象都会变成 "[object Object]" 存进库，先在入口挡掉。
     if ([title, url, content, note].some((v) => asText(v) === null)) {
       throw badRequest('案例的标题、链接、正文、备注都必须是文本');
     }
     const cleanTitle = String(title || '').trim();
     if (!cleanTitle) throw badRequest('案例标题不能为空');
+    const cleanTags = Array.isArray(tags)
+      ? tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 20)
+      : [];
+    const metaObj: Record<string, unknown> =
+      external_meta && typeof external_meta === 'object' && !Array.isArray(external_meta)
+        ? { ...(external_meta as Record<string, unknown>) }
+        : {};
+    const cleanCover = typeof coverUrl === 'string' ? coverUrl.trim() : '';
+    if (cleanCover && !metaObj.coverUrl) metaObj.coverUrl = cleanCover;
+    const cleanSource =
+      typeof source === 'string' && source.trim()
+        ? source.trim().slice(0, 80)
+        : sourceOf(String(url || ''));
     const inserted = this.db
       .insert(cases)
       .values({
         project_id: projectId,
         title: cleanTitle.slice(0, 200),
         url: String(url || '').slice(0, 1000),
-        source: sourceOf(String(url || '')),
+        source: cleanSource,
         content: String(content || '').slice(0, 20000),
         note: String(note || '').slice(0, 1000),
-        tags: '[]',
-        external_meta: '{}',
-        category_shape: '',
-        category_function: '',
+        tags: JSON.stringify(cleanTags),
+        external_meta: JSON.stringify(metaObj),
+        category_shape: typeof category_shape === 'string' ? category_shape.slice(0, 40) : '',
+        category_function: typeof category_function === 'string' ? category_function.slice(0, 40) : '',
         created_at: nowIso(),
       })
       .returning({ id: cases.id })
       .get();
+    if (cleanCover && /^https?:\/\//i.test(cleanCover)) {
+      try {
+        this.addImage({ projectId, caseId: inserted!.id, src: cleanCover, alt: cleanTitle });
+      } catch {
+        /* 封面入库失败不影响案例主记录 */
+      }
+    }
     this.touchProject(projectId);
     // 之前这里没 await：接口先返回，分类结果晚一步才落库，用户看到的是空分类，
     // 分类过程抛错时还会变成没人接的 unhandledRejection。
-    if (classify) await this.applyClassification(inserted!.id).catch(() => undefined);
+    if (classify && (!category_shape || !category_function)) {
+      await this.applyClassification(inserted!.id).catch(() => undefined);
+    }
     this.chain.append(projectId, {
       kind: 'case',
       title: '新增案例',
@@ -183,6 +238,120 @@ export class CaseService {
       refId: inserted!.id,
     });
     return this.get(inserted!.id);
+  }
+
+  /** 多源检索与 AI/规则初筛：仅返回临时候选池，不直接污染正式案例库。 */
+  async discover(
+    projectId: number,
+    input: {
+      keywordsZh?: string[];
+      keywordsEn?: string[];
+      stylePrompt?: string;
+      sources?: DiscoverySourceId[];
+      customUrls?: string[];
+    } = {},
+  ): Promise<DiscoverCasesResult> {
+    const existing = this.list(projectId);
+    return discoverCases({
+      keywordsZh: Array.isArray(input.keywordsZh) ? input.keywordsZh.map(String) : [],
+      keywordsEn: Array.isArray(input.keywordsEn) ? input.keywordsEn.map(String) : [],
+      stylePrompt: typeof input.stylePrompt === 'string' ? input.stylePrompt : '',
+      sources: Array.isArray(input.sources) ? input.sources : ['archdaily-cn', 'gooood', 'builtin'],
+      customUrls: Array.isArray(input.customUrls) ? input.customUrls.map(String) : [],
+      existingUrls: existing.map((c) => String(c.url ?? '')).filter(Boolean),
+      existingTitles: existing.map((c) => String(c.title ?? '')).filter(Boolean),
+      timeoutMs: 8_000,
+      maxBytes: 2_000_000,
+    });
+  }
+
+  /** 批量采纳候选池中的案例进入项目正式案例库（自动去重并尽量补抓正文与封面图）。 */
+  async adopt(
+    projectId: number,
+    candidates: Partial<CaseDiscoveryCandidate>[],
+  ): Promise<{ adopted: HydratedCase[]; skipped: number }> {
+    if (!Array.isArray(candidates) || candidates.length === 0) {
+      throw badRequest('请先勾选至少一个候选案例');
+    }
+    const existing = this.list(projectId);
+    const existingUrlSet = new Set(
+      existing.map((c) => String(c.url ?? '').trim().toLowerCase().replace(/\/+$/, '')).filter(Boolean),
+    );
+    const existingTitleSet = new Set(
+      existing.map((c) => String(c.title ?? '').trim().toLowerCase()).filter(Boolean),
+    );
+
+    const adopted: HydratedCase[] = [];
+    let skipped = 0;
+    for (const cand of candidates.slice(0, 12)) {
+      const title = String(cand.title ?? '').trim();
+      const url = String(cand.url ?? '').trim();
+      const normUrl = url.toLowerCase().replace(/\/+$/, '');
+      const normTitle = title.toLowerCase();
+      if (!title) {
+        skipped += 1;
+        continue;
+      }
+      if ((normUrl && existingUrlSet.has(normUrl)) || existingTitleSet.has(normTitle)) {
+        skipped += 1;
+        continue;
+      }
+
+      let content = String(cand.summary ?? '').trim();
+      let coverUrl = String(cand.coverUrl ?? '').trim();
+      const extraImages: { src: string; alt?: string }[] = [];
+
+      // 外部文章 URL 在采纳时顺带尝试抓一次全文与主图，失败则保留候选摘要不阻塞入库
+      if (url && /^https?:\/\//i.test(url) && this.crawler) {
+        try {
+          const page = await this.crawler.fetchCase(url);
+          if (page.content && page.content.length > content.length) content = page.content;
+          if (!coverUrl && page.images[0]?.src) coverUrl = page.images[0].src;
+          for (const img of page.images.slice(0, 4)) extraImages.push(img);
+        } catch {
+          /* 抓全文失败时保留候选摘要 */
+        }
+      }
+
+      const externalMeta: Record<string, unknown> = {
+        ...(coverUrl ? { coverUrl } : {}),
+        ...(cand.architect ? { architect: cand.architect } : {}),
+        ...(cand.location ? { location: cand.location } : {}),
+        ...(cand.area ? { area: cand.area } : {}),
+        ...(cand.year ? { year: cand.year } : {}),
+        ...(cand.massingStrategy ? { massingStrategy: cand.massingStrategy } : {}),
+        ...(cand.circulationStrategy ? { circulationStrategy: cand.circulationStrategy } : {}),
+        ...(cand.facadeStrategy ? { facadeStrategy: cand.facadeStrategy } : {}),
+        ...(cand.takeaways ? { takeaways: cand.takeaways } : {}),
+        ...(cand.matchReason ? { matchReason: cand.matchReason } : {}),
+      };
+
+      const created = await this.create(projectId, {
+        title,
+        url,
+        source: cand.source || sourceOf(url) || '案例抓取',
+        content,
+        note: cand.takeaways || cand.matchReason || '',
+        tags: Array.isArray(cand.tags) ? cand.tags : [],
+        external_meta: externalMeta,
+        category_shape: cand.categoryShape && cand.categoryShape !== '待定' ? cand.categoryShape : '',
+        category_function:
+          cand.categoryFunction && cand.categoryFunction !== '待定' ? cand.categoryFunction : '',
+        coverUrl,
+        classify: true,
+      });
+      for (const img of extraImages) {
+        try {
+          this.addImage({ projectId, caseId: created.id, src: img.src, alt: img.alt });
+        } catch {
+          /* 单图失败跳过 */
+        }
+      }
+      adopted.push(this.get(created.id));
+      if (normUrl) existingUrlSet.add(normUrl);
+      existingTitleSet.add(normTitle);
+    }
+    return { adopted, skipped };
   }
 
   /** 分类：有关键词路径（core，可复现）与 AI 路径（需注入端口）。 */
@@ -228,6 +397,7 @@ export class CaseService {
       url: page.url,
       content: page.content,
       note: page.description || '',
+      coverUrl: page.images[0]?.src,
       classify: false,
     });
     let imageCount = 0;
@@ -272,6 +442,10 @@ export class CaseService {
     const title = patch.title !== undefined ? String(patch.title).trim() : String(current.title ?? '');
     if (!title) throw badRequest('案例标题不能为空');
     const url = patch.url !== undefined ? String(patch.url).slice(0, 1000) : String(current.url ?? '');
+    const mergedMeta =
+      patch.external_meta && typeof patch.external_meta === 'object' && !Array.isArray(patch.external_meta)
+        ? { ...current.external_meta, ...(patch.external_meta as Record<string, unknown>) }
+        : current.external_meta;
     this.db
       .update(cases)
       .set({
@@ -291,6 +465,7 @@ export class CaseService {
             ? String(patch.category_function).slice(0, 40)
             : String(current.category_function ?? ''),
         tags: JSON.stringify(Array.isArray(patch.tags) ? patch.tags.map(String) : current.tags),
+        external_meta: JSON.stringify(mergedMeta),
       })
       .where(eq(cases.id, id))
       .run();

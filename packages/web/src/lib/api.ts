@@ -198,6 +198,7 @@ export const fileUrl = {
   massingFacadeObj: (id: number, style?: string) =>
     `${BASE}/massings/${id}/facade.obj${style ? `?style=${style}` : ''}`,
   image: (id: number) => `${BASE}/images/${id}/file`,
+  caseImageProxy: (url: string) => `${BASE}/cases/image-proxy?url=${encodeURIComponent(url)}`,
   attachment: (id: number) => `${BASE}/attachments/${id}/file`,
   siteMapTile: (
     source: 'osm' | 'satellite' | 'custom',
@@ -336,6 +337,76 @@ export async function extractBriefFile(
     mime,
     data,
     hint: options.hint,
+  });
+}
+
+export type DiscoverySourceId =
+  | 'archdaily-cn'
+  | 'archdaily-en'
+  | 'gooood'
+  | 'dezeen'
+  | 'architizer'
+  | 'builtin'
+  | 'custom';
+
+export interface CaseDiscoveryCandidate {
+  id: string;
+  title: string;
+  url: string;
+  source: string;
+  sourceId: DiscoverySourceId;
+  coverUrl: string;
+  summary: string;
+  categoryShape: string;
+  categoryFunction: string;
+  score: number;
+  matchReason: string;
+  tags: string[];
+  architect?: string;
+  location?: string;
+  area?: string;
+  year?: string;
+  massingStrategy?: string;
+  circulationStrategy?: string;
+  facadeStrategy?: string;
+  takeaways?: string;
+  alreadyAdopted?: boolean;
+}
+
+export interface SourceCrawlStatus {
+  sourceId: DiscoverySourceId;
+  label: string;
+  status: 'ok' | 'blocked' | 'empty' | 'error';
+  count: number;
+  browserUrl: string;
+  message?: string;
+}
+
+export interface DiscoverCasesResult {
+  candidates: CaseDiscoveryCandidate[];
+  sourceStatuses: SourceCrawlStatus[];
+  usedFallback: boolean;
+}
+
+export function discoverCasesApi(
+  projectId: number,
+  input: {
+    keywordsZh: string[];
+    keywordsEn: string[];
+    stylePrompt?: string;
+    sources: DiscoverySourceId[];
+    customUrls?: string[];
+  },
+): Promise<DiscoverCasesResult> {
+  return api.post<DiscoverCasesResult>(`/projects/${projectId}/cases/discover`, input);
+}
+
+export function adoptCasesApi(
+  projectId: number,
+  candidates: Partial<CaseDiscoveryCandidate>[],
+): Promise<{ adopted: unknown[]; skipped: number }> {
+  return api.post<{ adopted: unknown[]; skipped: number }>(`/projects/${projectId}/cases/adopt`, {
+    candidates,
   });
 }
 

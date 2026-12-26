@@ -169,9 +169,11 @@ export interface Case {
   content: string;
   note: string;
   tags: string[];
+  external_meta?: Record<string, unknown>;
   category_shape: string;
   category_function: string;
   image_count: number;
+  cover_image_id?: number | null;
   created_at: string;
 }
 

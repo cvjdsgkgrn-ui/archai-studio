@@ -479,7 +479,13 @@ export function useCreateCase(projectId: number | null) {
       title: string;
       content?: string;
       url?: string;
+      source?: string;
       note?: string;
+      tags?: string[];
+      external_meta?: Record<string, unknown>;
+      category_shape?: string;
+      category_function?: string;
+      coverUrl?: string;
       classify?: boolean;
     }) => api.post<Case>(`/projects/${projectId}/cases`, input),
     onSuccess: () => {
@@ -488,6 +494,33 @@ export function useCreateCase(projectId: number | null) {
         void qc.invalidateQueries({ queryKey: qk.cases(projectId) });
         void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
       }
+    },
+  });
+}
+
+export function useFetchCase(projectId: number | null) {
+  const invalidate = useInvalidateProject(projectId);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (url: string) =>
+      api.post<{ case: Case; images: number }>(`/projects/${projectId}/cases/fetch`, { url }),
+    onSuccess: () => {
+      invalidate();
+      if (projectId) {
+        void qc.invalidateQueries({ queryKey: qk.cases(projectId) });
+        void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+      }
+    },
+  });
+}
+
+export function useUpdateCase(projectId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: number; patch: Record<string, unknown> }) =>
+      api.patch<Case>(`/cases/${id}`, patch),
+    onSuccess: () => {
+      if (projectId) void qc.invalidateQueries({ queryKey: qk.cases(projectId) });
     },
   });
 }
