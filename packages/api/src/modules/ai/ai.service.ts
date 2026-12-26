@@ -106,6 +106,83 @@ export class AiService {
     return extractJson(text);
   }
 
+  /**
+   * 视觉 OCR：把图片（data URL）发给 OpenAI 兼容多模态模型，忠实提取文字、房间清单与指标。
+   * 离线模式下返回 null，由上层决定是否回退本地 tesseract 或提示用户。
+   */
+  async ocrImage(dataUrl: string, hint?: string): Promise<{ text: string; model: string } | null> {
+    const cfg = resolveAiConfig(this.settings);
+    if (cfg.provider === 'mock') return null;
+    if (!cfg.apiKey) {
+      throw new HttpError(
+        502,
+        cfg.viaAccount
+          ? '账号令牌为空，请到「设置 → 账号」输入激活码'
+          : '尚未配置 API Key，请到设置页填写，或改用本地 OCR / 粘贴文字',
+      );
+    }
+    const prompt = [
+      '请准确识别并提取这张图片中的全部文字内容，优先保留建筑设计任务书中的项目名称、功能房间名称、数量、面积数值（㎡）、容积率/建筑密度/限高/退线等规划指标和表格结构。',
+      hint?.trim() ? `补充上下文：${hint.trim()}` : '',
+      '要求：只输出识别出的纯文本（按原段落/条目换行），不要添加任何解释、前缀或编造未在图中出现的数据。',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(cfg.timeoutMs, 30000));
+    try {
+      const res = await this.transport.post(`${cfg.baseUrl}/chat/completions`, {
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: cfg.model,
+          temperature: 0.1,
+          max_tokens: Math.max(cfg.maxTokens, 2048),
+          messages: [
+            {
+              role: 'system',
+              content: '你是精准的建筑设计文档 OCR 识别引擎，只忠实转录图片中的文字与数字。',
+            },
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: dataUrl } },
+              ],
+            },
+          ],
+        }),
+        signal: controller.signal,
+      });
+
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = JSON.parse(res.text) as Record<string, unknown>;
+      } catch {
+        data = null;
+      }
+      if (!res.ok) throw this.mapError(res.status, data, res.text, cfg.apiKey);
+
+      const choices = (data?.choices ?? []) as {
+        message?: { content?: string; reasoning_content?: string };
+      }[];
+      const message = choices[0]?.message ?? {};
+      const content = String(message.content ?? message.reasoning_content ?? '').trim();
+      if (!content) throw new HttpError(502, '视觉模型未返回识别文字');
+      return { text: content, model: cfg.model };
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      const e = err as Error;
+      if (e.name === 'AbortError') throw new HttpError(504, '图片 OCR 识别超时，请重试或调大超时时间');
+      throw new HttpError(502, `图片 OCR 失败：${redact(e.message, cfg.apiKey)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async chat(cfg: ResolvedAiConfig, input: GenerateInput): Promise<string> {
     if (!cfg.apiKey) {
       throw new HttpError(502, cfg.viaAccount ? '账号令牌为空，请到「设置 → 账号」输入激活码' : '尚未配置 API Key，请到设置页填写，或改用离线模式');

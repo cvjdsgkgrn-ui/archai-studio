@@ -54,12 +54,130 @@ export interface BriefConstraints {
   basementFloors: number | null;
 }
 
+export type BriefChecklistStage = 'brief' | 'cases' | 'zoning' | 'massing' | 'deepen';
+
+export type BriefChecklistCategory =
+  | 'supplement'
+  | 'innovation'
+  | 'site'
+  | 'warning'
+  | 'custom';
+
+export interface BriefChecklistItem {
+  id: string;
+  title: string;
+  done: boolean;
+  stage: BriefChecklistStage;
+  category: BriefChecklistCategory;
+  sourceKey?: string;
+}
+
+export interface BriefInnovationOption {
+  id: string;
+  label: string;
+  desc: string;
+  defaultStage: BriefChecklistStage;
+}
+
+export const BRIEF_CHECKLIST_STAGE_LABELS: Record<BriefChecklistStage, string> = {
+  brief: '任务书确认',
+  cases: '案例参考',
+  zoning: '功能分区',
+  massing: '体块造型',
+  deepen: '立面/深化',
+};
+
+export const BRIEF_CHECKLIST_CATEGORY_LABELS: Record<BriefChecklistCategory, string> = {
+  supplement: '待补充',
+  innovation: '创新效果',
+  site: '场地承接',
+  warning: '指标预警',
+  custom: '自定义',
+};
+
+export const BRIEF_INNOVATION_OPTIONS: readonly BriefInnovationOption[] = [
+  {
+    id: 'sky_walk',
+    label: '空中连廊 / 立体漫游',
+    desc: '二层以上连廊串联多栋或新旧体量，形成多维观景路径',
+    defaultStage: 'massing',
+  },
+  {
+    id: 'roof_garden',
+    label: '屋顶花园 / 退台社交',
+    desc: '利用层层退台或屋面营造可上人观景露台与室外活动区',
+    defaultStage: 'massing',
+  },
+  {
+    id: 'old_new_dialogue',
+    label: '新旧并置 / 工业桁架露明',
+    desc: '保留原有红砖、混凝土或钢桁架肌理，与轻盈新置体量形成对话',
+    defaultStage: 'deepen',
+  },
+  {
+    id: 'flexible_atrium',
+    label: '弹性共享中庭 / 可开合界面',
+    desc: '首层与中庭采用折叠门或可变隔断，兼顾平日开放与活动策展',
+    defaultStage: 'zoning',
+  },
+  {
+    id: 'daylight_courtyard',
+    label: '采光天井 / 被动式穿堂风',
+    desc: '结合场地主导风向与日照角度设置内院或高侧窗，改善微气候',
+    defaultStage: 'zoning',
+  },
+  {
+    id: 'sponge_plaza',
+    label: '雨水花园 / 海绵下沉庭院',
+    desc: '结合自然排水坡向打造生态滞水景观与微地形下沉广场',
+    defaultStage: 'zoning',
+  },
+  {
+    id: 'low_carbon_prefab',
+    label: '在地材料 / 低碳装配式',
+    desc: '优先采用再生砖、木构或光伏一体化屋面，兼顾工期与可持续性',
+    defaultStage: 'deepen',
+  },
+  {
+    id: 'night_plaza',
+    label: '夜间泛光 / 24h 社区微广场',
+    desc: '沿街界面预留外摆与夜间灯光层次，延长片区全天候活力',
+    defaultStage: 'deepen',
+  },
+  {
+    id: 'universal_access',
+    label: '全龄无障碍 / 亲子宠物友好',
+    desc: '平缓坡道、母婴室、慢行友好界面覆盖老人儿童与社区居民',
+    defaultStage: 'zoning',
+  },
+  {
+    id: 'modular_partitions',
+    label: '模数化弹性隔断（平赛转换）',
+    desc: '大跨柱网配合活动隔墙，随时在办公、市集、展演之间切换',
+    defaultStage: 'massing',
+  },
+];
+
+const INNOVATION_BY_ID: Record<string, BriefInnovationOption> = Object.fromEntries(
+  BRIEF_INNOVATION_OPTIONS.map((o) => [o.id, o]),
+);
+
 export interface BriefSpec {
   intentSummary: string;
   formats: BriefFormatId[];
   rooms: BriefRoomItem[];
   siteAdaptations: BriefSiteAdaptation[];
   constraints: BriefConstraints;
+  /** 细节描述（空间氛围、声学采光、材料构造、流线无障碍、造价分期等）。 */
+  detailNotes: string;
+  /** 需要进一步补充确认的事项列表。 */
+  supplements: string[];
+  /** 已选中的「自己想要的效果 / 创新可选项」ID。 */
+  desiredEffects: string[];
+  /** 用户自定义添加的创新想法/想要的效果。 */
+  customInnovations: string[];
+  /** 逐条可打钩的待办清单（贯穿后续阶段逐一落实）。 */
+  checklist: BriefChecklistItem[];
 }
 
 export interface BriefFormatMeta {
@@ -283,6 +401,11 @@ export function createEmptyBriefSpec(): BriefSpec {
       maxHeight: null,
       basementFloors: null,
     },
+    detailNotes: '',
+    supplements: [],
+    desiredEffects: [],
+    customInnovations: [],
+    checklist: [],
   };
 }
 
@@ -303,6 +426,18 @@ function asStrategy(v: unknown): SiteAdaptationStrategy {
   return typeof v === 'string' && v in SITE_ADAPTATION_LABELS
     ? (v as SiteAdaptationStrategy)
     : 'adaptive_reuse';
+}
+
+function asChecklistStage(v: unknown): BriefChecklistStage {
+  return typeof v === 'string' && v in BRIEF_CHECKLIST_STAGE_LABELS
+    ? (v as BriefChecklistStage)
+    : 'brief';
+}
+
+function asChecklistCategory(v: unknown): BriefChecklistCategory {
+  return typeof v === 'string' && v in BRIEF_CHECKLIST_CATEGORY_LABELS
+    ? (v as BriefChecklistCategory)
+    : 'custom';
 }
 
 export function normalizeBriefSpec(raw: unknown): BriefSpec {
@@ -351,6 +486,44 @@ export function normalizeBriefSpec(raw: unknown): BriefSpec {
     ? (obj.constraints as Record<string, unknown>)
     : {}) as Record<string, unknown>;
 
+  const supplementsRaw = Array.isArray(obj.supplements) ? obj.supplements : [];
+  const supplements = Array.from(
+    new Set(
+      supplementsRaw
+        .map((s) => String(s ?? '').trim().slice(0, 120))
+        .filter(Boolean),
+    ),
+  );
+
+  const desiredRaw = Array.isArray(obj.desiredEffects) ? obj.desiredEffects : [];
+  const desiredEffects = Array.from(
+    new Set(desiredRaw.filter((id): id is string => typeof id === 'string' && id in INNOVATION_BY_ID)),
+  );
+
+  const customRaw = Array.isArray(obj.customInnovations) ? obj.customInnovations : [];
+  const customInnovations = Array.from(
+    new Set(
+      customRaw
+        .map((s) => String(s ?? '').trim().slice(0, 120))
+        .filter(Boolean),
+    ),
+  );
+
+  const checklistRaw = Array.isArray(obj.checklist) ? obj.checklist : [];
+  const checklist: BriefChecklistItem[] = checklistRaw
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map((item, idx): BriefChecklistItem => ({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `todo-init-${idx + 1}`,
+      title: String(item.title ?? '').trim().slice(0, 140),
+      done: Boolean(item.done),
+      stage: asChecklistStage(item.stage),
+      category: asChecklistCategory(item.category),
+      ...(typeof item.sourceKey === 'string' && item.sourceKey
+        ? { sourceKey: item.sourceKey }
+        : {}),
+    }))
+    .filter((item) => Boolean(item.title));
+
   return {
     intentSummary: typeof obj.intentSummary === 'string' ? obj.intentSummary.slice(0, 600) : '',
     formats,
@@ -363,6 +536,11 @@ export function normalizeBriefSpec(raw: unknown): BriefSpec {
       maxHeight: asNumberOrNull(c.maxHeight),
       basementFloors: asNumberOrNull(c.basementFloors),
     },
+    detailNotes: typeof obj.detailNotes === 'string' ? obj.detailNotes.slice(0, 2000) : '',
+    supplements,
+    desiredEffects,
+    customInnovations,
+    checklist,
   };
 }
 
@@ -626,7 +804,122 @@ export function synthesizeBriefText(spec: BriefSpec, projectName = ''): string {
     lines.push(`场地存量承接：${adaptLines.join('；')}。`);
   }
 
+  const effectLabels = [
+    ...spec.desiredEffects.map((id) => INNOVATION_BY_ID[id]?.label ?? id),
+    ...spec.customInnovations,
+  ].filter(Boolean);
+  if (effectLabels.length > 0) {
+    lines.push(`期望效果与创新点：${effectLabels.join('、')}。`);
+  }
+
+  if (spec.detailNotes.trim()) {
+    lines.push(`细节描述：${spec.detailNotes.trim()}`);
+  }
+
+  if (spec.supplements.length > 0) {
+    lines.push(`待补充确认：${spec.supplements.join('；')}。`);
+  }
+
   return lines.join('\n');
+}
+
+/** 自动检测当前任务书尚待补充的常见缺口，提示用户补齐或一键转待办。 */
+export function detectBriefGaps(
+  spec: BriefSpec,
+  options: { hasSiteBoundary?: boolean; hasStreet?: boolean } = {},
+): string[] {
+  const gaps: string[] = [];
+  if (spec.rooms.length === 0) {
+    gaps.push('尚未拆解具体功能房间清单（可先套用模板或粘贴要求生成）');
+  }
+  if (!spec.constraints.targetGfa && !spec.constraints.maxFar) {
+    gaps.push('未填目标总建面或容积率上限，难以校核规模是否合理');
+  }
+  if (!spec.constraints.maxHeight) {
+    gaps.push('未明确建筑限高，后续体块阶段将按常规层高估算');
+  }
+  if (options.hasStreet === false) {
+    gaps.push('未在基地描述中说明临街方向与主入口朝向');
+  }
+  if (
+    spec.siteAdaptations.length > 0 &&
+    spec.siteAdaptations.some(
+      (a) => !spec.rooms.some((r) => r.linkedFeatureId === a.featureId),
+    )
+  ) {
+    gaps.push('场地中有保留物/可改造物尚未转入功能房间清单');
+  }
+  if (!spec.detailNotes.trim()) {
+    gaps.push('尚未补充空间氛围、声学采光、材料构造或流线无障碍等细节描述');
+  }
+  return gaps;
+}
+
+/**
+ * 将当前任务书中的创新想法、待补充事项、场地存量承接与指标预警沉淀为可打钩待办表。
+ * 以 sourceKey 去重：已存在的待办保留其勾选状态与人工修改，只追加尚未入表的新项。
+ */
+export function syncChecklistFromSpec(
+  spec: BriefSpec,
+  warnings: readonly string[] = [],
+): BriefChecklistItem[] {
+  const existingKeys = new Set(
+    spec.checklist.map((item) => item.sourceKey).filter((k): k is string => Boolean(k)),
+  );
+  const existingTitles = new Set(spec.checklist.map((item) => item.title.trim()));
+  const additions: BriefChecklistItem[] = [];
+
+  const pushIfNew = (
+    sourceKey: string,
+    title: string,
+    stage: BriefChecklistStage,
+    category: BriefChecklistCategory,
+  ) => {
+    const clean = title.trim().slice(0, 140);
+    if (!clean || existingKeys.has(sourceKey) || existingTitles.has(clean)) return;
+    existingKeys.add(sourceKey);
+    existingTitles.add(clean);
+    additions.push({
+      id: nextRoomId('todo'),
+      title: clean,
+      done: false,
+      stage,
+      category,
+      sourceKey,
+    });
+  };
+
+  for (const sup of spec.supplements) {
+    pushIfNew(`sup:${sup}`, `补充确认：${sup}`, 'brief', 'supplement');
+  }
+
+  for (const id of spec.desiredEffects) {
+    const opt = INNOVATION_BY_ID[id];
+    if (opt) {
+      pushIfNew(`eff:${id}`, `落位创新效果：${opt.label}`, opt.defaultStage, 'innovation');
+    }
+  }
+
+  for (const custom of spec.customInnovations) {
+    pushIfNew(`cin:${custom}`, `实现自定义创新：${custom}`, 'massing', 'innovation');
+  }
+
+  for (const adapt of spec.siteAdaptations) {
+    const kind = adapt.featureKind === 'preserved' ? '保留物' : '可改造物';
+    const strat = SITE_ADAPTATION_LABELS[adapt.strategy];
+    pushIfNew(
+      `site:${adapt.featureId}`,
+      `落实场地${kind}「${adapt.featureLabel}」（${strat}）`,
+      'zoning',
+      'site',
+    );
+  }
+
+  for (const warn of warnings) {
+    pushIfNew(`warn:${warn}`, `复核指标预警：${warn}`, 'brief', 'warning');
+  }
+
+  return [...spec.checklist, ...additions];
 }
 
 export interface SiteContinuityInput {

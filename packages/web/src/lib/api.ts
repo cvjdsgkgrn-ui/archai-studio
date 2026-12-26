@@ -275,6 +275,53 @@ export function testSiteMapTile(
   );
 }
 
+export type BriefExtractEngine =
+  | 'plain-text'
+  | 'pdf-text'
+  | 'pdf-scan'
+  | 'docx-xml'
+  | 'vision-ai'
+  | 'tesseract';
+
+export interface BriefExtractResult {
+  attachment?: { id: number; name: string; kind: string; url: string; size: number };
+  text: string;
+  engine: BriefExtractEngine;
+  model?: string;
+  needsPageOcr?: boolean;
+  warning?: string;
+}
+
+function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result ?? '');
+      const comma = s.indexOf(',');
+      resolve(comma >= 0 ? s.slice(comma + 1) : s);
+    };
+    reader.onerror = () => reject(new Error('文件读取失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 上传任务书文档或图片（PDF / DOCX / PNG / JPG / TXT）并由后端提取文字或执行 OCR。 */
+export async function extractBriefFile(
+  projectId: number,
+  file: File | Blob,
+  options: { name?: string; hint?: string } = {},
+): Promise<BriefExtractResult> {
+  const data = await fileToBase64(file);
+  const name = options.name || (file instanceof File ? file.name : 'brief-upload.png');
+  const mime = file.type || undefined;
+  return api.post<BriefExtractResult>(`/projects/${projectId}/brief/extract`, {
+    name,
+    mime,
+    data,
+    hint: options.hint,
+  });
+}
+
 /** 触发浏览器下载。用 <a download> 而不是 fetch+blob，省一次内存拷贝。 */
 export function download(url: string, filename?: string): void {
   const a = document.createElement('a');

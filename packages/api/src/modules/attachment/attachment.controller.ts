@@ -78,9 +78,33 @@ export class AttachmentController {
   }
 
   @Get('attachments/:id/text')
-  @ApiOperation({ summary: '读附件正文（文本类 / 文字型 PDF / docx）' })
+  @ApiOperation({ summary: '读附件正文（文本类 / 文字型 PDF / docx / 图片 OCR）' })
   async text(@Param('id', ParseIntPipe) id: number) {
-    return { text: await this.svc.readText(id) };
+    return this.svc.extractTextWithMeta(id, { allowScanFallback: false });
+  }
+
+  @Post('attachments/:id/ocr')
+  @ApiOperation({ summary: '对图片附件执行文字识别（多模态视觉模型 / 本机 Tesseract）' })
+  async ocr(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { hint?: string } = {},
+  ) {
+    return this.svc.ocrImageAttachment(id, { hint: body?.hint });
+  }
+
+  @Post('projects/:id/brief/extract')
+  @ApiOperation({ summary: '任务书一站式文档导入与文字提取（TXT/MD/PDF/DOCX/图片 OCR）' })
+  async extractBrief(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { name?: string; mime?: string; data?: string; hint?: string },
+  ) {
+    const buffer = body?.data ? Buffer.from(body.data, 'base64') : Buffer.alloc(0);
+    return this.svc.extractBriefFile(id, {
+      name: body?.name,
+      mime: body?.mime,
+      buffer,
+      hint: body?.hint,
+    });
   }
 
   @Delete('attachments/:id')

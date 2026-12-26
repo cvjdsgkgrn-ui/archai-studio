@@ -1,8 +1,10 @@
 // 附件：接收 controller 从 base64 解出的原始字节，校验大小与类型，落盘 + 入库。
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { stat, unlink, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { desc, eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { attachments, projects } from '../../db/schema.js';
@@ -10,6 +12,25 @@ import * as schema from '../../db/schema.js';
 import { HttpError, badRequest, notFound } from '../../common/http-error.js';
 import type { AppConfig, AppPaths } from '../../config.js';
 import { ChainService } from '../project/chain.service.js';
+import type { AiService } from '../ai/ai.service.js';
+
+const execFileAsync = promisify(execFile);
+
+export type ExtractEngine =
+  | 'plain-text'
+  | 'pdf-text'
+  | 'pdf-scan'
+  | 'docx-xml'
+  | 'vision-ai'
+  | 'tesseract';
+
+export interface ExtractedTextResult {
+  text: string;
+  engine: ExtractEngine;
+  model?: string;
+  needsPageOcr?: boolean;
+  warning?: string;
+}
 
 type Db = BetterSQLite3Database<typeof schema>;
 
@@ -111,14 +132,17 @@ function publicAttachment(row: AttachmentRow | undefined): Record<string, unknow
 
 export class AttachmentService {
   private readonly chain: ChainService;
+  private readonly ai?: AiService;
 
   constructor(
     private readonly db: Db,
     private readonly config: AppConfig,
     private readonly paths: AppPaths,
     chain?: ChainService,
+    ai?: AiService,
   ) {
     this.chain = chain ?? new ChainService(db);
+    this.ai = ai;
   }
 
   list(projectId: number) {
@@ -240,26 +264,128 @@ export class AttachmentService {
     return { ok: true };
   }
 
+  /** 调用本机 tesseract CLI 做离线兜底 OCR（不走 shell，无命令注入风险）。 */
+  private async tryLocalTesseract(filePath: string): Promise<string | null> {
+    for (const lang of ['chi_sim+eng', 'eng']) {
+      try {
+        const { stdout } = await execFileAsync('tesseract', [filePath, 'stdout', '-l', lang], {
+          timeout: 15_000,
+          maxBuffer: 2 * 1024 * 1024,
+        });
+        const text = String(stdout ?? '').trim();
+        if (text) return text.slice(0, 50000);
+      } catch {
+        /* 尝试下一个语言包或判定本机未安装 */
+      }
+    }
+    return null;
+  }
+
+  /** 对图片附件执行文字识别：优先多模态视觉模型，其次本机 tesseract OCR，均不可用时给出可操作指引。 */
+  async ocrImageAttachment(
+    id: number,
+    options: { hint?: string } = {},
+  ): Promise<ExtractedTextResult> {
+    const row = this.raw(id);
+    const ext = extOf(String(row.name ?? ''));
+    const isImage =
+      row.kind === 'image' ||
+      /^image\//.test(row.mime || '') ||
+      /\.(png|jpe?g|webp|gif)$/i.test(ext);
+    if (!isImage) {
+      throw badRequest('仅图片附件（PNG / JPG / WEBP）支持直接 OCR 识别');
+    }
+    const file = await this.resolveFilePath(row);
+    if (!file) throw notFound('附件文件已丢失');
+    const info = await stat(file).catch(() => null);
+    if (!info) throw notFound('附件文件已丢失');
+    if (info.size > 15 * 1024 * 1024) {
+      throw new HttpError(413, '图片超过 15 MB，请压缩后再执行文字识别');
+    }
+
+    const buf = await readFile(file);
+    const mime =
+      row.mime && /^image\//.test(row.mime)
+        ? row.mime
+        : TYPE_BY_EXT[ext] || 'image/png';
+
+    let visionError: string | null = null;
+    if (this.ai && !this.ai.isOffline()) {
+      try {
+        const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+        const vision = await this.ai.ocrImage(dataUrl, options.hint);
+        if (vision?.text) {
+          return {
+            text: vision.text.slice(0, 50000),
+            engine: 'vision-ai',
+            model: vision.model,
+          };
+        }
+      } catch (err) {
+        visionError = err instanceof Error ? err.message : '视觉模型识别失败';
+      }
+    }
+
+    const localText = await this.tryLocalTesseract(file);
+    if (localText) {
+      return {
+        text: localText,
+        engine: 'tesseract',
+        ...(visionError
+          ? { warning: `视觉模型不可用（${visionError}），已回退本机 Tesseract OCR` }
+          : {}),
+      };
+    }
+
+    if (visionError) {
+      throw new HttpError(
+        422,
+        `图片 OCR 识别失败（${visionError}），且本机未检测到 Tesseract OCR；可检查视觉模型配置、安装 tesseract 或改贴文字。`,
+      );
+    }
+    throw new HttpError(
+      422,
+      '当前处于离线模式且本机未安装 Tesseract OCR：请到「设置 → AI」配置支持视觉的模型（如 GPT-4o / Gemini / Qwen-VL），或在本机安装 tesseract 后重试。',
+    );
+  }
+
   /**
-   * 文本类附件直接读出内容，供任务书引用。
-   * 只放行文本类：早先对任何附件都按 utf8 读，点一个 PDF / 压缩包进来就是一屏乱码，
-   * 而且没有读之前先看大小，超大文件会整块读进内存再判断。
+   * 统一抽取附件文字（返回识别引擎与扫描件标记，供任务书导入弹窗与 OCR 流程复用）。
    */
-  async readText(id: number): Promise<string> {
+  async extractTextWithMeta(
+    id: number,
+    options: { hint?: string; allowScanFallback?: boolean } = {},
+  ): Promise<ExtractedTextResult> {
     const row = this.raw(id);
     const ext = extOf(String(row.name ?? ''));
     const file = await this.resolveFilePath(row);
+
     if (row.kind === 'pdf' || ext === '.pdf') {
       if (!file) throw notFound('附件文件已丢失');
       const info = await stat(file).catch(() => null);
       if (!info) throw notFound('附件文件已丢失');
-      if (info.size > 20 * 1024 * 1024) throw new HttpError(413, 'PDF 超过 20 MB，请先拆分或下载后查看');
+      if (info.size > 20 * 1024 * 1024) {
+        throw new HttpError(413, 'PDF 超过 20 MB，请先拆分或下载后查看');
+      }
       const buf = await readFile(file);
       const { extractPdfText } = await import('../attachment/pdftext.js');
       const result = extractPdfText(buf);
-      if (result.status === 'ok') return result.text;
+      if (result.status === 'ok') {
+        return { text: result.text.slice(0, 50000), engine: 'pdf-text' };
+      }
+      if (options.allowScanFallback) {
+        return {
+          text: '',
+          engine: 'pdf-scan',
+          needsPageOcr: true,
+          warning:
+            result.note ||
+            '该 PDF 未检测到内置文字层（可能为扫描件），将自动渲染页面并调用文字识别。',
+        };
+      }
       throw new HttpError(422, result.note || 'PDF 里没有可抽取的文字，可能需要 OCR');
     }
+
     // docx 是 zip + XML，零依赖就能抽 <w:t>，不需要第三方库。
     if (row.kind === 'docx' || ext === '.docx') {
       if (!file) throw notFound('附件文件已丢失');
@@ -269,25 +395,62 @@ export class AttachmentService {
       const buf = await readFile(file);
       const { extractDocxText } = await import('../attachment/pdftext.js');
       const result = extractDocxText(buf);
-      if (result.status === 'ok') return result.text;
+      if (result.status === 'ok') {
+        return { text: result.text.slice(0, 50000), engine: 'docx-xml' };
+      }
       throw new HttpError(422, result.note || 'docx 里没有可抽取的文字');
     }
+
     // 老 doc（二进制）不是 zip，零依赖解不开，明确说清而不是吐乱码。
     if (ext === '.doc') {
       throw new HttpError(422, '老版 .doc 是二进制格式，零依赖解不开；请另存为 .docx 或 PDF 后重试。');
     }
-    if (row.kind === 'image' || /^image\//.test(row.mime || '') || /\.(png|jpe?g|webp|gif)$/i.test(String(row.name ?? ''))) {
-      throw new HttpError(422, '图片里的文字需要 OCR；当前零依赖版本做不到，请改贴文字或接入外部 OCR。');
+
+    if (
+      row.kind === 'image' ||
+      /^image\//.test(row.mime || '') ||
+      /\.(png|jpe?g|webp|gif)$/i.test(String(row.name ?? ''))
+    ) {
+      return this.ocrImageAttachment(id, { hint: options.hint });
     }
+
     if (row.kind !== 'text' && !TEXT_EXT.has(ext)) {
-      throw badRequest('只有文本类附件（txt / md / csv / json）或文字型 PDF 可以读取内容');
+      throw badRequest('支持文本（TXT/MD/CSV/JSON）、PDF、Word（DOCX）及图片（PNG/JPG/WEBP）导入');
     }
     if (!file) throw notFound('附件文件已丢失');
     const info = await stat(file).catch(() => null);
     if (!info) throw notFound('附件文件已丢失');
     if (info.size > 2 * 1024 * 1024) throw new HttpError(413, '文本附件超过 2 MB，请下载后查看');
     const buf = await readFile(file);
-    return buf.toString('utf8').slice(0, 50000);
+    return { text: buf.toString('utf8').slice(0, 50000), engine: 'plain-text' };
+  }
+
+  /** 任务书一站式文件导入与文字提取/OCR：落盘归档为项目附件并返回提取文本与引擎信息。 */
+  async extractBriefFile(
+    projectId: number,
+    input: { name?: string; mime?: string; buffer?: Buffer; hint?: string },
+  ): Promise<{ attachment: Record<string, unknown> | undefined } & ExtractedTextResult> {
+    const attachment = await this.save(projectId, {
+      name: input.name,
+      mime: input.mime,
+      buffer: input.buffer,
+      note: '任务书设计要求导入',
+    });
+    const attId = Number(attachment?.id);
+    if (!attId) throw badRequest('附件保存失败');
+    const extracted = await this.extractTextWithMeta(attId, {
+      hint: input.hint ?? '建筑设计任务书、功能房间面积、规划指标',
+      allowScanFallback: true,
+    });
+    return { attachment, ...extracted };
+  }
+
+  /**
+   * 文本类附件直接读出内容，供任务书引用（兼容既有 /attachments/:id/text 契约）。
+   */
+  async readText(id: number): Promise<string> {
+    const res = await this.extractTextWithMeta(id, { allowScanFallback: false });
+    return res.text;
   }
 
   private touchProject(projectId: number): void {

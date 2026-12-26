@@ -4,9 +4,11 @@ import {
   applyTemplateToSpec,
   computeBriefMetrics,
   createEmptyBriefSpec,
+  detectBriefGaps,
   mergeSiteFeaturesToAdaptations,
   parseRequirementsText,
   summarizeSiteContinuity,
+  syncChecklistFromSpec,
   synthesizeBriefText,
 } from './brief-spec.js';
 
@@ -105,5 +107,39 @@ describe('brief-spec 多业态任务书引擎', () => {
     expect(summary).toContain('红砖厂房');
     expect(summary).toContain('1 栋建筑');
     expect(summary).toContain('夏东南风');
+  });
+
+  it('支持细节描述、创新可选项、自动缺口检测与可打钩待办表去重同步', () => {
+    const base = createEmptyBriefSpec();
+    const gaps = detectBriefGaps(base, { hasStreet: false });
+    expect(gaps.some((g) => g.includes('功能房间清单'))).toBe(true);
+    expect(gaps.some((g) => g.includes('临街方向'))).toBe(true);
+
+    const spec = {
+      ...base,
+      detailNotes: '首层沿街通透，保留老厂房钢桁架露明',
+      supplements: ['确认地下车位配比'],
+      desiredEffects: ['sky_walk', 'roof_garden'],
+      customInnovations: ['入口做可投影红砖景墙'],
+    };
+
+    const text = synthesizeBriefText(spec, '更新项目');
+    expect(text).toContain('期望效果与创新点：空中连廊 / 立体漫游、屋顶花园 / 退台社交、入口做可投影红砖景墙');
+    expect(text).toContain('细节描述：首层沿街通透');
+    expect(text).toContain('待补充确认：确认地下车位配比');
+
+    const todos1 = syncChecklistFromSpec(spec, ['预估容积率 1.8 超出设定上限 1.5']);
+    expect(todos1).toHaveLength(5);
+    expect(todos1.some((t) => t.category === 'innovation' && t.title.includes('空中连廊'))).toBe(true);
+    expect(todos1.some((t) => t.category === 'supplement' && t.title.includes('地下车位配比'))).toBe(true);
+    expect(todos1.some((t) => t.category === 'warning' && t.title.includes('容积率'))).toBe(true);
+
+    // 勾选第一条后再次同步，不重复追加且保留已完成勾选状态
+    const marked = todos1.map((t, i) => (i === 0 ? { ...t, done: true } : t));
+    const todos2 = syncChecklistFromSpec({ ...spec, checklist: marked }, [
+      '预估容积率 1.8 超出设定上限 1.5',
+    ]);
+    expect(todos2).toHaveLength(5);
+    expect(todos2[0]!.done).toBe(true);
   });
 });

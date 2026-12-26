@@ -6,8 +6,10 @@ import { ATTACHMENT_SVC } from './attachment.tokens.js';
 import { DB_HANDLE } from '../project/project.tokens.js';
 import { CHAIN_SVC } from '../chain/chain.tokens.js';
 import { CONFIG, PATHS } from '../db/db.tokens.js';
+import { AI_SVC } from '../ai/ai.tokens.js';
 import type { AppConfig, AppPaths } from '../../config.js';
 import type { ChainService } from '../project/chain.service.js';
+import type { AiService } from '../ai/ai.service.js';
 
 export const attachmentServiceProvider: Provider = {
   provide: ATTACHMENT_SVC,
@@ -16,6 +18,7 @@ export const attachmentServiceProvider: Provider = {
     config: AppConfig,
     paths: AppPaths,
     chain: ChainService,
-  ) => new AttachmentService(db, config, paths, chain),
-  inject: [DB_HANDLE, CONFIG, PATHS, CHAIN_SVC],
+    ai: AiService,
+  ) => new AttachmentService(db, config, paths, chain, ai),
+  inject: [DB_HANDLE, CONFIG, PATHS, CHAIN_SVC, AI_SVC],
 };

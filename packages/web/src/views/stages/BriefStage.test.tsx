@@ -243,4 +243,45 @@ describe('BriefStage', () => {
       expect.any(Object),
     );
   });
+
+  it('支持勾选想要的效果/创新项、补充细节并一键生成逐条可打钩待办表', () => {
+    render(<BriefStage projectId={PROJECT_ID} />);
+
+    // 勾选预设创新效果「空中连廊 / 立体漫游」
+    fireEvent.click(screen.getByRole('button', { name: /空中连廊 \/ 立体漫游/ }));
+    // 添加自定义创新想法
+    const customInput = screen.getByLabelText('自定义创新想法');
+    fireEvent.change(customInput, { target: { value: '入口做可投影红砖景墙' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加自定义创新' }));
+
+    // 一键从任务书同步待办
+    fireEvent.click(screen.getByRole('button', { name: /从任务书一键生成\/同步待办/ }));
+
+    const checkbox = screen.getByLabelText(/勾选待办-落位创新效果：空中连廊/);
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: '保存任务书' }));
+    expect(mutateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: PROJECT_ID,
+        patch: expect.objectContaining({
+          site_data: expect.objectContaining({
+            briefSpec: expect.objectContaining({
+              desiredEffects: ['sky_walk'],
+              customInnovations: ['入口做可投影红砖景墙'],
+              checklist: expect.arrayContaining([
+                expect.objectContaining({
+                  done: true,
+                  category: 'innovation',
+                }),
+              ]),
+            }),
+          }),
+        }),
+      }),
+      expect.any(Object),
+    );
+  });
 });

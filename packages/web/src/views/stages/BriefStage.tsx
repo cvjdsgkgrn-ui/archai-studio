@@ -23,10 +23,12 @@ import {
   applyTemplateToSpec,
   computeBriefMetrics,
   createEmptyBriefSpec,
+  detectBriefGaps,
   mergeSiteFeaturesToAdaptations,
   nextRoomId,
   normalizeBriefSpec,
   parseRequirementsText,
+  syncChecklistFromSpec,
   synthesizeBriefText,
   type BriefConstraints,
   type BriefFormatId,
@@ -36,7 +38,9 @@ import {
   type ParsedRequirementsResult,
   type SiteContinuityInput,
 } from './brief/brief-spec.js';
+import { BriefChecklistPanel } from './brief/BriefChecklistPanel.js';
 import { BriefImportModal } from './brief/BriefImportModal.js';
+import { BriefInnovationPanel } from './brief/BriefInnovationPanel.js';
 import { BriefProgramEditor } from './brief/BriefProgramEditor.js';
 import { BriefSiteContinuityPanel } from './brief/BriefSiteContinuityPanel.js';
 
@@ -169,6 +173,15 @@ export function BriefStage({ projectId }: { projectId: number }) {
   const metrics = useMemo(
     () => computeBriefMetrics(spec, siteNetArea, buildableArea),
     [spec, siteNetArea, buildableArea],
+  );
+
+  const detectedGaps = useMemo(
+    () =>
+      detectBriefGaps(spec, {
+        hasSiteBoundary: Boolean(siteQuery.data && siteQuery.data.boundary.length >= 3),
+        hasStreet: Boolean(displayStreet),
+      }),
+    [spec, siteQuery.data, displayStreet],
   );
 
   const updateSpec = (updater: (prev: BriefSpec) => BriefSpec, syncText = false) => {
@@ -377,6 +390,32 @@ export function BriefStage({ projectId }: { projectId: number }) {
     }));
   };
 
+  const handleToggleEffect = (id: string) => {
+    updateSpec((prev) => {
+      const exists = prev.desiredEffects.includes(id);
+      return {
+        ...prev,
+        desiredEffects: exists
+          ? prev.desiredEffects.filter((e) => e !== id)
+          : [...prev.desiredEffects, id],
+      };
+    });
+  };
+
+  const handleSyncChecklist = () => {
+    const before = spec.checklist.length;
+    const next = syncChecklistFromSpec(spec, metrics.warnings);
+    const added = next.length - before;
+    updateSpec((prev) => ({ ...prev, checklist: syncChecklistFromSpec(prev, metrics.warnings) }));
+    notify({
+      tone: added > 0 ? 'ok' : 'info',
+      title:
+        added > 0
+          ? `已从当前任务书新增 ${added} 条可打钩待办`
+          : '待办表已与当前任务书保持同步（暂无新增项）',
+    });
+  };
+
   const buildSavePatch = () => {
     const patch: {
       name: string;
@@ -398,6 +437,11 @@ export function BriefStage({ projectId }: { projectId: number }) {
       spec.formats.length > 0 ||
       spec.rooms.length > 0 ||
       spec.siteAdaptations.length > 0 ||
+      Boolean(spec.detailNotes.trim()) ||
+      spec.supplements.length > 0 ||
+      spec.desiredEffects.length > 0 ||
+      spec.customInnovations.length > 0 ||
+      spec.checklist.length > 0 ||
       Object.values(spec.constraints).some((v) => v !== null);
     if (hasStructuredSpec) {
       nextSiteData.briefSpec = spec;
@@ -678,10 +722,57 @@ export function BriefStage({ projectId }: { projectId: number }) {
         </div>
       </Pane>
 
-      {/* 03 · 项目身份与任务书正文（下游分区/体块唯一文本出口） */}
+      {/* 03 · 细节描述、待补充事项与自己想要的效果/创新可选项 */}
       <Pane
         role="primary"
-        eyebrow="03 · 任务书正文"
+        eyebrow="03 · 细节补充与创新效果"
+        title="细节描述、待补充缺口与自己想要的效果"
+        note="补充氛围、材料、声学、流线等细节与待确认项，勾选或自定义想做的创新亮点，后续一键汇入待办表"
+        actions={
+          <Button size="sm" variant="ghost" onClick={handleSyncSpecToBrief}>
+            同步细节与创新到正文
+          </Button>
+        }
+        bodyClassName="grid gap-4 p-4"
+      >
+        <BriefInnovationPanel
+          detailNotes={spec.detailNotes}
+          supplements={spec.supplements}
+          detectedGaps={detectedGaps}
+          desiredEffects={spec.desiredEffects}
+          customInnovations={spec.customInnovations}
+          onChangeDetailNotes={(detailNotes) =>
+            updateSpec((prev) => ({ ...prev, detailNotes }))
+          }
+          onChangeSupplements={(supplements) =>
+            updateSpec((prev) => ({ ...prev, supplements }))
+          }
+          onToggleEffect={handleToggleEffect}
+          onChangeCustomInnovations={(customInnovations) =>
+            updateSpec((prev) => ({ ...prev, customInnovations }))
+          }
+        />
+      </Pane>
+
+      {/* 04 · 逐条可打钩的待办清单（贯通后续阶段逐一落实） */}
+      <Pane
+        role="primary"
+        eyebrow="04 · 设计待办表"
+        title="逐条可打钩的落实清单"
+        note="把待补充事项、创新想法、场地保留/改造策略与指标预警沉淀为逐行待办，在后续阶段一边推进一边打钩"
+        bodyClassName="grid gap-3 p-4"
+      >
+        <BriefChecklistPanel
+          items={spec.checklist}
+          onChange={(checklist) => updateSpec((prev) => ({ ...prev, checklist }))}
+          onSyncFromSpec={handleSyncChecklist}
+        />
+      </Pane>
+
+      {/* 05 · 项目身份与任务书正文（下游分区/体块唯一文本出口） */}
+      <Pane
+        role="primary"
+        eyebrow="05 · 任务书正文"
         title="项目身份与设计任务"
         note="写清项目名称、功能构成、面积需求与使用者；可由上方房间清单一键合成，也可直接手改（⌘S 保存）"
         bodyClassName="grid gap-4 p-4"
@@ -718,10 +809,10 @@ export function BriefStage({ projectId }: { projectId: number }) {
         </div>
       </Pane>
 
-      {/* 04 · 基地对照与第 1 阶段场地保留物/可改造物承接 */}
+      {/* 06 · 基地对照与第 1 阶段场地保留物/可改造物承接 */}
       <Pane
         role="supporting"
-        eyebrow="04 · 基地对照与存量承接"
+        eyebrow="06 · 基地对照与存量承接"
         title="基地条件与场地联动"
         note="优先继承第 1 阶段场地多边形、保留物与可改造物；尺寸与临街方向作为退线和朝向参考"
         bodyClassName="grid gap-3.5 p-4"
@@ -835,6 +926,7 @@ export function BriefStage({ projectId }: { projectId: number }) {
       </Pane>
 
       <BriefImportModal
+        projectId={projectId}
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onApply={handleApplyImport}
