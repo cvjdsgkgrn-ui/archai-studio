@@ -9,6 +9,12 @@ import {
   snapPointToGrid,
 } from './site/site-helpers.js';
 import {
+  autoDetectSiteFeatures,
+  computeSiteSolarSummary,
+  computeTerrainDrainage,
+  mercatorMetersPerPixel,
+} from './site/site-analysis.js';
+import {
   setAgentDrawerOpenState,
   subscribeAgentOpen,
 } from '../../lib/agent-stage-prompts.js';
@@ -304,5 +310,134 @@ describe('SiteStage', () => {
       expect.any(Object),
     );
     expect(notifyMock).toHaveBeenCalledWith({ tone: 'ok', title: '规划退线已保存' });
+  });
+
+  it('支持地图选址弹窗快捷锚点定位并保存经纬度到 site_data.location', () => {
+    updateProjectMutateMock.mockImplementation((_payload, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.();
+    });
+    render(<SiteStage projectId={PROJECT_ID} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '地图选址与截图' }));
+    expect(screen.getByRole('dialog', { name: '地图选址与底图截取' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '北京国贸' }));
+    fireEvent.click(screen.getByRole('button', { name: '仅保存选址坐标' }));
+
+    expect(updateProjectMutateMock).toHaveBeenCalledWith(
+      {
+        id: PROJECT_ID,
+        patch: {
+          site_data: {
+            location: expect.objectContaining({
+              lat: 39.9087,
+              lng: 116.4605,
+              address: '北京国贸',
+            }),
+          },
+        },
+      },
+      expect.any(Object),
+    );
+    expect(notifyMock).toHaveBeenCalledWith({ tone: 'ok', title: '地图选址已保存' });
+  });
+
+  it('支持自动识别场地焦点/保留物候选并保存要素到 site_data.features', () => {
+    updateProjectMutateMock.mockImplementation((_payload, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.();
+    });
+    render(<SiteStage projectId={PROJECT_ID} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '加内洞' }));
+    fireEvent.click(screen.getByRole('button', { name: '自动识别候选' }));
+
+    expect(screen.getByDisplayValue('内洞保留物 #1')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('主临街焦点（最长边）')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '保存要素' }));
+    expect(updateProjectMutateMock).toHaveBeenCalledWith(
+      {
+        id: PROJECT_ID,
+        patch: {
+          site_data: {
+            features: expect.arrayContaining([
+              expect.objectContaining({ kind: 'preserved', name: '内洞保留物 #1' }),
+              expect.objectContaining({ kind: 'focal', name: '主临街焦点（最长边）' }),
+            ]),
+          },
+        },
+      },
+      expect.any(Object),
+    );
+    expect(notifyMock).toHaveBeenCalledWith({ tone: 'ok', title: '已保存 2 项场地要素' });
+  });
+
+  it('支持修改自然环境分析风向/噪声面并保存到 site_data.environment', () => {
+    updateProjectMutateMock.mockImplementation((_payload, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.();
+    });
+    render(<SiteStage projectId={PROJECT_ID} />);
+
+    fireEvent.change(screen.getByLabelText('夏季主导风向'), { target: { value: '150' } });
+    fireEvent.change(screen.getByLabelText('主要城市噪声面'), { target: { value: 'south' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存环境' }));
+
+    expect(updateProjectMutateMock).toHaveBeenCalledWith(
+      {
+        id: PROJECT_ID,
+        patch: {
+          site_data: {
+            environment: expect.objectContaining({
+              summerWindDeg: 150,
+              noiseSide: 'south',
+            }),
+          },
+        },
+      },
+      expect.any(Object),
+    );
+    expect(notifyMock).toHaveBeenCalledWith({ tone: 'ok', title: '自然环境参数已保存' });
+  });
+
+  it('site-analysis 纯函数正确计算比例尺、日照、排水坡向与异形场地自动要素识别', () => {
+    const mpp = mercatorMetersPerPixel(31.2397, 17);
+    expect(mpp).toBeGreaterThan(0.8);
+    expect(mpp).toBeLessThan(1.2);
+
+    const solar = computeSiteSolarSummary(31.2, 0);
+    expect(solar.summerNoonAltDeg).toBeCloseTo(82.2, 0);
+    expect(solar.winterNoonAltDeg).toBeCloseTo(35.4, 0);
+    expect(solar.winterShadowRatio).toBeGreaterThan(1.3);
+
+    const drainage = computeTerrainDrainage({
+      kind: 'contours',
+      contours: [],
+      spotLevels: [
+        { x: 0, y: 0, z: 10 },
+        { x: 50, y: 0, z: 10 },
+        { x: 50, y: 40, z: 6 },
+        { x: 0, y: 40, z: 6 },
+      ],
+      quality: 'ok',
+    });
+    expect(drainage).not.toBeNull();
+    expect(drainage!.slopePercent).toBeGreaterThan(5);
+
+    const lShape = buildPresetBoundary('l-shape', 60, 40);
+    const detected = autoDetectSiteFeatures(
+      lShape,
+      [
+        [
+          { x: 10, y: 10 },
+          { x: 14, y: 10 },
+          { x: 14, y: 14 },
+          { x: 10, y: 14 },
+        ],
+      ],
+      null,
+    );
+    expect(detected.some((f) => f.kind === 'preserved')).toBe(true);
+    expect(detected.some((f) => f.kind === 'focal')).toBe(true);
+    expect(detected.some((f) => f.name.includes('异形地块核心节点'))).toBe(true);
   });
 });

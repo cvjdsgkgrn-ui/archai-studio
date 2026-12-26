@@ -1,4 +1,4 @@
-import type { FacadeStyle } from '@archai/core';
+import type { FacadeStyle, SiteContextBuilding } from '@archai/core';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Pane, SupportingPaneLayout } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
@@ -90,7 +90,12 @@ function MassingWorkbenchCard({
   const [snap, setSnap] = useState<SnapStep>(0.5);
   const [renderStyle, setRenderStyle] = useState<RenderStyle>('solid');
   const [sunEnabled, setSunEnabled] = useState(true);
-  const [latitude, setLatitude] = useState(32);
+  const [latitude, setLatitude] = useState(() => {
+    const loc = project?.site_data?.location as { lat?: number } | undefined;
+    return typeof loc?.lat === 'number' && Number.isFinite(loc.lat)
+      ? Math.round(loc.lat * 10) / 10
+      : 32;
+  });
   const [solarTerm, setSolarTerm] = useState<SolarTerm>('equinox');
   const [solarHour, setSolarHour] = useState(14);
   const [clipAxis, setClipAxis] = useState<ClipAxis>('none');
@@ -562,6 +567,11 @@ function MassingWorkbenchCard({
               siteD={siteD}
               siteBoundary={site?.boundary}
               siteHoles={site?.holes}
+              contextBuildings={
+                Array.isArray(project?.site_data?.contextBuildings)
+                  ? (project.site_data.contextBuildings as SiteContextBuilding[])
+                  : undefined
+              }
               buildableRect={compliance.buildableRect}
               complianceById={compliance.byId}
               fallbackSrc={fileUrl.massingAxo(massing.id)}

@@ -7,6 +7,59 @@ import { LongTextSchema, ShortNameSchema, IsoTimeSchema, IdSchema } from './comm
  * 关键约束：宽与进深必须同时给或同时不给——只给一个会让分区按 4:3 推定，
  * 用户看不出自己哪一步把数据弄丢了。
  */
+export const SiteLocationSchema = z.object({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  zoom: z.number().int().min(3).max(20).optional(),
+  address: z.string().max(200).optional(),
+  climateZone: z.string().max(60).optional(),
+});
+export type SiteLocation = z.infer<typeof SiteLocationSchema>;
+
+export const SiteContextBuildingSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().max(80).default('周边建筑'),
+  polygon: z
+    .array(z.object({ x: z.number().finite(), y: z.number().finite() }))
+    .min(3)
+    .max(64),
+  height: z.number().positive().max(400).default(18),
+  floors: z.number().int().min(1).max(120).optional(),
+  usage: z
+    .enum(['residential', 'commercial', 'office', 'public', 'preserved', 'other'])
+    .optional(),
+});
+export type SiteContextBuilding = z.infer<typeof SiteContextBuildingSchema>;
+
+export const SiteFeatureKindSchema = z.enum([
+  'viewpoint',
+  'focal',
+  'preserved',
+  'renovatable',
+]);
+export type SiteFeatureKind = z.infer<typeof SiteFeatureKindSchema>;
+
+export const SiteFeatureSchema = z.object({
+  id: z.string().min(1).max(64),
+  kind: SiteFeatureKindSchema,
+  name: z.string().max(80),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  radius: z.number().min(0).max(500).optional(),
+  azimuth: z.number().min(0).max(360).optional(),
+  note: z.string().max(300).optional(),
+  action: z.string().max(200).optional(),
+});
+export type SiteFeature = z.infer<typeof SiteFeatureSchema>;
+
+export const SiteEnvironmentSchema = z.object({
+  summerWindDeg: z.number().min(0).max(360).optional(),
+  winterWindDeg: z.number().min(0).max(360).optional(),
+  noiseSide: z.enum(['north', 'south', 'east', 'west', 'none']).optional(),
+  notes: z.string().max(400).optional(),
+});
+export type SiteEnvironment = z.infer<typeof SiteEnvironmentSchema>;
+
 export const SiteDataSchema = z
   .object({
     width: z.number().positive().optional(),
@@ -36,6 +89,10 @@ export const SiteDataSchema = z
         note: z.string().max(160).optional(),
       })
       .optional(),
+    location: SiteLocationSchema.optional(),
+    contextBuildings: z.array(SiteContextBuildingSchema).max(120).optional(),
+    features: z.array(SiteFeatureSchema).max(120).optional(),
+    environment: SiteEnvironmentSchema.optional(),
   })
   .partial()
   .default({});

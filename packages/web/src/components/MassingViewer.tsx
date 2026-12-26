@@ -8,6 +8,7 @@ import {
   type BuildableRect,
   type FacadeStyle,
   type MassingBlock as CoreMassingBlock,
+  type SiteContextBuilding,
 } from '@archai/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
@@ -191,6 +192,7 @@ export function MassingViewer({
   siteD,
   siteBoundary = undefined,
   siteHoles = undefined,
+  contextBuildings = undefined,
   buildableRect = null,
   complianceById = undefined,
   fallbackSrc,
@@ -221,6 +223,7 @@ export function MassingViewer({
   siteD: number;
   siteBoundary?: { x: number; y: number }[];
   siteHoles?: { x: number; y: number }[][];
+  contextBuildings?: SiteContextBuilding[];
   buildableRect?: BuildableRect | null;
   complianceById?: Record<string, BlockCompliance>;
   fallbackSrc: string;
@@ -974,6 +977,34 @@ export function MassingViewer({
       runtime.siteOverlayGroup.add(rectLoop);
     }
 
+    // 周边现状建筑环境体块（来自场地阶段描摹，半透明中性灰展示，不参与本案编辑选中）
+    if (contextBuildings && contextBuildings.length > 0) {
+      const ctxMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(renderStyle === 'sketch' ? '#e5e0d5' : '#cbd5e1'),
+        transparent: true,
+        opacity: renderStyle === 'wireframe' ? 0.16 : 0.52,
+        roughness: 0.92,
+        metalness: 0,
+        clippingPlanes,
+      });
+      const ctxEdgeMat = new THREE.LineBasicMaterial({
+        color: new THREE.Color(renderStyle === 'sketch' ? '#6b7280' : '#64748b'),
+        transparent: true,
+        opacity: renderStyle === 'wireframe' ? 0.65 : 0.45,
+        clippingPlanes,
+      });
+      for (const cb of contextBuildings) {
+        if (!cb.polygon || cb.polygon.length < 3) continue;
+        const ch = Math.max(2, Number(cb.height) || 12);
+        const cGeo = extrudePolygonFloor(cb.polygon, ch);
+        const cMesh = new THREE.Mesh(cGeo, ctxMat);
+        cMesh.castShadow = renderStyle !== 'wireframe';
+        cMesh.receiveShadow = renderStyle !== 'wireframe';
+        cMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(cGeo), ctxEdgeMat));
+        runtime.siteOverlayGroup.add(cMesh);
+      }
+    }
+
     const volHex = cssVar('--mass-volume', '#a3b9dc');
     const supHex = cssVar('--mass-support', '#c4b2df');
     const edgeHex = cssVar('--mass-edge', '#5f7899');
@@ -1432,6 +1463,7 @@ export function MassingViewer({
     multiSelectedIds,
     siteBoundary,
     siteHoles,
+    contextBuildings,
     buildableRect,
     complianceById,
     editable,

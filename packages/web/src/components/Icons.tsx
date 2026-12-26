@@ -407,3 +407,41 @@ export function IconDimensions({ size = 13, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconMapPin({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 21s6.5-5.6 6.5-11a6.5 6.5 0 1 0-13 0c0 5.4 6.5 11 6.5 11Z" />
+      <circle cx="12" cy="10" r="2.2" />
+    </svg>
+  );
+}
+
+export function IconBuildingContext({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3.5" y="9" width="6.5" height="11.5" rx="1" />
+      <rect x="12.5" y="4" width="8" height="16.5" rx="1" />
+      <path d="M6.5 13h.5M6.5 16.5h.5M15.5 8h2M15.5 11.5h2M15.5 15h2" />
+    </svg>
+  );
+}
+
+export function IconCompass({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <circle cx="12" cy="12" r="8.5" />
+      <polygon points="15.2 8.8 13.4 13.4 8.8 15.2 10.6 10.6" />
+    </svg>
+  );
+}
+
+export function IconTarget({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="4" />
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

@@ -10,9 +10,14 @@ import {
   isVectorLayer,
   layerWorldBounds,
   polygonArea,
+  polygonCentroid,
   polygonPerimeter,
   visibleVectorWorldBounds,
   worldToImage,
+  type SiteContextBuilding,
+  type SiteEnvironment,
+  type SiteFeature,
+  type SiteFeatureKind,
   type SiteLayer,
   type Terrain,
   type XY,
@@ -45,6 +50,15 @@ export interface SiteCanvasProps {
   snapStep?: number;
   measureMode?: boolean;
   measurePoints?: XY[];
+  contextBuildings?: SiteContextBuilding[];
+  drawBuildingMode?: boolean;
+  buildingDraftPoints?: XY[];
+  selectedBuildingId?: string | null;
+  features?: SiteFeature[];
+  featurePickKind?: SiteFeatureKind | null;
+  selectedFeatureId?: string | null;
+  showEnvOverlay?: boolean;
+  environment?: SiteEnvironment | null;
   extent?: XY[] | null;
   layers?: SiteLayer[];
   terrain?: Terrain | null;
@@ -64,10 +78,21 @@ export interface SiteCanvasProps {
   onCursor?: (point: XY | null) => void;
   onAddSpotLevel?: (point: XY) => void;
   onMeasurePoint?: (point: XY) => void;
+  onAddBuildingPoint?: (point: XY) => void;
+  onSelectBuilding?: (id: string | null) => void;
+  onAddFeaturePoint?: (point: XY) => void;
+  onSelectFeature?: (id: string | null) => void;
   onCalibrationPoint?: (point: XY) => void;
 }
 
 const FIT_MARGIN = 48;
+
+const FEATURE_COLORS: Record<SiteFeatureKind, string> = {
+  viewpoint: '#d97706',
+  focal: '#2563eb',
+  preserved: '#059669',
+  renovatable: '#0284c7',
+};
 
 function pointsAttr(points: readonly XY[]): string {
   return points.map((p) => `${p.x},${p.y}`).join(' ');
@@ -86,11 +111,6 @@ interface VectorPathGroup {
   pointPath: string;
 }
 
-/**
- * 把同一 CAD 图层的折线合并成一条 SVG path。
- * 一个 5 万实体的总图如果每条 polyline 一个 React 节点，浏览器会先卡在 diff；
- * 合并后 DOM 数量只和图层数相关，几何段仍完整保留。
- */
 function buildVectorGroups(layer: SiteLayer): VectorPathGroup[] {
   const colorByLayer = new Map(layer.vectorLayers.map((item) => [item.name, item.color]));
   const visibleLayers = new Set(
@@ -118,7 +138,6 @@ function buildVectorGroups(layer: SiteLayer): VectorPathGroup[] {
   return [...groups.values()];
 }
 
-/** 自适应网格步长，保证屏幕上的格子不会密到糊成一片。 */
 function gridStep(scale: number): number {
   const target = 26 / scale;
   const candidates = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
@@ -134,6 +153,15 @@ export function SiteCanvas({
   snapStep = 0,
   measureMode = false,
   measurePoints = [],
+  contextBuildings = [],
+  drawBuildingMode = false,
+  buildingDraftPoints = [],
+  selectedBuildingId = null,
+  features = [],
+  featurePickKind = null,
+  selectedFeatureId = null,
+  showEnvOverlay = false,
+  environment = null,
   extent,
   layers = [],
   terrain = null,
@@ -152,6 +180,10 @@ export function SiteCanvas({
   onCursor,
   onAddSpotLevel,
   onMeasurePoint,
+  onAddBuildingPoint,
+  onSelectBuilding,
+  onAddFeaturePoint,
+  onSelectFeature,
   onCalibrationPoint,
 }: SiteCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -198,6 +230,7 @@ export function SiteCanvas({
   const fitBounds = useMemo(() => {
     const points = [
       ...displayExtent,
+      ...contextBuildings.flatMap((b) => b.polygon),
       ...visibleLayers.flatMap((layer) => {
         const bounds =
           isVectorLayer(layer) ? visibleVectorWorldBounds(layer) : layerWorldBounds(layer);
@@ -220,7 +253,7 @@ export function SiteCanvas({
         height: 60,
       }
     );
-  }, [boundaryBounds, displayExtent, extentBounds, visibleLayers]);
+  }, [boundaryBounds, contextBuildings, displayExtent, extentBounds, visibleLayers]);
 
   useEffect(() => {
     const node = svgRef.current;
@@ -266,7 +299,6 @@ export function SiteCanvas({
   useEffect(() => {
     const node = svgRef.current;
     if (!node) return;
-    // React 的 onWheel 在根节点上是 passive，preventDefault 会被忽略；这里显式非 passive。
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       zoomAt(event.clientX, event.clientY, event.deltaY);
@@ -275,8 +307,22 @@ export function SiteCanvas({
     return () => node.removeEventListener('wheel', onWheel);
   }, [zoomAt]);
 
+  const interactivePickMode = Boolean(
+    !calibration && (measureMode || drawBuildingMode || featurePickKind || (!readOnly && spotPickMode)),
+  );
+
   const handleBackgroundDown = (event: ReactPointerEvent<SVGElement>) => {
     if (event.button !== 0) return;
+    if (!calibration && drawBuildingMode && onAddBuildingPoint) {
+      event.stopPropagation();
+      onAddBuildingPoint(snapCoord(toWorld(event.clientX, event.clientY), snapStep));
+      return;
+    }
+    if (!calibration && featurePickKind && onAddFeaturePoint) {
+      event.stopPropagation();
+      onAddFeaturePoint(snapCoord(toWorld(event.clientX, event.clientY), snapStep));
+      return;
+    }
     if (!calibration && measureMode && onMeasurePoint) {
       event.stopPropagation();
       onMeasurePoint(snapCoord(toWorld(event.clientX, event.clientY), snapStep));
@@ -296,10 +342,12 @@ export function SiteCanvas({
       viewY: viewRef.current.y,
     };
     onSelect?.(null);
+    onSelectBuilding?.(null);
+    onSelectFeature?.(null);
   };
 
   const handleVertexDown = (index: number) => (event: ReactPointerEvent<SVGCircleElement>) => {
-    if (readOnly || measureMode || event.button !== 0) return;
+    if (readOnly || interactivePickMode || event.button !== 0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = { mode: 'vertex', index };
@@ -313,7 +361,6 @@ export function SiteCanvas({
       event.stopPropagation();
       const world = toWorld(event.clientX, event.clientY);
       const image = worldToImage(world, layer);
-      // 只接受图像内部的点；点击边线外时交给背景层做平移。
       if (image.x < 0 || image.y < 0 || image.x > layer.width || image.y > layer.height) return;
       onCalibrationPoint(image);
     };
@@ -346,7 +393,7 @@ export function SiteCanvas({
   };
 
   const handleDoubleClick = (event: ReactMouseEvent<SVGPolygonElement>) => {
-    if (readOnly || measureMode || !onChange) return;
+    if (readOnly || interactivePickMode || !onChange) return;
     const point = toWorld(event.clientX, event.clientY);
     let nearest: { index: number; distance: number; point: XY } | null = null;
     for (let i = 0; i < boundary.length; i += 1) {
@@ -393,7 +440,6 @@ export function SiteCanvas({
     const step = gridStep(current.scale);
     const minX = -current.x / current.scale;
     const maxX = (size.width - current.x) / current.scale;
-    // Y 轴向上：屏幕顶部是世界最大 Y，底部是最小 Y。
     const minY = (current.y - size.height) / current.scale;
     const maxY = current.y / current.scale;
     const startX = Math.floor(minX / step) * step;
@@ -405,11 +451,6 @@ export function SiteCanvas({
     return { step, vertical, horizontal };
   }, [size.height, size.width, view]);
 
-  /**
-   * 轴刻度读数：跳过非整数，并且只保留 2×step 的倍数，避免和网格一样密。
-   * 网格值都是 step 的整数倍，step 取 0.5/1/2/5… 这类二进制可精确表示的值，
-   * 因此整数倍判断可以直接用取余比较。
-   */
   const axisTicks = useMemo(() => {
     if (!gridLines.step) return { x: [] as number[], y: [] as number[] };
     const period = gridLines.step * 2;
@@ -463,7 +504,33 @@ export function SiteCanvas({
     };
   }, [measurePoints, view.scale, view.x, view.y]);
 
-  const crosshairActive = !calibration && (measureMode || (!readOnly && spotPickMode));
+  const envVectors = useMemo(() => {
+    if (!showEnvOverlay || !boundaryBounds) return null;
+    const cx = (boundaryBounds.minX + boundaryBounds.maxX) / 2;
+    const cy = (boundaryBounds.minY + boundaryBounds.maxY) / 2;
+    const r = Math.max(boundaryBounds.width, boundaryBounds.height) * 0.68 + 8;
+    const dirVec = (azDeg: number) => {
+      const rad = ((azDeg + northAngle) * Math.PI) / 180;
+      return { x: Math.sin(rad), y: Math.cos(rad) };
+    };
+    const summerFrom = dirVec(environment?.summerWindDeg ?? 135);
+    const winterFrom = dirVec(environment?.winterWindDeg ?? 315);
+    const southDir = dirVec(180);
+    const eastSun = dirVec(115);
+    const westSun = dirVec(245);
+    return {
+      cx,
+      cy,
+      r,
+      summerStart: { x: cx + summerFrom.x * r * 1.15, y: cy + summerFrom.y * r * 1.15 },
+      summerEnd: { x: cx + summerFrom.x * r * 0.72, y: cy + summerFrom.y * r * 0.72 },
+      winterStart: { x: cx + winterFrom.x * r * 1.15, y: cy + winterFrom.y * r * 1.15 },
+      winterEnd: { x: cx + winterFrom.x * r * 0.72, y: cy + winterFrom.y * r * 0.72 },
+      sunEast: { x: cx + eastSun.x * r, y: cy + eastSun.y * r },
+      sunSouth: { x: cx + southDir.x * r, y: cy + southDir.y * r },
+      sunWest: { x: cx + westSun.x * r, y: cy + westSun.y * r },
+    };
+  }, [boundaryBounds, environment?.summerWindDeg, environment?.winterWindDeg, northAngle, showEnvOverlay]);
 
   return (
     <svg
@@ -482,7 +549,7 @@ export function SiteCanvas({
         width={size.width || 1}
         height={size.height || 1}
         fill="transparent"
-        className={crosshairActive ? 'cursor-crosshair' : undefined}
+        className={interactivePickMode ? 'cursor-crosshair' : undefined}
         onPointerDown={handleBackgroundDown}
         onDoubleClick={() => onSelect?.(null)}
       />
@@ -645,6 +712,103 @@ export function SiteCanvas({
           );
         })}
 
+        {/* 周边建筑轮廓 */}
+        {contextBuildings.map((b) => {
+          const isSel = b.id === selectedBuildingId;
+          return (
+            <polygon
+              key={`ctx-bldg-${b.id}`}
+              points={pointsAttr(b.polygon)}
+              fill={isSel ? 'rgba(37, 99, 235, 0.16)' : 'rgba(100, 116, 139, 0.18)'}
+              stroke={isSel ? 'var(--color-accent)' : '#64748b'}
+              strokeWidth={(isSel ? 1.8 : 1.2) / view.scale}
+              className="cursor-pointer"
+              onPointerDown={(e) => {
+                if (interactivePickMode) return;
+                e.stopPropagation();
+                onSelectBuilding?.(b.id);
+              }}
+            />
+          );
+        })}
+
+        {/* 正在描摹的周边建筑草图 */}
+        {buildingDraftPoints.length > 0 ? (
+          <g pointerEvents="none">
+            <polyline
+              points={pointsAttr(buildingDraftPoints)}
+              fill="rgba(37, 99, 235, 0.08)"
+              stroke="var(--color-accent)"
+              strokeDasharray={`${4 / view.scale} ${3 / view.scale}`}
+              strokeWidth={1.5 / view.scale}
+            />
+            {buildingDraftPoints.map((pt, idx) => (
+              <circle
+                key={`bldg-draft-${idx}`}
+                cx={pt.x}
+                cy={pt.y}
+                r={4.5 / view.scale}
+                fill="var(--color-accent)"
+                stroke="var(--color-surface)"
+                strokeWidth={1.2 / view.scale}
+              />
+            ))}
+          </g>
+        ) : null}
+
+        {/* 自然环境分析叠加：日照轨迹 + 冬夏季风向 */}
+        {envVectors ? (
+          <g pointerEvents="none">
+            <path
+              d={`M ${envVectors.sunEast.x} ${envVectors.sunEast.y} Q ${envVectors.sunSouth.x} ${envVectors.sunSouth.y} ${envVectors.sunWest.x} ${envVectors.sunWest.y}`}
+              fill="none"
+              stroke="#d97706"
+              strokeWidth={1.5 / view.scale}
+              strokeDasharray={`${6 / view.scale} ${4 / view.scale}`}
+              opacity={0.78}
+            />
+            <circle
+              cx={envVectors.sunSouth.x}
+              cy={envVectors.sunSouth.y}
+              r={5 / view.scale}
+              fill="#f59e0b"
+              stroke="var(--color-surface)"
+              strokeWidth={1.2 / view.scale}
+            />
+            {/* 夏季风箭头（青绿） */}
+            <line
+              x1={envVectors.summerStart.x}
+              y1={envVectors.summerStart.y}
+              x2={envVectors.summerEnd.x}
+              y2={envVectors.summerEnd.y}
+              stroke="#0d9488"
+              strokeWidth={2 / view.scale}
+            />
+            <circle
+              cx={envVectors.summerEnd.x}
+              cy={envVectors.summerEnd.y}
+              r={3.5 / view.scale}
+              fill="#0d9488"
+            />
+            {/* 冬季风箭头（灰蓝） */}
+            <line
+              x1={envVectors.winterStart.x}
+              y1={envVectors.winterStart.y}
+              x2={envVectors.winterEnd.x}
+              y2={envVectors.winterEnd.y}
+              stroke="#475569"
+              strokeWidth={2 / view.scale}
+              strokeDasharray={`${4 / view.scale} ${2 / view.scale}`}
+            />
+            <circle
+              cx={envVectors.winterEnd.x}
+              cy={envVectors.winterEnd.y}
+              r={3.5 / view.scale}
+              fill="#475569"
+            />
+          </g>
+        ) : null}
+
         {calibration
           ? (() => {
               const layer = layers.find((candidate) => candidate.id === calibration.layerId);
@@ -760,8 +924,6 @@ export function SiteCanvas({
 
         <polygon
           points={pointsAttr(boundary)}
-          // SVG 属性不认 CSS 变量，这里写死与 --color-ink 同值的墨色。
-          // 填充压到 6%，只是让边界区域比纸面略深一点，不做成蓝色蒙版。
           fill="rgba(28, 27, 24, 0.06)"
           stroke="var(--color-ink)"
           strokeWidth={1.5 / view.scale}
@@ -771,6 +933,45 @@ export function SiteCanvas({
           onPointerDown={handleBackgroundDown}
           onDoubleClick={handleDoubleClick}
         />
+
+        {/* 场地要素（景点 / 焦点 / 保留物 / 可改造物） */}
+        {features.map((f) => {
+          const color = FEATURE_COLORS[f.kind];
+          const isSel = f.id === selectedFeatureId;
+          const r = f.radius && f.radius > 0 ? f.radius : 0;
+          return (
+            <g
+              key={`feat-${f.id}`}
+              className="cursor-pointer"
+              onPointerDown={(e) => {
+                if (interactivePickMode) return;
+                e.stopPropagation();
+                onSelectFeature?.(f.id);
+              }}
+            >
+              {r > 0 ? (
+                <circle
+                  cx={f.x}
+                  cy={f.y}
+                  r={r}
+                  fill={color}
+                  fillOpacity={isSel ? 0.14 : 0.07}
+                  stroke={color}
+                  strokeDasharray={`${4 / view.scale} ${3 / view.scale}`}
+                  strokeWidth={(isSel ? 1.5 : 1) / view.scale}
+                />
+              ) : null}
+              <circle
+                cx={f.x}
+                cy={f.y}
+                r={(isSel ? 6.5 : 5) / view.scale}
+                fill={color}
+                stroke="var(--color-surface)"
+                strokeWidth={1.5 / view.scale}
+              />
+            </g>
+          );
+        })}
 
         {measurePoints.length > 0 ? (
           <g pointerEvents="none">
@@ -799,7 +1000,7 @@ export function SiteCanvas({
           </g>
         ) : null}
 
-        {!readOnly && !calibration && !measureMode
+        {!readOnly && !calibration && !interactivePickMode
           ? boundary.map((point, index) => {
               const selected = index === selectedIndex;
               return (
@@ -808,7 +1009,6 @@ export function SiteCanvas({
                   cx={point.x}
                   cy={point.y}
                   r={(selected ? 6 : 4.5) / view.scale}
-                  // 选中的顶点实心墨色，未选中是纸白 —— 黑白对比，不靠颜色区分。
                   fill={selected ? 'var(--color-ink)' : 'var(--color-surface)'}
                   stroke="var(--color-ink)"
                   strokeWidth={1.2 / view.scale}
@@ -830,7 +1030,7 @@ export function SiteCanvas({
         </text>
       </g>
 
-      {/* 轴刻度、边长标注、高程注记与测距读数：屏幕空间绘制，不随 scale 缩放。 */}
+      {/* 屏幕空间标注层：轴刻度、边长、周边建筑标签、场地要素名称、环境图例与测距读数 */}
       <g pointerEvents="none">
         {axisTicks.x.map((m) => (
           <text
@@ -869,17 +1069,81 @@ export function SiteCanvas({
               strokeWidth={0.8}
               opacity={0.92}
             />
-            <text
-              x={0}
-              y={3}
-              textAnchor="middle"
-              fontSize={9}
-              fill="var(--color-muted)"
-            >
+            <text x={0} y={3} textAnchor="middle" fontSize={9} fill="var(--color-muted)">
               {label.text}
             </text>
           </g>
         ))}
+        {contextBuildings.map((b) => {
+          const c = polygonCentroid(b.polygon);
+          if (!c) return null;
+          const sx = view.x + c.x * view.scale;
+          const sy = view.y - c.y * view.scale;
+          return (
+            <text
+              key={`ctx-lbl-${b.id}`}
+              x={sx}
+              y={sy + 3}
+              textAnchor="middle"
+              fontSize={9.5}
+              fontWeight={600}
+              fill="#475569"
+            >
+              {b.name} · {b.height}m
+            </text>
+          );
+        })}
+        {features.map((f) => {
+          const sx = view.x + f.x * view.scale;
+          const sy = view.y - f.y * view.scale - 9;
+          return (
+            <text
+              key={`feat-lbl-${f.id}`}
+              x={sx}
+              y={sy}
+              textAnchor="middle"
+              fontSize={9.5}
+              fontWeight={600}
+              fill={FEATURE_COLORS[f.kind]}
+            >
+              {f.name}
+            </text>
+          );
+        })}
+        {envVectors ? (
+          <>
+            <text
+              x={view.x + envVectors.summerStart.x * view.scale}
+              y={view.y - envVectors.summerStart.y * view.scale - 6}
+              textAnchor="middle"
+              fontSize={9.5}
+              fontWeight={600}
+              fill="#0d9488"
+            >
+              夏风
+            </text>
+            <text
+              x={view.x + envVectors.winterStart.x * view.scale}
+              y={view.y - envVectors.winterStart.y * view.scale - 6}
+              textAnchor="middle"
+              fontSize={9.5}
+              fontWeight={600}
+              fill="#475569"
+            >
+              冬风
+            </text>
+            <text
+              x={view.x + envVectors.sunSouth.x * view.scale}
+              y={view.y - envVectors.sunSouth.y * view.scale + 14}
+              textAnchor="middle"
+              fontSize={9.5}
+              fontWeight={600}
+              fill="#d97706"
+            >
+              主采光日照面
+            </text>
+          </>
+        ) : null}
         {measureReadout ? (
           <g transform={`translate(${measureReadout.midX} ${measureReadout.midY - 14})`}>
             <rect
