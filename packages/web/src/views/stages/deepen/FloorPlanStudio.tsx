@@ -3,6 +3,12 @@ import { Pane } from '../../../components/AdaptiveLayout.js';
 import { Button } from '../../../components/Button.js';
 import { Input } from '../../../components/Field.js';
 import {
+  EXPORT_GROUP_SUMMARY,
+  buildGroupedFloorPlanDxf,
+  downloadTextFile,
+  exportSvgElementToPng,
+} from '../../../lib/floor-plan-export.js';
+import {
   COLUMN_SHAPE_META,
   GB_DEFAULT_CUT_OFFSET_M,
   OPENING_KIND_META,
@@ -31,6 +37,7 @@ import {
   type WallKind,
 } from '../../../lib/floor-plan-model.js';
 import type { Massing, Project } from '../../../lib/types.js';
+import type { FloorPlan3DHandle } from './FloorPlan3DPreview.js';
 
 const LazyFloorPlan3DPreview = lazy(() =>
   import('./FloorPlan3DPreview.js').then((m) => ({ default: m.FloorPlan3DPreview })),
@@ -235,7 +242,6 @@ function renderOpeningSymbol(
     return (
       <g>
         <rect x={-half} y={-thick / 2} width={op.widthM} height={thick} fill="#ffffff" stroke="none" />
-        {/* 左门扇 + 90° 开启弧 */}
         <line x1={-half} y1={0} x2={-half} y2={dir * r} stroke={stroke} strokeWidth={0.11} />
         <path
           d={`M ${-half} ${dir * r} A ${r} ${r} 0 0 ${dir > 0 ? 0 : 1} 0 0`}
@@ -244,7 +250,6 @@ function renderOpeningSymbol(
           strokeWidth={0.06}
           strokeDasharray="0.18 0.12"
         />
-        {/* 右门扇 + 90° 开启弧 */}
         <line x1={half} y1={0} x2={half} y2={dir * r} stroke={stroke} strokeWidth={0.11} />
         <path
           d={`M ${half} ${dir * r} A ${r} ${r} 0 0 ${dir > 0 ? 1 : 0} 0 0`}
@@ -257,7 +262,6 @@ function renderOpeningSymbol(
     );
   }
 
-  // 单开门
   const r = op.widthM;
   return (
     <g>
@@ -293,6 +297,10 @@ export function FloorPlanStudio({
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [selection, setSelection] = useState<Selection>(null);
   const [dirty, setDirty] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  const viewer3DRef = useRef<FloorPlan3DHandle | null>(null);
 
   // 解决异步水合风险：当 project.site_data.floorPlan 或 latestMassing 异步到达且用户未修改时自动水合
   const hydratedKeyRef = useRef(
@@ -386,7 +394,6 @@ export function FloorPlanStudio({
   };
 
   const placeOpeningAt = (wx: number, wy: number) => {
-    // 找当前楼层可见且距离点击点最近的墙体（吸附容差 2.5m）
     let bestWall: PlanWall | null = null;
     let bestProj: { dist: number; offsetM: number; wallLen: number } | null = null;
     for (const w of model.walls) {
@@ -551,17 +558,97 @@ export function FloorPlanStudio({
     setSelection(null);
   };
 
+  const exportStem = `project-${project?.id ?? 'plan'}-${currentLevel.label}-cut-${cutZ.toFixed(2)}m`;
+
   const handleExportSvg = () => {
     const el = svgRef.current;
-    if (!el) return;
+    if (!el) {
+      setViewMode('split');
+      setExportNotice('已展开 2D 平面视口，请再次点击导出分层 .SVG');
+      return;
+    }
     const serialized = new XMLSerializer().serializeToString(el);
-    const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `floor-plan-${currentLevel.label}-cut-${cutZ.toFixed(2)}m.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(serialized, `${exportStem}-layered.svg`, 'image/svg+xml;charset=utf-8');
+    setExportNotice('已导出分层 .SVG（可直接导入 Illustrator / Figma 按图层编辑）');
+  };
+
+  const handleExportDxf = () => {
+    const dxf = buildGroupedFloorPlanDxf(latestMassing, model, levels, currentFloor);
+    downloadTextFile(dxf, `${exportStem}-cad-layers.dxf`, 'application/dxf;charset=utf-8');
+    setExportNotice('已导出分图层 AutoCAD .DXF（含 A-GRID / A-WALL-CUT / A-DOOR / A-WIND / A-COLS / A-STAIR）');
+  };
+
+  const handleExport2DPng = async () => {
+    const el = svgRef.current;
+    if (!el) {
+      setViewMode('split');
+      setExportNotice('已展开 2D 平面视口，请再次点击导出 2D 高清图');
+      return;
+    }
+    setExporting(true);
+    try {
+      await exportSvgElementToPng(
+        el,
+        `${exportStem}-2d-hd.png`,
+        `${currentLevel.label} 建筑平面图 · GB/T 50104 剖切 +${cutZ.toFixed(2)}m · 墙 ${model.walls.length} / 门窗 ${(model.openings ?? []).length} / 柱 ${model.columns.length}`,
+      );
+      setExportNotice('已导出 2400×1600 白底 2D 平面高清图（PNG）');
+    } catch (e) {
+      setExportNotice(e instanceof Error ? e.message : '2D 高清图导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportGlb = async () => {
+    const handle = viewer3DRef.current;
+    if (!handle) {
+      setViewMode('split');
+      setExportNotice('已展开 3D 视口，就绪后请再次点击导出分组 .GLB');
+      return;
+    }
+    setExporting(true);
+    try {
+      await handle.exportGlb(`${exportStem}-grouped.glb`);
+      setExportNotice('已导出分组 3D .GLB（含 00_Slabs ~ 04_Stairs 独立分层）');
+    } catch (e) {
+      setExportNotice(e instanceof Error ? e.message : '3D .GLB 导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportObj = () => {
+    const handle = viewer3DRef.current;
+    if (!handle) {
+      setViewMode('split');
+      setExportNotice('已展开 3D 视口，就绪后请再次点击导出分组 .OBJ');
+      return;
+    }
+    try {
+      handle.exportObj(`${exportStem}-grouped.obj`);
+      setExportNotice('已导出分组 3D .OBJ（Rhino / Blender / SketchUp 打开即自动分层）');
+    } catch (e) {
+      setExportNotice(e instanceof Error ? e.message : '3D .OBJ 导出失败');
+    }
+  };
+
+  const handleExport3DPng = async () => {
+    const handle = viewer3DRef.current;
+    if (!handle) {
+      setViewMode('split');
+      setExportNotice('已展开 3D 视口，就绪后请再次点击导出 3D 渲染图');
+      return;
+    }
+    setExporting(true);
+    try {
+      await handle.capturePng(`${exportStem}-3d-render.png`);
+      setExportNotice('已导出当前视角 3D 渲染图（PNG）');
+    } catch (e) {
+      setExportNotice(e instanceof Error ? e.message : '3D 渲染图导出失败');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const openings = model.openings ?? [];
@@ -612,9 +699,6 @@ export function FloorPlanStudio({
           </div>
           <Button size="sm" variant="secondary" onClick={handleSyncAxesFromGrid}>
             按轴网重置柱网（{gridX}×{gridY}m）
-          </Button>
-          <Button size="sm" variant="secondary" onClick={handleExportSvg}>
-            导出平面 SVG
           </Button>
           {onSaveFloorPlan ? (
             <Button
@@ -860,68 +944,109 @@ export function FloorPlanStudio({
                   <path d="M 4 0 L 0 0 0 4" fill="none" stroke="#cbd5e1" strokeWidth="0.06" />
                 </pattern>
               </defs>
-              <rect x={vbX} y={vbY} width={vbW} height={vbH} fill="url(#plan-grid-4m)" />
+
+              <g id="00_Grid_网格">
+                <rect x={vbX} y={vbY} width={vbW} height={vbH} fill="url(#plan-grid-4m)" />
+              </g>
 
               {/* 上游体块水平剖切轮廓 */}
-              {(latestMassing?.blocks ?? []).map((b) => {
-                const cut = isBlockCutAtElevation(b, cutZ);
-                return (
-                  <g key={b.id}>
-                    <rect
-                      x={b.ox}
-                      y={b.oy}
-                      width={b.mW}
-                      height={b.mD}
-                      fill={cut ? '#f8fafc' : 'none'}
-                      fillOpacity={cut ? 0.85 : 0}
-                      stroke={cut ? '#475569' : '#cbd5e1'}
-                      strokeWidth={cut ? 0.16 : 0.08}
-                      strokeDasharray={cut ? undefined : '0.4 0.3'}
-                    />
-                    {cut ? (
-                      <text
-                        x={b.ox + 0.6}
-                        y={b.oy + 1.4}
-                        fontSize="0.95"
-                        fill="#64748b"
-                        fontWeight="600"
-                      >
-                        {b.label}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
+              <g id="01_Massing_体块轮廓">
+                {(latestMassing?.blocks ?? []).map((b) => {
+                  const cut = isBlockCutAtElevation(b, cutZ);
+                  return (
+                    <g key={b.id}>
+                      <rect
+                        x={b.ox}
+                        y={b.oy}
+                        width={b.mW}
+                        height={b.mD}
+                        fill={cut ? '#f8fafc' : 'none'}
+                        fillOpacity={cut ? 0.85 : 0}
+                        stroke={cut ? '#475569' : '#cbd5e1'}
+                        strokeWidth={cut ? 0.16 : 0.08}
+                        strokeDasharray={cut ? undefined : '0.4 0.3'}
+                      />
+                      {cut ? (
+                        <text
+                          x={b.ox + 0.6}
+                          y={b.oy + 1.4}
+                          fontSize="0.95"
+                          fill="#64748b"
+                          fontWeight="600"
+                        >
+                          {b.label}
+                        </text>
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </g>
 
               {/* GB/T 50104 建筑轴线与轴号圆圈 */}
-              {model.axes.map((axis) => {
-                const bubbleR = Math.max(0.85, Math.min(1.4, vbW * 0.02));
-                if (axis.orientation === 'vertical') {
-                  const yTop = bounds.minY - margin * 0.55;
-                  const yBot = bounds.maxY + margin * 0.55;
+              <g id="02_Axes_轴网">
+                {model.axes.map((axis) => {
+                  const bubbleR = Math.max(0.85, Math.min(1.4, vbW * 0.02));
+                  if (axis.orientation === 'vertical') {
+                    const yTop = bounds.minY - margin * 0.55;
+                    const yBot = bounds.maxY + margin * 0.55;
+                    return (
+                      <g key={axis.id}>
+                        <line
+                          x1={axis.coord}
+                          y1={yTop + bubbleR}
+                          x2={axis.coord}
+                          y2={yBot - bubbleR}
+                          stroke="#ef4444"
+                          strokeOpacity="0.45"
+                          strokeWidth="0.06"
+                          strokeDasharray="1.2 0.35 0.18 0.35"
+                        />
+                        <circle
+                          cx={axis.coord}
+                          cy={yTop}
+                          r={bubbleR}
+                          fill="#ffffff"
+                          stroke="#ef4444"
+                          strokeWidth="0.08"
+                        />
+                        <text
+                          x={axis.coord}
+                          y={yTop + bubbleR * 0.34}
+                          textAnchor="middle"
+                          fontSize={bubbleR * 1.05}
+                          fill="#dc2626"
+                          fontWeight="600"
+                        >
+                          {axis.label}
+                        </text>
+                      </g>
+                    );
+                  }
+                  const xLeft = bounds.minX - margin * 0.55;
+                  const xRight = bounds.maxX + margin * 0.55;
                   return (
                     <g key={axis.id}>
                       <line
-                        x1={axis.coord}
-                        y1={yTop + bubbleR}
-                        x2={axis.coord}
-                        y2={yBot - bubbleR}
+                        x1={xLeft + bubbleR}
+                        y1={axis.coord}
+                        x2={xRight - bubbleR}
+                        y2={axis.coord}
                         stroke="#ef4444"
                         strokeOpacity="0.45"
                         strokeWidth="0.06"
                         strokeDasharray="1.2 0.35 0.18 0.35"
                       />
                       <circle
-                        cx={axis.coord}
-                        cy={yTop}
+                        cx={xLeft}
+                        cy={axis.coord}
                         r={bubbleR}
                         fill="#ffffff"
                         stroke="#ef4444"
                         strokeWidth="0.08"
                       />
                       <text
-                        x={axis.coord}
-                        y={yTop + bubbleR * 0.34}
+                        x={xLeft}
+                        y={axis.coord + bubbleR * 0.34}
                         textAnchor="middle"
                         fontSize={bubbleR * 1.05}
                         fill="#dc2626"
@@ -931,235 +1056,207 @@ export function FloorPlanStudio({
                       </text>
                     </g>
                   );
-                }
-                const xLeft = bounds.minX - margin * 0.55;
-                const xRight = bounds.maxX + margin * 0.55;
-                return (
-                  <g key={axis.id}>
-                    <line
-                      x1={xLeft + bubbleR}
-                      y1={axis.coord}
-                      x2={xRight - bubbleR}
-                      y2={axis.coord}
-                      stroke="#ef4444"
-                      strokeOpacity="0.45"
-                      strokeWidth="0.06"
-                      strokeDasharray="1.2 0.35 0.18 0.35"
-                    />
-                    <circle
-                      cx={xLeft}
-                      cy={axis.coord}
-                      r={bubbleR}
-                      fill="#ffffff"
-                      stroke="#ef4444"
-                      strokeWidth="0.08"
-                    />
-                    <text
-                      x={xLeft}
-                      y={axis.coord + bubbleR * 0.34}
-                      textAnchor="middle"
-                      fontSize={bubbleR * 1.05}
-                      fill="#dc2626"
-                      fontWeight="600"
-                    >
-                      {axis.label}
-                    </text>
-                  </g>
-                );
-              })}
+                })}
+              </g>
 
               {/* 楼梯间组件 */}
-              {model.stairs.map((stair) => {
-                const mode = evaluateStairFloorMode(stair, currentFloor);
-                if (mode === 'hidden') return null;
-                const isSelected = selection?.type === 'stair' && selection.id === stair.id;
-                const treadCount = 8;
-                const halfW = stair.width / 2;
-                const halfD = stair.depth / 2;
-                return (
-                  <g
-                    key={stair.id}
-                    transform={`translate(${stair.x}, ${stair.y}) rotate(${stair.rotDeg})`}
-                    onPointerDown={(e) => {
-                      if (tool !== 'select') return;
-                      e.stopPropagation();
-                      const pt = clientToWorld(e.clientX, e.clientY);
-                      dragRef.current = {
-                        type: 'stair',
-                        id: stair.id,
-                        startX: pt.x,
-                        startY: pt.y,
-                        orig: stair,
-                      };
-                      setSelection({ type: 'stair', id: stair.id });
-                    }}
-                    className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
-                  >
-                    <rect
-                      x={-halfW}
-                      y={-halfD}
-                      width={stair.width}
-                      height={stair.depth}
-                      fill="#f1f5f9"
-                      stroke={isSelected ? '#2563eb' : '#0f172a'}
-                      strokeWidth={isSelected ? 0.22 : 0.14}
-                    />
-                    <line
-                      x1={0}
-                      y1={-halfD + 1.1}
-                      x2={0}
-                      y2={halfD - 1.1}
-                      stroke="#475569"
-                      strokeWidth={0.1}
-                    />
-                    {Array.from({ length: treadCount }).map((_, idx) => {
-                      const y = -halfD + 1.2 + ((stair.depth - 2.4) / treadCount) * idx;
-                      return (
-                        <g key={idx}>
-                          <line x1={-halfW} y1={y} x2={0} y2={y} stroke="#64748b" strokeWidth={0.05} />
-                          <line x1={0} y1={y} x2={halfW} y2={y} stroke="#64748b" strokeWidth={0.05} />
-                        </g>
-                      );
-                    })}
-                    {mode === 'start' || mode === 'middle' ? (
-                      <line
-                        x1={-halfW - 0.15}
-                        y1={0.8}
-                        x2={halfW + 0.15}
-                        y2={-0.8}
-                        stroke="#0f172a"
-                        strokeWidth={0.12}
-                      />
-                    ) : null}
-                    <text
-                      x={0}
-                      y={-halfD + 0.8}
-                      textAnchor="middle"
-                      fontSize="0.68"
-                      fontWeight="700"
-                      fill={isSelected ? '#2563eb' : '#0f172a'}
+              <g id="06_Stairs_楼梯间">
+                {model.stairs.map((stair) => {
+                  const mode = evaluateStairFloorMode(stair, currentFloor);
+                  if (mode === 'hidden') return null;
+                  const isSelected = selection?.type === 'stair' && selection.id === stair.id;
+                  const treadCount = 8;
+                  const halfW = stair.width / 2;
+                  const halfD = stair.depth / 2;
+                  return (
+                    <g
+                      key={stair.id}
+                      transform={`translate(${stair.x}, ${stair.y}) rotate(${stair.rotDeg})`}
+                      onPointerDown={(e) => {
+                        if (tool !== 'select') return;
+                        e.stopPropagation();
+                        const pt = clientToWorld(e.clientX, e.clientY);
+                        dragRef.current = {
+                          type: 'stair',
+                          id: stair.id,
+                          startX: pt.x,
+                          startY: pt.y,
+                          orig: stair,
+                        };
+                        setSelection({ type: 'stair', id: stair.id });
+                      }}
+                      className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
                     >
-                      {mode === 'start'
-                        ? '上 ↑'
-                        : mode === 'top'
-                          ? '下 ↓'
-                          : mode === 'middle'
-                            ? '上↑ / 下↓'
-                            : '楼梯'}
-                    </text>
-                    <text x={0} y={halfD - 0.35} textAnchor="middle" fontSize="0.58" fill="#475569">
-                      {stair.startFloor}F–{stair.endFloor}F
-                    </text>
-                  </g>
-                );
-              })}
+                      <rect
+                        x={-halfW}
+                        y={-halfD}
+                        width={stair.width}
+                        height={stair.depth}
+                        fill="#f1f5f9"
+                        stroke={isSelected ? '#2563eb' : '#0f172a'}
+                        strokeWidth={isSelected ? 0.22 : 0.14}
+                      />
+                      <line
+                        x1={0}
+                        y1={-halfD + 1.1}
+                        x2={0}
+                        y2={halfD - 1.1}
+                        stroke="#475569"
+                        strokeWidth={0.1}
+                      />
+                      {Array.from({ length: treadCount }).map((_, idx) => {
+                        const y = -halfD + 1.2 + ((stair.depth - 2.4) / treadCount) * idx;
+                        return (
+                          <g key={idx}>
+                            <line x1={-halfW} y1={y} x2={0} y2={y} stroke="#64748b" strokeWidth={0.05} />
+                            <line x1={0} y1={y} x2={halfW} y2={y} stroke="#64748b" strokeWidth={0.05} />
+                          </g>
+                        );
+                      })}
+                      {mode === 'start' || mode === 'middle' ? (
+                        <line
+                          x1={-halfW - 0.15}
+                          y1={0.8}
+                          x2={halfW + 0.15}
+                          y2={-0.8}
+                          stroke="#0f172a"
+                          strokeWidth={0.12}
+                        />
+                      ) : null}
+                      <text
+                        x={0}
+                        y={-halfD + 0.8}
+                        textAnchor="middle"
+                        fontSize="0.68"
+                        fontWeight="700"
+                        fill={isSelected ? '#2563eb' : '#0f172a'}
+                      >
+                        {mode === 'start'
+                          ? '上 ↑'
+                          : mode === 'top'
+                            ? '下 ↓'
+                            : mode === 'middle'
+                              ? '上↑ / 下↓'
+                              : '楼梯'}
+                      </text>
+                      <text x={0} y={halfD - 0.35} textAnchor="middle" fontSize="0.58" fill="#475569">
+                        {stair.startFloor}F–{stair.endFloor}F
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
 
               {/* 参数化墙体组件（按门窗洞口自动打断墙线） */}
-              {model.walls.map((wall) => {
-                const status = evaluateWallCutStatus(wall, currentFloor, model.cutOffsetM, levels);
-                if (status === 'hidden') return null;
-                const meta = WALL_KIND_META[wall.kind];
-                const isSelected = selection?.type === 'wall' && selection.id === wall.id;
-                const strokeW = Math.max(0.22, wall.thicknessMm / 1000);
-                const mx = (wall.x1 + wall.x2) / 2;
-                const my = (wall.y1 + wall.y2) / 2;
-                const segs =
-                  status === 'cut'
-                    ? splitWallByCutOpenings(wall, openings, currentFloor, model.cutOffsetM, levels)
-                    : [{ x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 }];
+              <g id="03_Walls_墙体">
+                {model.walls.map((wall) => {
+                  const status = evaluateWallCutStatus(wall, currentFloor, model.cutOffsetM, levels);
+                  if (status === 'hidden') return null;
+                  const meta = WALL_KIND_META[wall.kind];
+                  const isSelected = selection?.type === 'wall' && selection.id === wall.id;
+                  const strokeW = Math.max(0.22, wall.thicknessMm / 1000);
+                  const mx = (wall.x1 + wall.x2) / 2;
+                  const my = (wall.y1 + wall.y2) / 2;
+                  const segs =
+                    status === 'cut'
+                      ? splitWallByCutOpenings(wall, openings, currentFloor, model.cutOffsetM, levels)
+                      : [{ x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 }];
 
-                return (
-                  <g
-                    key={wall.id}
-                    onPointerDown={(e) => {
-                      if (tool !== 'select') return;
-                      e.stopPropagation();
-                      const pt = clientToWorld(e.clientX, e.clientY);
-                      dragRef.current = {
-                        type: 'wall',
-                        id: wall.id,
-                        startX: pt.x,
-                        startY: pt.y,
-                        orig: wall,
-                      };
-                      setSelection({ type: 'wall', id: wall.id });
-                    }}
-                    className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
-                  >
-                    {segs.map((seg, i) => (
-                      <g key={i}>
-                        <line
-                          x1={seg.x1}
-                          y1={seg.y1}
-                          x2={seg.x2}
-                          y2={seg.y2}
-                          stroke={isSelected ? '#2563eb' : status === 'cut' ? meta.stroke : '#94a3b8'}
-                          strokeWidth={status === 'cut' ? strokeW : 0.12}
-                          strokeDasharray={status === 'below-cut' ? '0.35 0.2' : undefined}
-                          strokeLinecap="square"
-                        />
-                        {status === 'cut' && wall.kind === 'glass' ? (
+                  return (
+                    <g
+                      key={wall.id}
+                      onPointerDown={(e) => {
+                        if (tool !== 'select') return;
+                        e.stopPropagation();
+                        const pt = clientToWorld(e.clientX, e.clientY);
+                        dragRef.current = {
+                          type: 'wall',
+                          id: wall.id,
+                          startX: pt.x,
+                          startY: pt.y,
+                          orig: wall,
+                        };
+                        setSelection({ type: 'wall', id: wall.id });
+                      }}
+                      className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
+                    >
+                      {segs.map((seg, i) => (
+                        <g key={i}>
                           <line
                             x1={seg.x1}
                             y1={seg.y1}
                             x2={seg.x2}
                             y2={seg.y2}
-                            stroke="#e0f2fe"
-                            strokeWidth={strokeW * 0.45}
+                            stroke={isSelected ? '#2563eb' : status === 'cut' ? meta.stroke : '#94a3b8'}
+                            strokeWidth={status === 'cut' ? strokeW : 0.12}
+                            strokeDasharray={status === 'below-cut' ? '0.35 0.2' : undefined}
+                            strokeLinecap="square"
                           />
-                        ) : null}
-                      </g>
-                    ))}
-                    <text
-                      x={mx}
-                      y={my - 0.35}
-                      textAnchor="middle"
-                      fontSize="0.68"
-                      fontWeight="600"
-                      fill={isSelected ? '#2563eb' : status === 'below-cut' ? '#64748b' : '#0f172a'}
-                    >
-                      H={wall.height}m{status === 'below-cut' ? ' (矮墙投影)' : ''}
-                    </text>
-                  </g>
-                );
-              })}
+                          {status === 'cut' && wall.kind === 'glass' ? (
+                            <line
+                              x1={seg.x1}
+                              y1={seg.y1}
+                              x2={seg.x2}
+                              y2={seg.y2}
+                              stroke="#e0f2fe"
+                              strokeWidth={strokeW * 0.45}
+                            />
+                          ) : null}
+                        </g>
+                      ))}
+                      <text
+                        x={mx}
+                        y={my - 0.35}
+                        textAnchor="middle"
+                        fontSize="0.68"
+                        fontWeight="600"
+                        fill={isSelected ? '#2563eb' : status === 'below-cut' ? '#64748b' : '#0f172a'}
+                      >
+                        H={wall.height}m{status === 'below-cut' ? ' (矮墙投影)' : ''}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
 
               {/* 吸附在墙体上的门窗开洞组件（GB/T 50104 规范图例） */}
-              {openings.map((op) => {
-                const wall = wallById.get(op.wallId);
-                if (!wall) return null;
-                const status = evaluateOpeningCutStatus(
-                  op,
-                  wall,
-                  currentFloor,
-                  model.cutOffsetM,
-                  levels,
-                );
-                if (status === 'hidden') return null;
-                const len = wallLengthM(wall);
-                if (len < 0.1) return null;
-                const ux = (wall.x2 - wall.x1) / len;
-                const uy = (wall.y2 - wall.y1) / len;
-                const ox = wall.x1 + ux * op.offsetM;
-                const oy = wall.y1 + uy * op.offsetM;
-                const angleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
-                const isSelected = selection?.type === 'opening' && selection.id === op.id;
+              <g id="04_Openings_门窗">
+                {openings.map((op) => {
+                  const wall = wallById.get(op.wallId);
+                  if (!wall) return null;
+                  const status = evaluateOpeningCutStatus(
+                    op,
+                    wall,
+                    currentFloor,
+                    model.cutOffsetM,
+                    levels,
+                  );
+                  if (status === 'hidden') return null;
+                  const len = wallLengthM(wall);
+                  if (len < 0.1) return null;
+                  const ux = (wall.x2 - wall.x1) / len;
+                  const uy = (wall.y2 - wall.y1) / len;
+                  const ox = wall.x1 + ux * op.offsetM;
+                  const oy = wall.y1 + uy * op.offsetM;
+                  const angleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+                  const isSelected = selection?.type === 'opening' && selection.id === op.id;
 
-                return (
-                  <g
-                    key={op.id}
-                    transform={`translate(${ox}, ${oy}) rotate(${angleDeg})`}
-                    onPointerDown={(e) => {
-                      if (tool !== 'select') return;
-                      e.stopPropagation();
-                      setSelection({ type: 'opening', id: op.id });
-                    }}
-                    className={tool === 'select' ? 'cursor-pointer' : ''}
-                  >
-                    {renderOpeningSymbol(op, wall, status, isSelected)}
-                  </g>
-                );
-              })}
+                  return (
+                    <g
+                      key={op.id}
+                      transform={`translate(${ox}, ${oy}) rotate(${angleDeg})`}
+                      onPointerDown={(e) => {
+                        if (tool !== 'select') return;
+                        e.stopPropagation();
+                        setSelection({ type: 'opening', id: op.id });
+                      }}
+                      className={tool === 'select' ? 'cursor-pointer' : ''}
+                    >
+                      {renderOpeningSymbol(op, wall, status, isSelected)}
+                    </g>
+                  );
+                })}
+              </g>
 
               {/* 正在绘制中的墙体笔刷预览 */}
               {wallDraft ? (
@@ -1187,43 +1284,45 @@ export function FloorPlanStudio({
               ) : null}
 
               {/* 结构柱组件 */}
-              {visibleColumns.map((col) => {
-                const isSelected = selection?.type === 'column' && selection.id === col.id;
-                return (
-                  <g
-                    key={col.id}
-                    transform={`translate(${col.x}, ${col.y}) rotate(${col.rotDeg})`}
-                    onPointerDown={(e) => {
-                      if (tool !== 'select') return;
-                      e.stopPropagation();
-                      const pt = clientToWorld(e.clientX, e.clientY);
-                      dragRef.current = {
-                        type: 'column',
-                        id: col.id,
-                        startX: pt.x,
-                        startY: pt.y,
-                        orig: col,
-                      };
-                      setSelection({ type: 'column', id: col.id });
-                    }}
-                    className={tool === 'select' ? 'cursor-pointer' : ''}
-                  >
-                    {renderColumnSymbol(col, isSelected, cutRatio)}
-                    {col.shape !== 'square' ? (
-                      <text
-                        x={0}
-                        y={-0.55}
-                        textAnchor="middle"
-                        fontSize="0.58"
-                        fontWeight="700"
-                        fill={isSelected ? '#2563eb' : '#b45309'}
-                      >
-                        {COLUMN_SHAPE_META[col.shape].short}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })}
+              <g id="05_Columns_结构柱">
+                {visibleColumns.map((col) => {
+                  const isSelected = selection?.type === 'column' && selection.id === col.id;
+                  return (
+                    <g
+                      key={col.id}
+                      transform={`translate(${col.x}, ${col.y}) rotate(${col.rotDeg})`}
+                      onPointerDown={(e) => {
+                        if (tool !== 'select') return;
+                        e.stopPropagation();
+                        const pt = clientToWorld(e.clientX, e.clientY);
+                        dragRef.current = {
+                          type: 'column',
+                          id: col.id,
+                          startX: pt.x,
+                          startY: pt.y,
+                          orig: col,
+                        };
+                        setSelection({ type: 'column', id: col.id });
+                      }}
+                      className={tool === 'select' ? 'cursor-pointer' : ''}
+                    >
+                      {renderColumnSymbol(col, isSelected, cutRatio)}
+                      {col.shape !== 'square' ? (
+                        <text
+                          x={0}
+                          y={-0.55}
+                          textAnchor="middle"
+                          fontSize="0.58"
+                          fontWeight="700"
+                          fill={isSelected ? '#2563eb' : '#b45309'}
+                        >
+                          {COLUMN_SHAPE_META[col.shape].short}
+                        </text>
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </g>
             </svg>
           </div>
         ) : null}
@@ -1241,12 +1340,42 @@ export function FloorPlanStudio({
               model={model}
               levels={levels}
               currentFloor={currentFloor}
+              viewerRef={viewer3DRef}
             />
           </Suspense>
         ) : null}
       </div>
 
-      {/* 4. 选中构件参数检查器 */}
+      {/* 4. 分组模型与高清图纸一键导出栏 */}
+      <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-2/45 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-ink">修改后直接导出：</span>
+          <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExportGlb}>
+            导出分组 .GLB
+          </Button>
+          <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExportObj}>
+            导出分组 .OBJ
+          </Button>
+          <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExportDxf}>
+            导出分图层 .DXF（CAD）
+          </Button>
+          <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExportSvg}>
+            导出分层 .SVG
+          </Button>
+          <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExport2DPng}>
+            导出 2D 高清图（PNG）
+          </Button>
+          <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExport3DPng}>
+            导出 3D 渲染图（PNG）
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted">
+          <span>3D 分组规范：{EXPORT_GROUP_SUMMARY.join(' · ')}</span>
+          {exportNotice ? <span className="font-medium text-accent">{exportNotice}</span> : null}
+        </div>
+      </div>
+
+      {/* 5. 选中构件参数检查器 */}
       {selectedWall ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft/25 px-3 py-2 text-xs">
           <span className="font-semibold text-ink">

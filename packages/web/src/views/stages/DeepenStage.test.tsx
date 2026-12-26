@@ -363,6 +363,22 @@ describe('DeepenStage', () => {
     expect(screen.getByRole('button', { name: '2D + 3D 同步' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '3D 预览' })).toBeInTheDocument();
 
+    // 校验修改后可直接导出的分组模型与分图层图纸按钮全部就绪
+    expect(screen.getByRole('button', { name: '导出分组 .GLB' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导出分组 .OBJ' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导出分图层 .DXF（CAD）' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导出分层 .SVG' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导出 2D 高清图（PNG）' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导出 3D 渲染图（PNG）' })).toBeInTheDocument();
+
+    // 校验 2D SVG 包含完整语义分层组
+    expect(document.getElementById('00_Grid_网格')).not.toBeNull();
+    expect(document.getElementById('02_Axes_轴网')).not.toBeNull();
+    expect(document.getElementById('03_Walls_墙体')).not.toBeNull();
+    expect(document.getElementById('04_Openings_门窗')).not.toBeNull();
+    expect(document.getElementById('05_Columns_结构柱')).not.toBeNull();
+    expect(document.getElementById('06_Stairs_楼梯间')).not.toBeNull();
+
     // 切换至放柱模式，支持斜柱与侧拉柱
     await user.click(screen.getByRole('button', { name: '放柱' }));
     expect(screen.getByRole('button', { name: '斜柱' })).toBeInTheDocument();
