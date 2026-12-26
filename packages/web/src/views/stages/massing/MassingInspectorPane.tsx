@@ -18,12 +18,15 @@ export interface MassingInspectorPaneProps {
   editMode: MassingEditMode;
   inspectorTab: 'inspector' | 'export';
   liveMetrics: ReturnType<typeof computeLiveMetrics>;
+  dirty?: boolean;
   onTabChange: (tab: 'inspector' | 'export') => void;
   onSelectBlock: (id: string | null) => void;
   onPatchSelected: (patch: Partial<MassingBlock>) => void;
   onDeleteVertex: (index: number) => void;
   onCloneSelected: () => void;
   onRemoveSelected: () => void;
+  onAskAgentSolar?: () => void;
+  onAskAgentForm?: () => void;
   onExportModel: (format: 'glb' | 'gltf') => Promise<{ bytes: number; filename: string }>;
 }
 
@@ -38,12 +41,15 @@ export function MassingInspectorPane({
   editMode,
   inspectorTab,
   liveMetrics,
+  dirty,
   onTabChange,
   onSelectBlock,
   onPatchSelected,
   onDeleteVertex,
   onCloneSelected,
   onRemoveSelected,
+  onAskAgentSolar,
+  onAskAgentForm,
   onExportModel,
 }: MassingInspectorPaneProps) {
   return (
@@ -340,6 +346,31 @@ export function MassingInspectorPane({
                         </button>
                       </div>
                     ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {onAskAgentSolar || onAskAgentForm ? (
+                <div className="grid gap-1.5 rounded-lg border border-accent/25 bg-accent-soft/35 p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ink">✦ Agent 协同</span>
+                    {dirty ? (
+                      <span className="text-[10px] text-warning">草稿未保存，写库前请先 ⌘S</span>
+                    ) : (
+                      <span className="text-[10px] text-muted">原地联动 3D 视口</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {onAskAgentSolar ? (
+                      <Button size="sm" variant="secondary" onClick={onAskAgentSolar}>
+                        核算此体块日照
+                      </Button>
+                    ) : null}
+                    {onAskAgentForm ? (
+                      <Button size="sm" variant="secondary" onClick={onAskAgentForm}>
+                        让 Agent 调形态
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               ) : null}

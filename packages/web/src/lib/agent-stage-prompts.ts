@@ -230,7 +230,15 @@ export interface AgentHandoff {
 
 type AgentToggleListener = () => void;
 
+interface AgentDrawerPromptRequest {
+  prompt: string;
+  autoRun?: boolean;
+}
+
+type AgentOpenListener = (request: AgentDrawerPromptRequest) => void;
+
 const toggleListeners = new Set<AgentToggleListener>();
+const openListeners = new Set<AgentOpenListener>();
 let pendingHandoff: AgentHandoff | null = null;
 
 export function subscribeAgentToggle(listener: AgentToggleListener): () => void {
@@ -240,10 +248,31 @@ export function subscribeAgentToggle(listener: AgentToggleListener): () => void 
   };
 }
 
+export function subscribeAgentOpen(listener: AgentOpenListener): () => void {
+  openListeners.add(listener);
+  return () => {
+    openListeners.delete(listener);
+  };
+}
+
 /** 切换右侧浮动 Agent 弹窗（不离开当前工作台页面）。 */
 export function toggleAgentDrawer(): void {
   for (const listener of toggleListeners) {
     listener();
+  }
+}
+
+/** 原地展开右侧浮动 Agent 弹窗并预填（或立即执行）一段带上下文的指令。 */
+export function openAgentDrawerWithPrompt(
+  prompt: string,
+  options: { autoRun?: boolean } = {},
+): void {
+  const payload: AgentDrawerPromptRequest = {
+    prompt,
+    autoRun: options.autoRun === true,
+  };
+  for (const listener of openListeners) {
+    listener(payload);
   }
 }
 

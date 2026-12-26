@@ -129,9 +129,29 @@ export function extractArtifactCards(steps: AgentStep[]): ArtifactCardData[] {
       if (blockCount !== null && blockCount > 0) {
         metrics.push({ label: '体块', value: `${blockCount} 块` });
       }
+      const updatedBlocks = num(obj.updatedBlocks);
+      if (step.tool === 'save_massing_form' && updatedBlocks !== null && updatedBlocks > 0) {
+        metrics.push({ label: '已调体块', value: `${updatedBlocks} 块` });
+      }
       if (gfa !== null) metrics.push({ label: 'GFA', value: `${Math.round(gfa)} ㎡` });
       if (maxH !== null && maxH > 0) metrics.push({ label: '最高', value: `${round1(maxH)} m` });
       if (far !== null) metrics.push({ label: 'FAR', value: `${round2(far)}` });
+      if (step.tool === 'save_massing_form' && blocks.length > 0) {
+        const roofCount = blocks.filter((b) => {
+          const roof = asObj(asObj(b)?.roof);
+          return roof && typeof roof.type === 'string' && roof.type !== 'flat';
+        }).length;
+        const rotCount = blocks.filter((b) => Math.abs(num(asObj(b)?.rotDeg) ?? 0) >= 0.01).length;
+        const setbackCount = blocks.filter((b) => asObj(b)?.hasSetback === true).length;
+        const formTags = [
+          roofCount > 0 ? `坡屋顶×${roofCount}` : '',
+          rotCount > 0 ? `旋转×${rotCount}` : '',
+          setbackCount > 0 ? `退台×${setbackCount}` : '',
+        ].filter(Boolean);
+        if (formTags.length > 0) {
+          metrics.push({ label: '形态特征', value: formTags.join(' · ') });
+        }
+      }
       if (metrics.length === 0) {
         metrics.push({ label: '体块', value: '0 块' });
       }
@@ -139,8 +159,13 @@ export function extractArtifactCards(steps: AgentStep[]): ArtifactCardData[] {
       map.set('massing', {
         key: 'massing',
         stage: 'massing',
-        eyebrow: 'MASSING · 三维体块',
-        title: typeof obj.name === 'string' && obj.name ? obj.name : '米制体块结果',
+        eyebrow: step.tool === 'save_massing_form' ? 'MASSING · 形态精调' : 'MASSING · 三维体块',
+        title:
+          typeof obj.name === 'string' && obj.name
+            ? obj.name
+            : step.tool === 'save_massing_form'
+              ? '体块形态已更新'
+              : '米制体块结果',
         badge: saved ? { label: '已落库', tone: 'ok' } : { label: '预演', tone: 'muted' },
         metrics,
       });

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   getNextStepPrompts,
+  subscribeAgentOpen,
   subscribeAgentToggle,
 } from '../lib/agent-stage-prompts.js';
 import { streamAgent } from '../lib/api.js';
@@ -211,9 +212,24 @@ export function AgentDrawer({
     }
   };
 
+  const submitPromptRef = useRef(submitPrompt);
+  submitPromptRef.current = submitPrompt;
+
   // 订阅独立弹窗开关（来自左侧导航轨 Agent 按钮或命令面板）
   useEffect(() => {
     return subscribeAgentToggle(() => setOpen((v) => !v));
+  }, []);
+
+  // 订阅工作台上下文直连（如 3D 体块检查器一键带选中体块参数唤起 Agent）
+  useEffect(() => {
+    return subscribeAgentOpen(({ prompt, autoRun }) => {
+      setOpen(true);
+      if (autoRun) {
+        void submitPromptRef.current(prompt);
+      } else {
+        setQuestion(prompt);
+      }
+    });
   }, []);
 
   // ⌘J / Ctrl+J 切换弹窗，Esc 收起弹窗

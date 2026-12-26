@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { toggleAgentDrawer } from '../lib/agent-stage-prompts.js';
+import { openAgentDrawerWithPrompt, toggleAgentDrawer } from '../lib/agent-stage-prompts.js';
 import { AgentDrawer } from './AgentDrawer.js';
 
 const mocks = vi.hoisted(() => ({
@@ -92,5 +92,32 @@ describe('AgentDrawer 独立侧边弹窗', () => {
     });
     expect(screen.queryByLabelText('Agent 侧边弹窗')).not.toBeInTheDocument();
     expect(window.location.hash).toBe('#/p/1/cases');
+  });
+
+  it('响应 openAgentDrawerWithPrompt 原地展开并支持预填或自动触发执行', async () => {
+    mocks.streamAgent.mockResolvedValue(undefined);
+    renderDrawer(1, 'massing');
+
+    act(() => {
+      openAgentDrawerWithPrompt('调整体块「主展厅」（id=b1）：', { autoRun: false });
+    });
+    expect(screen.getByLabelText('Agent 侧边弹窗')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('调整体块「主展厅」（id=b1）：')).toBeInTheDocument();
+    expect(mocks.streamAgent).not.toHaveBeenCalled();
+
+    await act(async () => {
+      openAgentDrawerWithPrompt('核算体块「主展厅」（id=b1，总高 12m，北纬 32°）冬至日照影长', {
+        autoRun: true,
+      });
+    });
+    expect(mocks.streamAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 1,
+        stage: 'massing',
+        question: '核算体块「主展厅」（id=b1，总高 12m，北纬 32°）冬至日照影长',
+      }),
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
   });
 });

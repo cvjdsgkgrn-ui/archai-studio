@@ -521,12 +521,19 @@ export class AgentRunner {
 
     if (/日照|阴影|影长/.test(q)) {
       matched = true;
-      const hMatch = /(\d+(?:\.\d+)?)\s*(?:m|米)/.exec(q);
+      const hMatch = /(?:总高|高度|高)?\s*(\d+(?:\.\d+)?)\s*(?:m|米)/i.exec(q);
+      const latMatch = /(?:北纬|纬度)\s*(\d+(?:\.\d+)?)\s*°?/i.exec(q);
       const height = hMatch ? Number(hMatch[1]) : 18;
-      const sh = await invoke('compute_shadow', { height });
+      const latitude = latMatch ? Number(latMatch[1]) : undefined;
+      const sh = await invoke('compute_shadow', {
+        height,
+        ...(latitude !== undefined ? { latitude } : {}),
+      });
       if (sh?.ok) {
-        const d = sh.result as { height: number; shadowLength: number; altitude: number };
-        lines.push(`• 建筑高度 ${d.height} m：冬至正午太阳高度角 ${d.altitude}°，理论影长 ${d.shadowLength} m。`);
+        const d = sh.result as { height: number; latitude: number; shadowLength: number; altitude: number };
+        lines.push(
+          `• 北纬 ${d.latitude}°、建筑高度 ${d.height} m：冬至正午太阳高度角 ${d.altitude}°，理论影长 ${d.shadowLength} m。`,
+        );
       }
     }
 
@@ -566,7 +573,50 @@ export class AgentRunner {
       }
     }
 
-    if (/体块|体量|层数|建筑/.test(q)) {
+    const formRotMatch = /(?:旋转|转角)\s*(-?\d+(?:\.\d+)?)\s*°?/.exec(q);
+    const formRoofType = /双坡/.test(q)
+      ? 'gable'
+      : /单坡/.test(q)
+        ? 'shed'
+        : /四坡|歇山/.test(q)
+          ? 'hip'
+          : /平屋顶/.test(q)
+            ? 'flat'
+            : null;
+    const formRoofHMatch = /(?:坡高|屋顶高)\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const formSetbackMatch = /退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const formBaseElevMatch = /底标高\s*(-?\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const formIdMatch = /id\s*=\s*([a-zA-Z0-9_-]+)/i.exec(q);
+    const wantsFormEdit = Boolean(
+      formRotMatch || formRoofType || formRoofHMatch || formSetbackMatch || formBaseElevMatch,
+    );
+
+    if (wantsFormEdit) {
+      matched = true;
+      const formArgs: Record<string, unknown> = { projectId: pid };
+      if (formIdMatch?.[1]) formArgs.blockId = formIdMatch[1];
+      if (formRotMatch?.[1]) formArgs.rotDeg = Number(formRotMatch[1]);
+      if (formRoofType) formArgs.roofType = formRoofType;
+      if (formRoofHMatch?.[1]) formArgs.roofHeight = Number(formRoofHMatch[1]);
+      if (formSetbackMatch?.[1]) formArgs.setback = Number(formSetbackMatch[1]);
+      if (formBaseElevMatch?.[1]) formArgs.baseElev = Number(formBaseElevMatch[1]);
+      const fOut = await invoke('save_massing_form', formArgs);
+      if (fOut?.ok) {
+        const d = fOut.result as {
+          saved?: boolean;
+          error?: string;
+          updatedBlocks?: number;
+          totalFloorArea?: number;
+        };
+        if (d.saved) {
+          lines.push(
+            `• 已更新 ${d.updatedBlocks ?? 0} 个体块形态并落库，当前总建面 ${d.totalFloorArea ?? 0} ㎡。`,
+          );
+        } else if (d.error) {
+          lines.push(`• 体块形态调整未执行：${d.error}`);
+        }
+      }
+    } else if (/体块|体量|层数|建筑/.test(q)) {
       matched = true;
       const mOut = await invoke(wantsSave ? 'save_massing' : 'compute_massing', { projectId: pid });
       if (mOut?.ok) {

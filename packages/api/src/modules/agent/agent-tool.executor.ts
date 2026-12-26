@@ -336,6 +336,8 @@ export class AgentToolExecutor {
         const hasRoofHeight = args.roofHeight !== undefined && Number.isFinite(Number(args.roofHeight));
         const hasLayers = args.layers !== undefined && Number.isFinite(Number(args.layers));
         const hasFloorH = args.floorH !== undefined && Number.isFinite(Number(args.floorH));
+        const hasBaseElev = args.baseElev !== undefined && Number.isFinite(Number(args.baseElev));
+        const hasSetback = args.setback !== undefined && Number.isFinite(Number(args.setback));
 
         let matchedCount = 0;
         const nextBlocks = current.blocks.map((b) => {
@@ -367,12 +369,29 @@ export class AgentToolExecutor {
                   ),
                 }
               : b.roof;
+          const nextBaseElev = hasBaseElev
+            ? Math.max(-60, Math.min(60, Math.round(Number(args.baseElev) * 100) / 100))
+            : b.baseElev;
+          const nextInsets = hasSetback
+            ? (() => {
+                const s = Math.max(0, Math.min(15, Math.round(Number(args.setback) * 100) / 100));
+                if (s === 0) return [];
+                return Array.from({ length: nextLayers }, (_, idx) =>
+                  nextLayers > 1 && idx === 0
+                    ? { n: 0, s: 0, e: 0, w: 0 }
+                    : { n: s, s: s, e: s, w: s },
+                );
+              })()
+            : b.insets;
 
           return {
             ...b,
             layers: nextLayers,
             floorH: nextFloorH,
             heights: nextHeights,
+            baseElev: nextBaseElev,
+            ...(hasBaseElev ? { levelId: '' } : {}),
+            insets: nextInsets,
             ...(hasRot ? { rotDeg: Number(args.rotDeg) } : {}),
             ...(nextRoof ? { roof: nextRoof } : {}),
           };
@@ -396,8 +415,10 @@ export class AgentToolExecutor {
             label: b.label,
             layers: b.layers,
             mH: b.mH,
+            baseElev: b.baseElev,
             rotDeg: b.rotDeg ?? 0,
             roof: b.roof ?? { type: 'flat', height: 0 },
+            hasSetback: Array.isArray(b.insets) && b.insets.some((i) => i.n > 0 || i.s > 0 || i.e > 0 || i.w > 0),
           })),
         };
       }

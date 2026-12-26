@@ -201,4 +201,58 @@ describe('P5 Agent API', () => {
     expect(crossReply).not.toContain('补充设计条件.txt');
     expect(crossReply).not.toContain('300㎡ 公共观景平台');
   });
+
+  it('离线确定性路由支持指定纬度日照核算与体块形态直调（旋转/坡屋顶/退台）', async () => {
+    const pRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: '离线体块联动项目',
+      brief: '社区图书馆，阅览室 600㎡，门厅 180㎡',
+      site: '基地 50m×40m，南侧临街',
+      site_data: { width: 50, depth: 40 },
+    });
+    const projectId = (pRes.body as { id: number }).id;
+
+    // 先生成分区与体块
+    const zRes = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${projectId}/zonings`, {});
+    expect(zRes.status).toBe(201);
+    const mRes = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${projectId}/massings`, {});
+    expect(mRes.status).toBe(201);
+    const firstBlockId = ((mRes.body as { blocks: { id: string }[] }).blocks[0] ?? { id: 'b1' }).id;
+
+    // 1. 指定纬度与总高核算冬至日照
+    const solarRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId,
+      question: `核算体块（id=${firstBlockId}，总高 15m，北纬 36°）的冬至日照影长`,
+      allowOfflineTools: true,
+    });
+    expect(solarRes.status).toBe(201);
+    const solarBody = solarRes.body as {
+      reply: string;
+      steps: { tool: string; args: Record<string, unknown>; ok: boolean }[];
+    };
+    const shadowStep = solarBody.steps.find((s) => s.tool === 'compute_shadow');
+    expect(shadowStep?.ok).toBe(true);
+    expect(shadowStep?.args.latitude).toBe(36);
+    expect(shadowStep?.args.height).toBe(15);
+    expect(solarBody.reply).toContain('北纬 36°');
+
+    // 2. 指定 blockId 直接在离线路由调整体块旋转、双坡屋顶与退台
+    const formRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId,
+      question: `调整体块（id=${firstBlockId}）：旋转 15°，改为双坡屋顶 坡高 3m，退台 2m`,
+      allowOfflineTools: true,
+    });
+    expect(formRes.status).toBe(201);
+    const formBody = formRes.body as {
+      reply: string;
+      steps: { tool: string; args: Record<string, unknown>; ok: boolean }[];
+    };
+    const formStep = formBody.steps.find((s) => s.tool === 'save_massing_form');
+    expect(formStep?.ok).toBe(true);
+    expect(formStep?.args.blockId).toBe(firstBlockId);
+    expect(formStep?.args.rotDeg).toBe(15);
+    expect(formStep?.args.roofType).toBe('gable');
+    expect(formStep?.args.roofHeight).toBe(3);
+    expect(formStep?.args.setback).toBe(2);
+    expect(formBody.reply).toContain('已更新 1 个体块形态并落库');
+  });
 });

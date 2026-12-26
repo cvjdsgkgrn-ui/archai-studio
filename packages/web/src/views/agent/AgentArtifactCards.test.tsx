@@ -127,8 +127,17 @@ describe('AgentArtifactCards', () => {
         result: {
           saved: true,
           massingId: 8,
+          updatedBlocks: 1,
           totalFloorArea: 3600,
-          blocks: [{ id: 'b1', mH: 15 }],
+          blocks: [
+            {
+              id: 'b1',
+              mH: 15,
+              rotDeg: 15,
+              roof: { type: 'gable', height: 3 },
+              hasSetback: true,
+            },
+          ],
         },
       },
       {
@@ -160,6 +169,7 @@ describe('AgentArtifactCards', () => {
     render(<AgentArtifactCards steps={steps} canOpenStage onOpenStage={vi.fn()} />);
     expect(screen.getByText('50%')).toBeInTheDocument();
     expect(screen.getByText('3600 ㎡')).toBeInTheDocument();
+    expect(screen.getByText('坡屋顶×1 · 旋转×1 · 退台×1')).toBeInTheDocument();
     expect(screen.getByText('发现 3 处风险')).toBeInTheDocument();
     expect(screen.getByText('越界体块')).toBeInTheDocument();
     expect(screen.getAllByText('2 块')).toHaveLength(2);

@@ -130,7 +130,7 @@ describe('Agent 工具执行器', () => {
     }
   });
 
-  it('save_massing_form 修改旋转角与坡屋顶并落库', async () => {
+  it('save_massing_form 修改旋转角、坡屋顶、底标高与退台并落库', async () => {
     const massings = raw.prepare('SELECT id FROM massings ORDER BY id DESC LIMIT 1').get() as { id: number };
     const out = await exec.run('save_massing_form', {
       projectId,
@@ -138,16 +138,25 @@ describe('Agent 工具执行器', () => {
       rotDeg: 30,
       roofType: 'gable',
       roofHeight: 3.5,
+      baseElev: 0.6,
+      setback: 2,
     });
     expect(out.ok).toBe(true);
     const result = out.result as {
       saved: boolean;
       updatedBlocks: number;
-      blocks: { rotDeg: number; roof: { type: string; height: number } }[];
+      blocks: {
+        rotDeg: number;
+        baseElev: number;
+        hasSetback: boolean;
+        roof: { type: string; height: number };
+      }[];
     };
     expect(result.saved).toBe(true);
     expect(result.updatedBlocks).toBeGreaterThan(0);
     expect(result.blocks[0]?.rotDeg).toBe(30);
+    expect(result.blocks[0]?.baseElev).toBe(0.6);
+    expect(result.blocks[0]?.hasSetback).toBe(true);
     expect(result.blocks[0]?.roof).toEqual({ type: 'gable', height: 3.5 });
   });
 

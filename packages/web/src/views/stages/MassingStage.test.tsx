@@ -164,4 +164,34 @@ describe('MassingStage', () => {
     fireEvent.click(screen.getByRole('button', { name: '逐层退台表' }));
     expect(screen.getByTestId('massing-table-mock')).toBeInTheDocument();
   });
+
+  it('点击检查器内 Agent 协同按钮时携带选中体块上下文原地唤起弹窗', async () => {
+    const { subscribeAgentOpen } = await import('../../lib/agent-stage-prompts.js');
+    const spy = vi.fn();
+    const unsub = subscribeAgentOpen(spy);
+    try {
+      render(<MassingStage projectId={PROJECT_ID} />);
+
+      fireEvent.click(screen.getByRole('button', { name: '核算此体块日照' }));
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('id=b1'),
+        }),
+      );
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('总高 12m');
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('北纬 32°');
+
+      fireEvent.click(screen.getByRole('button', { name: '让 Agent 调形态' }));
+      expect(spy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          autoRun: false,
+          prompt: expect.stringContaining('主展厅'),
+        }),
+      );
+      expect(spy.mock.calls[1]?.[0]?.prompt).toContain('30×20m');
+    } finally {
+      unsub();
+    }
+  });
 });

@@ -148,7 +148,7 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
   {
     name: 'save_massing_form',
     description:
-      '修改已有体块的旋转角（rotDeg）、坡屋顶形态（flat/shed/gable/hip 及坡高）或层数/层高并写库。不传 blockId/blockLabel 时批量作用于全部体块。',
+      '修改已有体块的旋转角（rotDeg）、坡屋顶形态（flat/shed/gable/hip 及坡高）、层数/层高、底标高（baseElev）或退台（setback）并写库。不传 blockId/blockLabel 时批量作用于全部体块。',
     tier: 'write-data',
     parameters: {
       type: 'object',
@@ -162,6 +162,8 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
         roofHeight: { type: 'number', description: '坡屋顶高度（米，0.5 到 15）' },
         layers: { type: 'integer', description: '层数（1 到 40）' },
         floorH: { type: 'number', description: '层高（米，2.2 到 8）' },
+        baseElev: { type: 'number', description: '底标高（米，-60 到 60）' },
+        setback: { type: 'number', description: '统一退台收进量（米，0 到 15；多层时从二层起四边收进）' },
       },
       required: ['projectId'],
     },

@@ -17,7 +17,9 @@ import {
   useUploadAttachment,
   useZonings,
 } from '../../lib/queries.js';
+import { openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
 import {
+  blockTotalHeight,
   computeLiveMetrics,
   createNewBlock,
   duplicateBlock,
@@ -27,6 +29,7 @@ import {
   removePolygonVertex,
   type SnapStep,
 } from '../../lib/massing-edit.js';
+import { normalizeRoof, normalizeRotDeg, ROOF_TYPES } from '../../lib/massing-form.js';
 import type { ClipAxis, RenderStyle, SolarTerm } from '../../lib/massing-env.js';
 import { fileUrl } from '../../lib/api.js';
 import type { MassingEditMode, MassingViewerHandle } from '../../components/MassingViewer.js';
@@ -117,7 +120,11 @@ function MassingWorkbenchCard({
 
   const patchSelected = (patch: Partial<MassingBlock>) => {
     if (!selectedBlock) return;
-    const merged: MassingBlock = { ...selectedBlock, ...patch };
+    const merged: MassingBlock = {
+      ...selectedBlock,
+      ...patch,
+      ...(patch.baseElev !== undefined ? { levelId: '' } : {}),
+    };
     if (patch.layers !== undefined || patch.floorH !== undefined) {
       const nextLayers = Math.max(1, Math.min(40, Math.round(Number(merged.layers) || 1)));
       const nextFloorH = Math.max(2.2, Math.min(8, Number(merged.floorH) || 3.6));
@@ -461,12 +468,36 @@ function MassingWorkbenchCard({
             editMode={editMode}
             inspectorTab={inspectorTab}
             liveMetrics={liveMetrics}
+            dirty={dirty}
             onTabChange={setInspectorTab}
             onSelectBlock={setSelectedId}
             onPatchSelected={patchSelected}
             onDeleteVertex={deleteVertex}
             onCloneSelected={cloneSelected}
             onRemoveSelected={removeSelected}
+            onAskAgentSolar={
+              selectedBlock
+                ? () => {
+                    const totalH = blockTotalHeight(selectedBlock);
+                    openAgentDrawerWithPrompt(
+                      `核算体块「${selectedBlock.label}」（id=${selectedBlock.id}，总高 ${totalH}m，北纬 ${latitude}°）的冬至日照影长与南北向退距参考`,
+                      { autoRun: true },
+                    );
+                  }
+                : undefined
+            }
+            onAskAgentForm={
+              selectedBlock
+                ? () => {
+                    const roof = normalizeRoof(selectedBlock.roof);
+                    const rot = normalizeRotDeg(selectedBlock.rotDeg);
+                    openAgentDrawerWithPrompt(
+                      `调整体块「${selectedBlock.label}」（id=${selectedBlock.id}，当前 ${selectedBlock.mW}×${selectedBlock.mD}m、${selectedBlock.layers}层、层高 ${selectedBlock.floorH}m、旋转 ${rot}°、${ROOF_TYPES[roof.type]}）：`,
+                      { autoRun: false },
+                    );
+                  }
+                : undefined
+            }
             onExportModel={async (format) => {
               const handle = viewerRef.current;
               if (!handle) throw new Error('三维视口尚未加载完成，请稍后重试');
