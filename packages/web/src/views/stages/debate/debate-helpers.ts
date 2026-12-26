@@ -8,6 +8,8 @@ export const DEFAULT_ROLES: DebateRoleSpec[] = [
     dimension: '方案开放性',
     persona: '关注空间原型、剖面层次、形式张力与后续深化弹性',
     weight: 4,
+    color: 'terracotta',
+    avatar: 'arch',
   },
   {
     id: 'cost',
@@ -15,6 +17,8 @@ export const DEFAULT_ROLES: DebateRoleSpec[] = [
     dimension: '可行性与造价',
     persona: '关注结构跨度、柱网合理性、建安成本与施工工期风险',
     weight: 3,
+    color: 'cobalt',
+    avatar: 'grid',
   },
   {
     id: 'operator',
@@ -22,6 +26,8 @@ export const DEFAULT_ROLES: DebateRoleSpec[] = [
     dimension: '公共性与体验',
     persona: '关注人流动线、非预约市民友好度、复合业态坪效与运维边界',
     weight: 3,
+    color: 'forest',
+    avatar: 'compass',
   },
   {
     id: 'urban',
@@ -29,6 +35,8 @@ export const DEFAULT_ROLES: DebateRoleSpec[] = [
     dimension: '场地与文脉',
     persona: '关注红线退距、日照视线、保留构筑物衔接与周边街区肌理',
     weight: 4,
+    color: 'amber',
+    avatar: 'prism',
   },
 ];
 
@@ -40,6 +48,8 @@ export const EXTRA_ROLES: DebateRoleSpec[] = [
     dimension: '规范与安全',
     persona: '严查疏散距离、消防登高面、防火分区、无障碍与退线合规底线',
     weight: 4,
+    color: 'plum',
+    avatar: 'cube',
   },
   {
     id: 'client',
@@ -47,6 +57,8 @@ export const EXTRA_ROLES: DebateRoleSpec[] = [
     dimension: '投资与周期',
     persona: '关注核心卖点、分期投入产出、可租/可售占比与交付节点',
     weight: 3,
+    color: 'coral',
+    avatar: 'dome',
   },
   {
     id: 'green',
@@ -54,6 +66,8 @@ export const EXTRA_ROLES: DebateRoleSpec[] = [
     dimension: '绿色与能耗',
     persona: '关注被动式采光通风、遮阳表皮、材料碳排与全生命周期能耗',
     weight: 3,
+    color: 'teal',
+    avatar: 'spark',
   },
 ];
 

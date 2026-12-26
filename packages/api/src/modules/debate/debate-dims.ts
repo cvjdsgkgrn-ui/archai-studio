@@ -13,6 +13,8 @@ export interface DebateRoleSpec {
   dimension: string;
   persona: string;
   weight: number;
+  color?: string;
+  avatar?: string;
   custom?: boolean;
 }
 
@@ -24,6 +26,8 @@ export const DEFAULT_DEBATE_ROLES: readonly DebateRoleSpec[] = [
     dimension: '方案开放性',
     persona: '关注空间原型、剖面层次、形式张力与后续深化弹性',
     weight: 4,
+    color: 'terracotta',
+    avatar: 'arch',
   },
   {
     id: 'cost',
@@ -31,6 +35,8 @@ export const DEFAULT_DEBATE_ROLES: readonly DebateRoleSpec[] = [
     dimension: '可行性与造价',
     persona: '关注结构跨度、柱网合理性、建安成本与施工工期风险',
     weight: 3,
+    color: 'cobalt',
+    avatar: 'grid',
   },
   {
     id: 'operator',
@@ -38,6 +44,8 @@ export const DEFAULT_DEBATE_ROLES: readonly DebateRoleSpec[] = [
     dimension: '公共性与体验',
     persona: '关注人流动线、非预约市民友好度、复合业态坪效与运维边界',
     weight: 3,
+    color: 'forest',
+    avatar: 'compass',
   },
   {
     id: 'urban',
@@ -45,6 +53,8 @@ export const DEFAULT_DEBATE_ROLES: readonly DebateRoleSpec[] = [
     dimension: '场地与文脉',
     persona: '关注红线退距、日照视线、保留构筑物衔接与周边街区肌理',
     weight: 4,
+    color: 'amber',
+    avatar: 'prism',
   },
 ];
 

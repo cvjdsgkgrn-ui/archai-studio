@@ -183,6 +183,8 @@ export interface DebateRoleSpec {
   dimension: string;
   persona: string;
   weight: number;
+  color?: string;
+  avatar?: string;
   custom?: boolean;
 }
 

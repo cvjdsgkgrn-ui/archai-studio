@@ -19,12 +19,19 @@ import {
 } from '../../lib/queries.js';
 import type { Debate, DebateRoleSpec } from '../../lib/types.js';
 import {
+  BOT_AVATARS,
+  BOT_COLORS,
+  BotAvatar,
+  pickRandomBotName,
+  resolveRoleAppearance,
+} from './debate/BotAvatar.js';
+import {
   buildProjectDebateTopics,
   DEFAULT_ROLES,
   normalizeRoleWeight,
 } from './debate/debate-helpers.js';
 import { RoleRosterPanel } from './debate/RoleRosterPanel.js';
-import { DebateChatPanel, roleAvatarTone } from './debate/DebateChatPanel.js';
+import { DebateChatPanel } from './debate/DebateChatPanel.js';
 import { DecisionLockPanel } from './debate/DecisionLockPanel.js';
 
 const STANCE_LABEL: Record<string, string> = {
@@ -68,6 +75,10 @@ export function DebateStage({ projectId }: { projectId: number }) {
   const [composing, setComposing] = useState(false);
   const [roomTab, setRoomTab] = useState<RoomTab>('matrix');
   const [targetRoleId, setTargetRoleId] = useState('');
+  const [editingActiveRoleId, setEditingActiveRoleId] = useState<string | null>(null);
+  const [roleDraftName, setRoleDraftName] = useState('');
+  const [roleDraftColor, setRoleDraftColor] = useState('');
+  const [roleDraftAvatar, setRoleDraftAvatar] = useState('');
 
   // 新建辩论表单状态
   const [mode, setMode] = useState<'single' | 'ab'>('single');
@@ -107,6 +118,8 @@ export function DebateStage({ projectId }: { projectId: number }) {
         r.id === DEFAULT_ROLES[idx]?.id &&
         r.name === DEFAULT_ROLES[idx]?.name &&
         r.weight === DEFAULT_ROLES[idx]?.weight &&
+        r.color === DEFAULT_ROLES[idx]?.color &&
+        r.avatar === DEFAULT_ROLES[idx]?.avatar &&
         !r.custom,
     );
 
@@ -531,6 +544,8 @@ export function DebateStage({ projectId }: { projectId: number }) {
               <div className="grid items-stretch gap-3 sm:grid-cols-2">
                 {activeDebate.rounds.map((r, idx) => {
                   const w = normalizeRoleWeight(r.weight);
+                  const matchedRole = (activeDebate.roles ?? []).find((x) => x.id === r.roleId);
+                  const displayName = matchedRole?.name || r.roleName || r.dimension;
                   return (
                     <div
                       key={`${r.roleId ?? r.dimension}-${idx}`}
@@ -538,17 +553,17 @@ export function DebateStage({ projectId }: { projectId: number }) {
                     >
                       <div className="flex items-center justify-between gap-2 border-b border-line/80 px-3.5 py-2.5">
                         <div className="flex items-center gap-2">
-                          <span
-                            aria-hidden="true"
-                            className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border text-[10.5px] font-semibold ${roleAvatarTone(idx)}`}
-                          >
-                            {(r.roleName || r.dimension).slice(0, 1)}
-                          </span>
+                          <BotAvatar
+                            avatar={matchedRole?.avatar}
+                            color={matchedRole?.color}
+                            fallbackIndex={idx}
+                            size="sm"
+                          />
                           <div className="min-w-0">
                             <div className="truncate text-xs font-semibold text-ink">
-                              {r.roleName || r.dimension}
+                              {displayName}
                             </div>
-                            {r.roleName && r.roleName !== r.dimension ? (
+                            {displayName !== r.dimension ? (
                               <div className="text-[10px] text-faint">{r.dimension}</div>
                             ) : null}
                           </div>
@@ -621,52 +636,170 @@ export function DebateStage({ projectId }: { projectId: number }) {
     </div>
   );
 
-  // ── 右侧常驻检查器：参会评委席 + 设计决策单 ──
+  const openActiveRoleEditor = (role: DebateRoleSpec, idx: number) => {
+    const app = resolveRoleAppearance(role, idx);
+    setEditingActiveRoleId(role.id);
+    setRoleDraftName(role.name);
+    setRoleDraftColor(app.color.key);
+    setRoleDraftAvatar(app.avatar);
+  };
+
+  const saveActiveRoleEdit = (roleId: string) => {
+    if (!activeDebate) return;
+    const cleanName = roleDraftName.trim().slice(0, 24);
+    if (!cleanName) return;
+    const baseRoles = activeDebate.roles ?? DEFAULT_ROLES;
+    const nextRoles = baseRoles.map((role) =>
+      role.id === roleId
+        ? { ...role, name: cleanName, color: roleDraftColor, avatar: roleDraftAvatar }
+        : role,
+    );
+    updateDebate.mutate(
+      { id: activeDebate.id, patch: { roles: nextRoles } },
+      {
+        onSuccess: () => {
+          setEditingActiveRoleId(null);
+          notify({ tone: 'ok', title: `已更新评委「${cleanName}」` });
+        },
+      },
+    );
+  };
+
+  // ── 右侧常驻检查器：参会评委席（支持实时改名/随机名/换色/换头像）+ 设计决策单 ──
   const supportingInspector = activeDebate ? (
     <div className="grid gap-3">
       {/* 参会评委席速览 */}
       <div className="grid gap-2 rounded-xl border border-line bg-surface p-3.5 shadow-card">
         <div className="flex items-center justify-between">
           <span className="eyebrow">参会评委席（{activeDebate.rounds.length}）</span>
-          <span className="text-[10.5px] text-faint">点击即在群聊 @ 追问</span>
+          <span className="text-[10.5px] text-faint">点名字 @ 追问 · 可改名换色</span>
         </div>
         <div className="grid gap-1.5">
           {activeDebate.rounds.map((r, idx) => {
             const w = normalizeRoleWeight(r.weight);
             const rid = r.roleId ?? '';
+            const matchedRole = (activeDebate.roles ?? []).find((x) => x.id === rid);
+            const displayName = matchedRole?.name || r.roleName || r.dimension;
+            const isEditing = Boolean(matchedRole && editingActiveRoleId === matchedRole.id);
             return (
-              <button
+              <div
                 key={`${rid || r.dimension}-${idx}`}
-                type="button"
-                onClick={() => {
-                  setRoomTab('group');
-                  setTargetRoleId(rid);
-                }}
-                className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-2/40 px-2.5 py-1.5 text-left transition-colors hover:border-accent/40 hover:bg-surface"
+                className="grid gap-1.5 rounded-lg border border-line bg-surface-2/40 px-2.5 py-1.5 transition-colors hover:border-accent/40 hover:bg-surface"
               >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border text-[10px] font-semibold ${roleAvatarTone(idx)}`}
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoomTab('group');
+                      setTargetRoleId(rid);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   >
-                    {(r.roleName || r.dimension).slice(0, 1)}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-medium text-ink">
-                      {r.roleName || r.dimension}
+                    <BotAvatar
+                      avatar={matchedRole?.avatar}
+                      color={matchedRole?.color}
+                      fallbackIndex={idx}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-ink">{displayName}</div>
+                      <div className="truncate text-[10px] text-faint">{r.dimension}</div>
                     </div>
-                    <div className="truncate text-[10px] text-faint">{r.dimension}</div>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STANCE_BADGE[r.stance] ?? 'bg-surface-2 text-muted'}`}
+                    >
+                      {STANCE_LABEL[r.stance] ?? r.stance}
+                    </span>
+                    <span className="num text-[10px] text-muted">{w.score}/5</span>
+                    {matchedRole ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isEditing
+                            ? setEditingActiveRoleId(null)
+                            : openActiveRoleEditor(matchedRole, idx)
+                        }
+                        className="text-[10px] text-muted hover:text-accent"
+                      >
+                        {isEditing ? '收起' : '改名'}
+                      </button>
+                    ) : null}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STANCE_BADGE[r.stance] ?? 'bg-surface-2 text-muted'}`}
-                  >
-                    {STANCE_LABEL[r.stance] ?? r.stance}
-                  </span>
-                  <span className="num text-[10px] text-muted">{w.score}/5</span>
-                </div>
-              </button>
+
+                {isEditing && matchedRole ? (
+                  <div className="grid gap-2 border-t border-line/80 pt-2">
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        aria-label={`重命名${displayName}`}
+                        value={roleDraftName}
+                        onChange={(e) => setRoleDraftName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveActiveRoleEdit(matchedRole.id);
+                        }}
+                        maxLength={24}
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          setRoleDraftName(
+                            pickRandomBotName((activeDebate.roles ?? []).map((x) => x.name)),
+                          )
+                        }
+                      >
+                        随机
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {BOT_COLORS.map((c) => (
+                        <button
+                          key={c.key}
+                          type="button"
+                          title={c.label}
+                          aria-label={`选择颜色 ${c.label}`}
+                          onClick={() => setRoleDraftColor(c.key)}
+                          className={`h-3.5 w-3.5 rounded-full ${c.dotClass} ${
+                            roleDraftColor === c.key
+                              ? 'scale-110 ring-2 ring-ink/60 ring-offset-1 ring-offset-surface'
+                              : 'opacity-70 hover:opacity-100'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {BOT_AVATARS.map((av) => (
+                          <button
+                            key={av.key}
+                            type="button"
+                            title={av.label}
+                            aria-label={`选择头像 ${av.label}`}
+                            onClick={() => setRoleDraftAvatar(av.key)}
+                            className={`rounded-full p-0.5 ${
+                              roleDraftAvatar === av.key
+                                ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface'
+                                : 'opacity-65 hover:opacity-100'
+                            }`}
+                          >
+                            <BotAvatar avatar={av.key} color={roleDraftColor} size="xs" />
+                          </button>
+                        ))}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => saveActiveRoleEdit(matchedRole.id)}
+                        disabled={!roleDraftName.trim() || updateDebate.isPending}
+                      >
+                        保存
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             );
           })}
         </div>

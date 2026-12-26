@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '../../../components/Button.js';
 import { Input } from '../../../components/Field.js';
 import type { Debate, DebateChatMessage, DebateRoleSpec } from '../../../lib/types.js';
+import { BotAvatar, resolveRoleAppearance } from './BotAvatar.js';
 
 interface DebateChatPanelProps {
   debate: Debate;
@@ -28,20 +29,9 @@ const STANCE_TEXT: Record<string, string> = {
   neutral: '中立',
 };
 
-const AVATAR_TONES = [
-  'bg-accent-soft text-accent-strong border-accent/30',
-  'bg-success-soft text-success border-success/30',
-  'bg-warning-soft text-warning border-warning/30',
-  'bg-surface-2 text-ink border-line-strong',
-];
-
-export function roleAvatarTone(index: number): string {
-  return AVATAR_TONES[Math.abs(index) % AVATAR_TONES.length]!;
-}
-
 /**
  * 评审室对话主区：
- * - channel === 'group'：多角色群聊，带角色头像徽章、立场标签与 @指定角色 切换；
+ * - channel === 'group'：多角色群聊，带通用机器人头像、专属色标、立场标签与 @指定角色 切换；
  * - channel === 'private'：强制锁定「通用型中立总控顾问」人设，独立静谧视觉区分，避免方案偏颇。
  */
 export function DebateChatPanel({
@@ -55,7 +45,7 @@ export function DebateChatPanel({
   const [draft, setDraft] = useState('');
 
   const roles: DebateRoleSpec[] = debate.roles ?? [];
-  const roleIndexMap = new Map(roles.map((r, i) => [r.id, i]));
+  const roleById = new Map(roles.map((r, i) => [r.id, { role: r, idx: i }]));
   const visibleMessages: DebateChatMessage[] =
     channel === 'group' ? (debate.groupMessages ?? []) : (debate.privateMessages ?? []);
 
@@ -77,10 +67,8 @@ export function DebateChatPanel({
       {/* 顶部语境栏 */}
       {channel === 'private' ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2/60 px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <span className="grid h-6 w-6 place-items-center rounded-full bg-ink text-[11px] font-bold text-surface">
-              总
-            </span>
+          <div className="flex items-center gap-2.5">
+            <BotAvatar variant="generalist" size="md" />
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-ink">通用总控顾问</span>
@@ -108,20 +96,24 @@ export function DebateChatPanel({
           >
             全体评委（{roles.length}）
           </button>
-          {roles.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => onSelectTargetRole(r.id)}
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
-                targetRoleId === r.id
-                  ? 'border-accent bg-accent-soft font-medium text-accent-strong'
-                  : 'border-line bg-surface text-muted hover:text-ink'
-              }`}
-            >
-              @{r.name}
-            </button>
-          ))}
+          {roles.map((r, idx) => {
+            const appearance = resolveRoleAppearance(r, idx);
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => onSelectTargetRole(r.id)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
+                  targetRoleId === r.id
+                    ? 'border-accent bg-accent-soft font-medium text-accent-strong'
+                    : 'border-line bg-surface text-muted hover:text-ink'
+                }`}
+              >
+                <span className={`h-2 w-2 rounded-full ${appearance.color.dotClass}`} />
+                @{r.name}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -129,9 +121,12 @@ export function DebateChatPanel({
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" style={{ maxHeight: 500 }}>
         {visibleMessages.length === 0 ? (
           <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 text-center">
-            <span className="grid h-10 w-10 place-items-center rounded-2xl border border-line bg-surface-2 text-sm font-semibold text-muted">
-              {channel === 'private' ? '总' : '群'}
-            </span>
+            <BotAvatar
+              variant={channel === 'private' ? 'generalist' : 'role'}
+              avatar="bot"
+              color="slate"
+              size="md"
+            />
             <p className="max-w-sm text-xs leading-relaxed text-muted">
               {channel === 'private'
                 ? '向中立通用总控顾问私聊提问，例如：“综合造价、红线与公共性，帮我梳理当前方案最稳妥的折中路径。”'
@@ -141,25 +136,26 @@ export function DebateChatPanel({
         ) : (
           visibleMessages.map((m) => {
             const isUser = m.sender === 'user';
-            const idx = m.roleId ? (roleIndexMap.get(m.roleId) ?? 0) : 0;
-            const initial = (m.roleName || '评').slice(0, 1);
+            const matched = m.roleId ? roleById.get(m.roleId) : undefined;
+            const appearance = matched ? resolveRoleAppearance(matched.role, matched.idx) : null;
+            const displayName = matched ? matched.role.name : m.roleName;
             return (
               <div
                 key={m.id}
                 className={`flex items-start gap-2.5 ${isUser ? 'flex-row-reverse' : ''}`}
               >
-                <span
-                  aria-hidden="true"
-                  className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[11px] font-semibold ${
-                    isUser
-                      ? 'border-accent bg-accent text-surface'
-                      : m.sender === 'generalist'
-                        ? 'border-ink bg-ink text-surface'
-                        : roleAvatarTone(idx)
-                  }`}
-                >
-                  {isUser ? '我' : m.sender === 'generalist' ? '总' : initial}
-                </span>
+                {isUser ? (
+                  <BotAvatar variant="user" size="md" />
+                ) : m.sender === 'generalist' ? (
+                  <BotAvatar variant="generalist" size="md" />
+                ) : (
+                  <BotAvatar
+                    avatar={matched?.role.avatar}
+                    color={matched?.role.color}
+                    fallbackIndex={matched?.idx ?? 0}
+                    size="md"
+                  />
+                )}
 
                 <div
                   className={`max-w-[82%] rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed ${
@@ -167,11 +163,14 @@ export function DebateChatPanel({
                       ? 'rounded-tr-sm border-accent/30 bg-accent-soft/50 text-ink'
                       : m.sender === 'generalist'
                         ? 'rounded-tl-sm border-line-strong bg-surface-2/60 text-ink'
-                        : 'rounded-tl-sm border-line bg-surface-2/35 text-ink'
+                        : `rounded-tl-sm bg-surface-2/35 text-ink ${appearance ? appearance.color.ringClass : 'border-line'}`
                   }`}
                 >
                   <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                    <span className="font-semibold text-ink">{m.roleName}</span>
+                    {appearance ? (
+                      <span className={`h-2 w-2 rounded-full ${appearance.color.dotClass}`} />
+                    ) : null}
+                    <span className="font-semibold text-ink">{displayName}</span>
                     {!isUser && m.sender === 'role' && m.stance ? (
                       <span
                         className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium ${STANCE_CHIP[m.stance] ?? 'bg-surface-2 text-muted'}`}

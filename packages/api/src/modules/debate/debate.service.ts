@@ -99,6 +99,14 @@ function sanitizeStringList(value: unknown, maxItems = 12, maxLen = 160): string
     .slice(0, maxItems);
 }
 
+const FALLBACK_COLORS = ['terracotta', 'cobalt', 'forest', 'amber', 'plum', 'teal', 'coral', 'slate'] as const;
+const FALLBACK_AVATARS = ['arch', 'grid', 'compass', 'prism', 'bot', 'dome', 'cube', 'spark'] as const;
+
+function sanitizeToken(value: unknown, fallback: string): string {
+  const s = String(value ?? '').trim().toLowerCase();
+  return /^[a-z0-9_-]{1,24}$/.test(s) ? s : fallback;
+}
+
 function sanitizeRoles(raw: unknown): DebateRoleSpec[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     return DEFAULT_DEBATE_ROLES.map((r) => ({ ...r }));
@@ -115,12 +123,16 @@ function sanitizeRoles(raw: unknown): DebateRoleSpec[] {
     const rawId = String(obj.id ?? '').trim().slice(0, 40) || `role-${i + 1}`;
     const id = seen.has(rawId) ? `${rawId}-${i + 1}` : rawId;
     seen.add(id);
+    const defaultColor = FALLBACK_COLORS[out.length % FALLBACK_COLORS.length]!;
+    const defaultAvatar = FALLBACK_AVATARS[out.length % FALLBACK_AVATARS.length]!;
     out.push({
       id,
       name,
       dimension,
       persona: String(obj.persona ?? `从「${dimension}」视角审视方案利弊与风险`).trim().slice(0, 200),
       weight: clamp(Math.round(Number(obj.weight) || 3), 1, 5),
+      color: sanitizeToken(obj.color, defaultColor),
+      avatar: sanitizeToken(obj.avatar, defaultAvatar),
       custom: Boolean(obj.custom),
     });
   }
@@ -646,6 +658,7 @@ export class DebateService {
         : debate.resolution;
 
     const nextRoles = input.roles !== undefined ? sanitizeRoles(input.roles) : debate.roles;
+    const roleById = new Map(nextRoles.map((r) => [r.id, r]));
 
     let nextRounds = debate.rounds;
     if (Array.isArray(input.rounds)) {
@@ -665,7 +678,21 @@ export class DebateService {
           };
         })
         .filter((r) => r.dimension.length > 0);
+    } else if (input.roles !== undefined) {
+      nextRounds = debate.rounds.map((r) => {
+        const matched = r.roleId ? roleById.get(r.roleId) : undefined;
+        return matched ? { ...r, roleName: matched.name, weight: matched.weight } : r;
+      });
     }
+
+    const nextGroupMessages =
+      input.roles !== undefined
+        ? debate.groupMessages.map((m) => {
+            if (m.sender !== 'role' || !m.roleId) return m;
+            const matched = roleById.get(m.roleId);
+            return matched ? { ...m, roleName: matched.name } : m;
+          })
+        : debate.groupMessages;
 
     let nextDecision = debate.decision ?? defaultDecisionFromDebate(debate.direction, nextResolution, debate.mode);
     if (input.decision && typeof input.decision === 'object') {
@@ -686,6 +713,7 @@ export class DebateService {
       resolution: nextResolution,
       roles: nextRoles,
       rounds: nextRounds,
+      groupMessages: nextGroupMessages,
       decision: nextDecision,
     };
 
