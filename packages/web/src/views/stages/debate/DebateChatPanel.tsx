@@ -5,6 +5,9 @@ import type { Debate, DebateChatMessage, DebateRoleSpec } from '../../../lib/typ
 
 interface DebateChatPanelProps {
   debate: Debate;
+  channel: 'group' | 'private';
+  targetRoleId: string;
+  onSelectTargetRole: (roleId: string) => void;
   sending: boolean;
   onSend: (input: {
     channel: 'group' | 'private';
@@ -25,20 +28,36 @@ const STANCE_TEXT: Record<string, string> = {
   neutral: '中立',
 };
 
+const AVATAR_TONES = [
+  'bg-accent-soft text-accent-strong border-accent/30',
+  'bg-success-soft text-success border-success/30',
+  'bg-warning-soft text-warning border-warning/30',
+  'bg-surface-2 text-ink border-line-strong',
+];
+
+export function roleAvatarTone(index: number): string {
+  return AVATAR_TONES[Math.abs(index) % AVATAR_TONES.length]!;
+}
+
 /**
- * 辩论对话区：支持「多角色群聊」与「通用顾问私聊」自由切换。
- * - 群聊：全部评委（或 @指定评委）按各自专业立场交锋回应；
- * - 私聊：严格锁定「通用型中立总控人设」，防止单一角色观点造成方案偏颇。
+ * 评审室对话主区：
+ * - channel === 'group'：多角色群聊，带角色头像徽章、立场标签与 @指定角色 切换；
+ * - channel === 'private'：强制锁定「通用型中立总控顾问」人设，独立静谧视觉区分，避免方案偏颇。
  */
-export function DebateChatPanel({ debate, sending, onSend }: DebateChatPanelProps) {
-  const [channel, setChannel] = useState<'group' | 'private'>('group');
-  const [targetRoleId, setTargetRoleId] = useState<string>('');
+export function DebateChatPanel({
+  debate,
+  channel,
+  targetRoleId,
+  onSelectTargetRole,
+  sending,
+  onSend,
+}: DebateChatPanelProps) {
   const [draft, setDraft] = useState('');
 
   const roles: DebateRoleSpec[] = debate.roles ?? [];
-  const groupMessages: DebateChatMessage[] = debate.groupMessages ?? [];
-  const privateMessages: DebateChatMessage[] = debate.privateMessages ?? [];
-  const visibleMessages = channel === 'group' ? groupMessages : privateMessages;
+  const roleIndexMap = new Map(roles.map((r, i) => [r.id, i]));
+  const visibleMessages: DebateChatMessage[] =
+    channel === 'group' ? (debate.groupMessages ?? []) : (debate.privateMessages ?? []);
 
   const submit = () => {
     const clean = draft.trim();
@@ -51,102 +70,107 @@ export function DebateChatPanel({ debate, sending, onSend }: DebateChatPanelProp
     setDraft('');
   };
 
-  return (
-    <div className="grid gap-3 rounded-xl border border-line bg-surface-2/35 p-3.5">
-      {/* 模式切换栏：群聊 vs 私聊（通用中立人设） */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-        <div className="inline-flex rounded-lg border border-line bg-surface p-0.5">
-          <button
-            type="button"
-            onClick={() => setChannel('group')}
-            className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-              channel === 'group'
-                ? 'bg-accent text-surface shadow-xs'
-                : 'text-muted hover:text-ink'
-            }`}
-          >
-            多角色辩论群聊（{groupMessages.length}）
-          </button>
-          <button
-            type="button"
-            onClick={() => setChannel('private')}
-            className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-              channel === 'private'
-                ? 'bg-ink text-surface shadow-xs'
-                : 'text-muted hover:text-ink'
-            }`}
-          >
-            通用顾问私聊（{privateMessages.length}）
-          </button>
-        </div>
+  const targetRoleName = roles.find((r) => r.id === targetRoleId)?.name;
 
-        {channel === 'private' ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-2.5 py-0.5 text-[10.5px] font-medium text-accent-strong">
-            通用总控人设 · 中立防偏颇
-          </span>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[10.5px] text-faint">提问对象：</span>
+  return (
+    <div className="flex min-h-[420px] flex-col rounded-xl border border-line bg-surface">
+      {/* 顶部语境栏 */}
+      {channel === 'private' ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2/60 px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <span className="grid h-6 w-6 place-items-center rounded-full bg-ink text-[11px] font-bold text-surface">
+              总
+            </span>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-ink">通用总控顾问</span>
+                <span className="rounded-full border border-accent/40 bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent-strong">
+                  通用总控人设 · 中立防偏颇
+                </span>
+              </div>
+              <p className="text-[11px] text-muted">
+                私聊锁定中立总控视角，不可切换为单一偏颇角色，适合冷静权衡取舍与定稿前复核。
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface-2/40 px-4 py-2">
+          <span className="text-[11px] font-medium text-muted">发言对象：</span>
+          <button
+            type="button"
+            onClick={() => onSelectTargetRole('')}
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
+              targetRoleId === ''
+                ? 'border-accent bg-accent text-surface font-medium'
+                : 'border-line bg-surface text-muted hover:text-ink'
+            }`}
+          >
+            全体评委（{roles.length}）
+          </button>
+          {roles.map((r) => (
             <button
+              key={r.id}
               type="button"
-              onClick={() => setTargetRoleId('')}
-              className={`rounded-full border px-2 py-0.5 text-[10.5px] transition-colors ${
-                targetRoleId === ''
+              onClick={() => onSelectTargetRole(r.id)}
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
+                targetRoleId === r.id
                   ? 'border-accent bg-accent-soft font-medium text-accent-strong'
                   : 'border-line bg-surface text-muted hover:text-ink'
               }`}
             >
-              全体评委
+              @{r.name}
             </button>
-            {roles.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setTargetRoleId(r.id)}
-                className={`rounded-full border px-2 py-0.5 text-[10.5px] transition-colors ${
-                  targetRoleId === r.id
-                    ? 'border-accent bg-accent-soft font-medium text-accent-strong'
-                    : 'border-line bg-surface text-muted hover:text-ink'
-                }`}
-              >
-                @{r.name}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 私聊锁定中立通用人设提示 */}
-      {channel === 'private' ? (
-        <div className="rounded-lg border border-line bg-surface px-3 py-2 text-[11.5px] leading-relaxed text-muted">
-          私聊模式强制使用 <strong className="text-ink">中立通用型建筑总控顾问</strong>，不可指定单一偏颇角色，避免因局部视角（如唯造价或唯形式）带偏整体方案；适合梳理取舍逻辑与定稿前复核。
+          ))}
         </div>
-      ) : null}
+      )}
 
-      {/* 消息流 */}
-      <div className="grid max-h-80 gap-2 overflow-y-auto pr-1">
+      {/* 舒适高度的滚动消息流 */}
+      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" style={{ maxHeight: 500 }}>
         {visibleMessages.length === 0 ? (
-          <p className="py-6 text-center text-xs text-faint">
-            {channel === 'private'
-              ? '向通用总控顾问私聊提问，例如：“综合造价与公共性，A/B 两个方向怎么折中更稳妥？”'
-              : '在群里插话反驳或补充前提条件，各位评委会按各自专业人设回应。'}
-          </p>
+          <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 text-center">
+            <span className="grid h-10 w-10 place-items-center rounded-2xl border border-line bg-surface-2 text-sm font-semibold text-muted">
+              {channel === 'private' ? '总' : '群'}
+            </span>
+            <p className="max-w-sm text-xs leading-relaxed text-muted">
+              {channel === 'private'
+                ? '向中立通用总控顾问私聊提问，例如：“综合造价、红线与公共性，帮我梳理当前方案最稳妥的折中路径。”'
+                : '直接在群里补充新条件或反驳某位评委，点击上方 @角色 可定向追问。'}
+            </p>
+          </div>
         ) : (
           visibleMessages.map((m) => {
             const isUser = m.sender === 'user';
+            const idx = m.roleId ? (roleIndexMap.get(m.roleId) ?? 0) : 0;
+            const initial = (m.roleName || '评').slice(0, 1);
             return (
               <div
                 key={m.id}
-                className={`flex flex-col gap-1 rounded-xl border px-3 py-2 text-xs leading-relaxed ${
-                  isUser
-                    ? 'ml-8 border-accent/30 bg-accent-soft/45 text-ink'
-                    : m.sender === 'generalist'
-                      ? 'mr-6 border-line-strong bg-surface text-ink'
-                      : 'mr-6 border-line bg-surface text-ink'
-                }`}
+                className={`flex items-start gap-2.5 ${isUser ? 'flex-row-reverse' : ''}`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[11px] font-semibold ${
+                    isUser
+                      ? 'border-accent bg-accent text-surface'
+                      : m.sender === 'generalist'
+                        ? 'border-ink bg-ink text-surface'
+                        : roleAvatarTone(idx)
+                  }`}
+                >
+                  {isUser ? '我' : m.sender === 'generalist' ? '总' : initial}
+                </span>
+
+                <div
+                  className={`max-w-[82%] rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                    isUser
+                      ? 'rounded-tr-sm border-accent/30 bg-accent-soft/50 text-ink'
+                      : m.sender === 'generalist'
+                        ? 'rounded-tl-sm border-line-strong bg-surface-2/60 text-ink'
+                        : 'rounded-tl-sm border-line bg-surface-2/35 text-ink'
+                  }`}
+                >
+                  <div className="mb-1 flex flex-wrap items-center gap-1.5">
                     <span className="font-semibold text-ink">{m.roleName}</span>
                     {!isUser && m.sender === 'role' && m.stance ? (
                       <span
@@ -156,7 +180,7 @@ export function DebateChatPanel({ debate, sending, onSend }: DebateChatPanelProp
                       </span>
                     ) : null}
                     {m.sender === 'generalist' ? (
-                      <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[9.5px] text-muted">
+                      <span className="rounded bg-surface px-1.5 py-0.5 text-[9.5px] text-muted">
                         中立总控
                       </span>
                     ) : null}
@@ -165,20 +189,25 @@ export function DebateChatPanel({ debate, sending, onSend }: DebateChatPanelProp
                         离线示例
                       </span>
                     ) : null}
+                    <span className="num ml-auto text-[10px] text-faint">
+                      {m.createdAt
+                        ? new Date(m.createdAt).toLocaleTimeString('zh-CN', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : ''}
+                    </span>
                   </div>
-                  <span className="num text-[10px] text-faint">
-                    {m.createdAt ? new Date(m.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : ''}
-                  </span>
+                  <p className="whitespace-pre-wrap text-ink/90">{m.content}</p>
                 </div>
-                <p className="whitespace-pre-wrap text-ink/90">{m.content}</p>
               </div>
             );
           })
         )}
       </div>
 
-      {/* 输入区 */}
-      <div className="flex gap-2">
+      {/* 底部输入栏 */}
+      <div className="flex items-center gap-2 border-t border-line bg-surface-2/35 px-3.5 py-2.5">
         <Input
           aria-label={channel === 'private' ? '向通用顾问私聊提问' : '在辩论群聊中发言'}
           value={draft}
@@ -188,10 +217,10 @@ export function DebateChatPanel({ debate, sending, onSend }: DebateChatPanelProp
           }}
           placeholder={
             channel === 'private'
-              ? '私聊通用总控顾问：帮我客观权衡当前方案的取舍与底线…'
-              : targetRoleId
-                ? `向 @${roles.find((r) => r.id === targetRoleId)?.name ?? '评委'} 追问或补充前提条件…`
-                : '向全体评委反驳或补充条件，如：原厂房柱网保留，造价风险可控，请重估…'
+              ? '私聊通用总控顾问：客观权衡取舍、核对红线与造价底线…'
+              : targetRoleName
+                ? `向 @${targetRoleName} 追问或反驳…`
+                : '在群里补充前提条件或反驳评委，如：原厂房柱网保留，造价风险可控…'
           }
           maxLength={600}
         />

@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Pane, SinglePaneLayout } from '../../components/AdaptiveLayout.js';
+import { Pane, SupportingPaneLayout } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
-import { Empty } from '../../components/Card.js';
 import { Callout } from '../../components/Callout.js';
 import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
@@ -18,19 +17,19 @@ import {
   useSite,
   useUpdateDebate,
 } from '../../lib/queries.js';
-import type { DebateRoleSpec } from '../../lib/types.js';
+import type { Debate, DebateRoleSpec } from '../../lib/types.js';
 import {
   buildProjectDebateTopics,
   DEFAULT_ROLES,
   normalizeRoleWeight,
 } from './debate/debate-helpers.js';
 import { RoleRosterPanel } from './debate/RoleRosterPanel.js';
-import { DebateChatPanel } from './debate/DebateChatPanel.js';
+import { DebateChatPanel, roleAvatarTone } from './debate/DebateChatPanel.js';
 import { DecisionLockPanel } from './debate/DecisionLockPanel.js';
 
 const STANCE_LABEL: Record<string, string> = {
-  support: '倾向支持',
-  oppose: '倾向反对',
+  support: '支持',
+  oppose: '反对',
   neutral: '中立',
 };
 
@@ -46,12 +45,13 @@ const STANCE_BADGE: Record<string, string> = {
   neutral: 'bg-surface-2 text-muted',
 };
 
+type RoomTab = 'group' | 'private' | 'matrix';
+
 /**
- * 阶段 04 · 多角色辩论与决策工作台：
- * - 承接阶段 1-3（场地/任务书/案例库）自动合成议题并可勾选参考案例
- * - 支持单方向深挖 / A·B 双方案对决
- * - 支持自定义评审角色、多角色辩论群聊与强制「通用中立人设」的顾问私聊
- * - 支持人工裁决并锁定「设计决策单」，一键同步至阶段 5 平面分区与阶段 2 待办
+ * 阶段 04 · 建筑方案评审室（三区工作台布局）：
+ * - 左侧议题栏：快速切换历史辩论与「+ 新建辩论」
+ * - 中央主舞台：在「多角色群聊 / 通用顾问私聊（中立）/ 评审矩阵」或「新建辩论画布」间无缝切换
+ * - 右侧检查器：常驻参会评委席（点选即 @ 提问）+ 设计决策单（边聊边拍板，一键同步阶段 5 分区）
  */
 export function DebateStage({ projectId }: { projectId: number }) {
   const { notify } = useWorkspaceUi();
@@ -64,21 +64,36 @@ export function DebateStage({ projectId }: { projectId: number }) {
   const updateDebate = useUpdateDebate(projectId);
   const remove = useDeleteDebate(projectId);
 
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [composing, setComposing] = useState(false);
+  const [roomTab, setRoomTab] = useState<RoomTab>('matrix');
+  const [targetRoleId, setTargetRoleId] = useState('');
+
+  // 新建辩论表单状态
   const [mode, setMode] = useState<'single' | 'ab'>('single');
   const [direction, setDirection] = useState('');
   const [optionA, setOptionA] = useState('');
   const [optionB, setOptionB] = useState('');
   const [roles, setRoles] = useState<DebateRoleSpec[]>(() => DEFAULT_ROLES.map((r) => ({ ...r })));
-  const [showRoles, setShowRoles] = useState(false);
   const [selectedCaseIds, setSelectedCaseIds] = useState<number[]>([]);
-  const [activeTabs, setActiveTabs] = useState<Record<number, 'matrix' | 'chat'>>({});
   const { askConfirm, dialog } = useConfirmDialog();
 
   const casesList = casesQuery.data ?? [];
+  const debateList = debates.data ?? [];
   const suggestedTopics = useMemo(
     () => buildProjectDebateTopics(project.data, site.data, casesList),
     [project.data, site.data, casesList],
   );
+
+  // 当前激活的辩论：未在新建模式时自动选中用户点击项或最新一条
+  const activeDebate: Debate | null = useMemo(() => {
+    if (composing || debateList.length === 0) return null;
+    if (selectedId !== null) {
+      const found = debateList.find((d) => d.id === selectedId);
+      if (found) return found;
+    }
+    return debateList[0] ?? null;
+  }, [composing, debateList, selectedId]);
 
   const siteData = (project.data?.site_data ?? {}) as Record<string, unknown>;
   const lockedDecisionCount = Array.isArray(siteData.debateDecisions)
@@ -121,11 +136,14 @@ export function DebateStage({ projectId }: { projectId: number }) {
     if (!isDefaultRoles) payload.roles = roles;
 
     create.mutate(payload, {
-      onSuccess: () => {
+      onSuccess: (created) => {
         setDirection('');
         setOptionA('');
         setOptionB('');
-        notify({ tone: 'ok', title: mode === 'ab' ? '已生成 A/B 方案多角色辩论' : '已生成多维辩论' });
+        setComposing(false);
+        if (created?.id) setSelectedId(created.id);
+        setRoomTab('group');
+        notify({ tone: 'ok', title: mode === 'ab' ? '已发起 A/B 多角色辩论' : '已发起多角色辩论' });
       },
     });
   };
@@ -137,435 +155,607 @@ export function DebateStage({ projectId }: { projectId: number }) {
     );
   };
 
-  return (
-    <SinglePaneLayout>
-      <Pane
-        role="toolbar"
-        eyebrow="阶段 04 · 多角色辩论与决策"
-        title="发起辩论"
-        note="承接前序场地、任务书与案例，支持单方向深挖或 A/B 方案对决，可在多角色群聊与中立通用私聊间自由切换"
-        actions={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              size="sm"
-              variant={showRoles ? 'primary' : 'secondary'}
-              onClick={() => setShowRoles((v) => !v)}
-            >
-              评委与自定义角色（{roles.length}）
-            </Button>
-            <Button size="sm" variant="secondary" onClick={askAgentTopics}>
-              让 Agent 提炼分歧
-            </Button>
-          </div>
-        }
-        bodyClassName="grid gap-3 p-4"
-      >
-        {/* 前序承接摘要条 */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-surface-2/50 px-3 py-1.5 text-[11px] text-muted">
-          <span className="eyebrow">前序承接</span>
-          <span>
-            场地 <strong className="num font-medium text-ink">{site.data?.area ? `${Math.round(site.data.area)}㎡` : '未绘红线'}</strong>
-          </span>
-          <span>
-            参考案例 <strong className="num font-medium text-ink">{casesList.length}</strong> 个
-          </span>
-          <span>
-            已锁决策单 <strong className="num font-medium text-ink">{lockedDecisionCount}</strong> 份
-          </span>
-          <span className="ml-auto text-[10.5px] text-faint">
-            群聊支持自定义角色交锋 · 私聊强制通用中立人设
-          </span>
+  const handleCopy = async (d: Debate) => {
+    const lines: string[] = [d.direction];
+    if (d.mode === 'ab') {
+      lines.push(`方案 A：${d.optionA ?? ''}`);
+      lines.push(`方案 B：${d.optionB ?? ''}`);
+    }
+    for (const r of d.rounds) {
+      const w = normalizeRoleWeight(r.weight);
+      lines.push(
+        `【${r.roleName ? `${r.roleName} · ` : ''}${r.dimension}｜${STANCE_LABEL[r.stance] ?? r.stance} · 权重 ${w.score}/5】`,
+      );
+      lines.push(`支持：${r.pro}`);
+      lines.push(`反对：${r.con}`);
+    }
+    lines.push('', `结论：${d.resolution}`);
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      notify({ tone: 'ok', title: '已复制辩论内容' });
+    } catch {
+      // 剪贴板不可用时静默失败
+    }
+  };
+
+  const handleDelete = async (d: Debate) => {
+    const ok = await askConfirm({
+      title: '删除辩论',
+      message: `删除辩论「${d.direction || '未命名方向'}」？`,
+      confirmLabel: '删除',
+    });
+    if (ok) {
+      remove.mutate(d.id, {
+        onSuccess: () => {
+          if (selectedId === d.id) setSelectedId(null);
+          notify({ tone: 'ok', title: '已删除辩论' });
+        },
+      });
+    }
+  };
+
+  // ── 左侧议题栏 + 中央主舞台 ──
+  const primaryStudio = (
+    <div className="grid min-w-0 gap-3 lg:grid-cols-[232px_minmax(0,1fr)] lg:items-start">
+      {/* 左侧议题会话栏 */}
+      <aside className="grid gap-2 rounded-xl border border-line bg-surface p-2.5 shadow-card">
+        <div className="flex items-center justify-between px-1">
+          <span className="eyebrow">辩论议题（{debateList.length}）</span>
+          <Button
+            size="sm"
+            variant={composing || !activeDebate ? 'primary' : 'secondary'}
+            onClick={() => setComposing(true)}
+          >
+            + 新建
+          </Button>
         </div>
 
-        {/* 推演模式切换：单方向 vs A/B 对决 */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-lg border border-line bg-surface-2/60 p-0.5">
-            <button
-              type="button"
-              onClick={() => setMode('single')}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                mode === 'single' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
-              }`}
-            >
-              单方向深挖
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('ab')}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                mode === 'ab' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
-              }`}
-            >
-              A / B 双方案对决
-            </button>
-          </div>
-        </div>
-
-        {/* 输入区 */}
-        {mode === 'single' ? (
-          <div className="flex gap-2">
-            <Input
-              aria-label="辩论方向"
-              value={direction}
-              onChange={(e) => setDirection(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') submit();
-              }}
-              placeholder="例：把中庭作为组织的核心"
-              maxLength={300}
-            />
-            <Button variant="primary" onClick={submit} disabled={!canSubmit || create.isPending}>
-              {create.isPending ? '生成中…' : '发起'}
-            </Button>
-          </div>
+        {debates.isPending ? (
+          <p className="py-6 text-center text-xs text-faint">读取中…</p>
+        ) : debateList.length === 0 ? (
+          <p className="rounded-lg bg-surface-2/60 px-2.5 py-4 text-center text-[11px] leading-relaxed text-muted">
+            暂无议题，在右侧画布发起第一场多角色评审。
+          </p>
         ) : (
-          <div className="grid gap-2">
-            <Input
-              aria-label="辩论方向"
-              value={direction}
-              onChange={(e) => setDirection(e.target.value)}
-              placeholder="对决总议题（可留空，自动按 A vs B 生成），如：老厂房更新空间组织策略"
-              maxLength={300}
-            />
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Input
-                aria-label="方案 A"
-                value={optionA}
-                onChange={(e) => setOptionA(e.target.value)}
-                placeholder="方案 A：例如 保留主体做集中大中庭 + 首层全开放"
-                maxLength={240}
-              />
-              <Input
-                aria-label="方案 B"
-                value={optionB}
-                onChange={(e) => setOptionB(e.target.value)}
-                placeholder="方案 B：例如 拆分为散点院落组团 + 二层连廊串联"
-                maxLength={240}
-              />
-            </div>
-            <div className="flex justify-end">
-              <Button variant="primary" onClick={submit} disabled={!canSubmit || create.isPending}>
-                {create.isPending ? '生成中…' : '发起 A/B 对决'}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* 承接前序合成的快速议题 */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10.5px] text-faint">快速议题：</span>
-          {suggestedTopics.map((topic) => (
-            <button
-              key={topic.id}
-              type="button"
-              onClick={() => {
-                setMode(topic.mode);
-                setDirection(topic.direction);
-                setOptionA(topic.optionA ?? '');
-                setOptionB(topic.optionB ?? '');
-              }}
-              className="rounded-full border border-line bg-surface-2/70 px-2.5 py-0.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:bg-surface hover:text-ink"
-              title={topic.sourceTag}
-            >
-              {topic.label}
-            </button>
-          ))}
-        </div>
-
-        {/* 挂载阶段 3 案例作为辩论论据 */}
-        {casesList.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10.5px] text-faint">
-              挂载案例论据（{selectedCaseIds.length > 0 ? `已选 ${selectedCaseIds.length}` : '默认自动带入近期案例'}）：
-            </span>
-            {casesList.slice(0, 8).map((c) => {
-              const picked = selectedCaseIds.includes(c.id);
+          <div className="grid max-h-[540px] gap-1.5 overflow-y-auto pr-0.5">
+            {debateList.map((d) => {
+              const selected = !composing && activeDebate?.id === d.id;
+              const chatCount = (d.groupMessages?.length ?? 0) + (d.privateMessages?.length ?? 0);
               return (
                 <button
-                  key={c.id}
+                  key={d.id}
                   type="button"
-                  onClick={() => toggleCaseId(c.id)}
-                  className={`max-w-[200px] truncate rounded-full border px-2.5 py-0.5 text-[10.5px] transition-colors ${
-                    picked
-                      ? 'border-accent bg-accent-soft font-medium text-accent-strong'
-                      : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+                  onClick={() => {
+                    setComposing(false);
+                    setSelectedId(d.id);
+                    setTargetRoleId('');
+                  }}
+                  className={`grid gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                    selected
+                      ? 'border-accent/50 bg-accent-soft/50 text-ink'
+                      : 'border-transparent bg-surface-2/40 text-muted hover:border-line hover:bg-surface-2 hover:text-ink'
                   }`}
-                  title={c.title}
                 >
-                  {picked ? '✓ ' : ''}
-                  {c.title}
+                  <div className="line-clamp-2 text-xs font-medium leading-snug text-ink">
+                    {d.direction || '（未命名方向）'}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                    <span className="rounded bg-surface px-1.5 py-0.5 text-muted">
+                      {d.mode === 'ab' ? 'A·B 对决' : '单向'}
+                    </span>
+                    {d.decision?.locked ? (
+                      <span className="rounded bg-success-soft px-1.5 py-0.5 font-medium text-success">
+                        ✓ 已锁
+                      </span>
+                    ) : null}
+                    <span className="num ml-auto text-faint">
+                      {d.rounds.length}角 · {chatCount}言
+                    </span>
+                  </div>
                 </button>
               );
             })}
           </div>
-        ) : null}
+        )}
+      </aside>
 
-        {/* 可展开：参会评委与自定义角色面板 */}
-        {showRoles ? <RoleRosterPanel roles={roles} onChange={setRoles} /> : null}
-
-        {create.error ? <ErrorNote error={create.error} /> : null}
-      </Pane>
-
-      {debates.isPending ? (
-        <p className="py-8 text-center text-sm text-faint">读取中…</p>
-      ) : debates.error ? (
-        <ErrorNote error={debates.error} />
-      ) : debates.data.length === 0 ? (
-        <Pane role="primary" bodyClassName="grid gap-3 p-6">
-          <Empty>还没有辩论。</Empty>
-          <p className="mx-auto max-w-md text-center text-xs leading-relaxed text-muted">
-            在上方输入你想检验的设计方向或 A/B 双方案，点「评委与自定义角色」可随时加入自定义专家；发起后可在多角色群聊与中立通用私聊间自由切换。
-          </p>
-          <div className="flex justify-center pt-1">
-            <Button size="sm" variant="secondary" onClick={askAgentTopics}>
-              让 Agent 提炼核心设计矛盾
-            </Button>
+      {/* 中央主舞台：新建画布 或 活跃评审室 */}
+      {!activeDebate ? (
+        <Pane
+          role="primary"
+          eyebrow="发起新辩论"
+          title="配置议题、论据与参会评委席"
+          note="承接前序场地、任务书与案例；发起后可自由切换多角色群聊与中立通用顾问私聊"
+          actions={
+            debateList.length > 0 ? (
+              <Button size="sm" variant="ghost" onClick={() => setComposing(false)}>
+                返回当前辩论
+              </Button>
+            ) : null
+          }
+          bodyClassName="grid gap-4 p-4"
+        >
+          {/* 模式切换 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-lg border border-line bg-surface-2/60 p-0.5">
+              <button
+                type="button"
+                onClick={() => setMode('single')}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                  mode === 'single' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
+                }`}
+              >
+                单方向深挖
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('ab')}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                  mode === 'ab' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
+                }`}
+              >
+                A / B 双方案对决
+              </button>
+            </div>
+            <span className="text-[11px] text-faint">
+              按 Enter 可直接发起评审
+            </span>
           </div>
-        </Pane>
-      ) : (
-        debates.data.map((d) => {
-          const offline = d.model === 'offline' || d.rounds.some((r) => r.offline);
-          const supportCount = d.rounds.filter((r) => r.stance === 'support').length;
-          const opposeCount = d.rounds.filter((r) => r.stance === 'oppose').length;
-          const neutralCount = d.rounds.length - supportCount - opposeCount;
-          const confidencePct = Math.round(Math.max(0, Math.min(1, d.confidence)) * 100);
-          const tab = activeTabs[d.id] ?? 'matrix';
-          const totalChatCount = (d.groupMessages?.length ?? 0) + (d.privateMessages?.length ?? 0);
 
-          return (
-            <Pane
-              key={d.id}
-              role="primary"
-              eyebrow={d.mode === 'ab' ? 'A/B 方案对决档案' : '多维推演档案'}
-              title={d.direction || '（未命名方向）'}
-              note={`${d.rounds.length} 位评委 · ${new Date(d.created_at).toLocaleString('zh-CN')}`}
-              actions={
-                <>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      openAgentDrawerWithPrompt(
-                        `请采纳辩论「${d.direction || '设计方向'}」的收敛结论（${d.resolution}），将其记入思维链，并据此调整或生成一版贴合红线的平面分区与三维体块`,
-                        { autoRun: true },
-                      )
-                    }
-                  >
-                    让 Agent 落到方案 →
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title="复制辩论"
-                    onClick={async () => {
-                      const lines: string[] = [d.direction];
-                      if (d.mode === 'ab') {
-                        lines.push(`方案 A：${d.optionA ?? ''}`);
-                        lines.push(`方案 B：${d.optionB ?? ''}`);
-                      }
-                      for (const r of d.rounds) {
-                        const w = normalizeRoleWeight(r.weight);
-                        lines.push(
-                          `【${r.roleName ? `${r.roleName} · ` : ''}${r.dimension}｜${STANCE_LABEL[r.stance] ?? r.stance} · 权重 ${w.score}/5】`,
-                        );
-                        lines.push(`支持：${r.pro}`);
-                        lines.push(`反对：${r.con}`);
-                      }
-                      lines.push('');
-                      lines.push(`结论：${d.resolution}`);
-                      try {
-                        await navigator.clipboard.writeText(lines.join('\n'));
-                        notify({ tone: 'ok', title: '已复制辩论内容' });
-                      } catch {
-                        // 剪贴板不可用时静默失败
-                      }
-                    }}
-                  >
-                    复制
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={async () => {
-                      const ok = await askConfirm({
-                        title: '删除辩论',
-                        message: '删除这条辩论？',
-                        confirmLabel: '删除',
-                      });
-                      if (ok) {
-                        remove.mutate(d.id, {
-                          onSuccess: () => notify({ tone: 'ok', title: '已删除辩论' }),
-                        });
-                      }
-                    }}
-                  >
-                    删除
-                  </Button>
-                </>
-              }
-              bodyClassName="grid gap-3.5 p-4"
-            >
-              {offline ? (
-                <Callout tone="warn" title="离线示例">
-                  这条是用模板生成的，不是真实模型输出。要真实评审请在「设置 → AI」配置 API Key。
-                </Callout>
-              ) : null}
-
-              {d.mode === 'ab' && (d.optionA || d.optionB) ? (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <div className="rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-xs">
-                    <span className="eyebrow text-accent">方案 A</span>
-                    <p className="mt-0.5 text-ink">{d.optionA}</p>
-                  </div>
-                  <div className="rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-xs">
-                    <span className="eyebrow text-accent">方案 B</span>
-                    <p className="mt-0.5 text-ink">{d.optionB}</p>
-                  </div>
+          {/* 议题输入 */}
+          {mode === 'single' ? (
+            <div className="flex gap-2">
+              <Input
+                aria-label="辩论方向"
+                value={direction}
+                onChange={(e) => setDirection(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') submit();
+                }}
+                placeholder="输入你想检验的核心空间策略，例：以中心中庭组织公共流线"
+                maxLength={300}
+              />
+              <Button variant="primary" onClick={submit} disabled={!canSubmit || create.isPending}>
+                {create.isPending ? '发起中…' : '发起辩论'}
+              </Button>
+            </div>
+          ) : (
+            <div className="grid gap-2.5">
+              <Input
+                aria-label="辩论方向"
+                value={direction}
+                onChange={(e) => setDirection(e.target.value)}
+                placeholder="对决总议题（可留空，自动按 A vs B 命名）"
+                maxLength={300}
+              />
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="grid gap-1 rounded-xl border border-line bg-surface-2/40 p-2.5">
+                  <span className="eyebrow text-accent">方案 A</span>
+                  <Input
+                    aria-label="方案 A"
+                    value={optionA}
+                    onChange={(e) => setOptionA(e.target.value)}
+                    placeholder="如：保留主体做集中大中庭 + 首层全开放"
+                    maxLength={240}
+                  />
                 </div>
-              ) : null}
-
-              {/* 视图切换 + 立场/置信度摘要条 */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-2/60 px-3.5 py-2">
-                <div className="inline-flex rounded-lg border border-line bg-surface p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTabs((prev) => ({ ...prev, [d.id]: 'matrix' }))}
-                    className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                      tab === 'matrix' ? 'bg-accent text-surface' : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    评审矩阵（{d.rounds.length}）
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTabs((prev) => ({ ...prev, [d.id]: 'chat' }))}
-                    className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                      tab === 'chat' ? 'bg-accent text-surface' : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    群聊 / 私聊（{totalChatCount}）
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="num rounded-md bg-success-soft px-2 py-0.5 font-medium text-success">
-                    支持 {supportCount}
-                  </span>
-                  <span className="num rounded-md bg-surface px-2 py-0.5 font-medium text-muted">
-                    中立 {neutralCount}
-                  </span>
-                  <span className="num rounded-md bg-danger-soft px-2 py-0.5 font-medium text-danger">
-                    反对 {opposeCount}
-                  </span>
-                  <span className="text-muted">置信度</span>
-                  <div className="h-1.5 w-20 overflow-hidden rounded-full bg-surface">
-                    <div
-                      className="h-full rounded-full bg-accent transition-[width] duration-300"
-                      style={{ width: `${confidencePct}%` }}
-                    />
-                  </div>
-                  <span className="num font-semibold text-ink">{confidencePct}%</span>
+                <div className="grid gap-1 rounded-xl border border-line bg-surface-2/40 p-2.5">
+                  <span className="eyebrow text-accent">方案 B</span>
+                  <Input
+                    aria-label="方案 B"
+                    value={optionB}
+                    onChange={(e) => setOptionB(e.target.value)}
+                    placeholder="如：拆分为散点院落组团 + 二层连廊串联"
+                    maxLength={240}
+                  />
                 </div>
               </div>
+              <div className="flex justify-end">
+                <Button variant="primary" onClick={submit} disabled={!canSubmit || create.isPending}>
+                  {create.isPending ? '发起中…' : '发起 A/B 对决'}
+                </Button>
+              </div>
+            </div>
+          )}
 
-              {tab === 'matrix' ? (
-                <div className="grid items-stretch gap-3 sm:grid-cols-2">
-                  {d.rounds.map((r, idx) => {
-                    const w = normalizeRoleWeight(r.weight);
-                    return (
-                      <div
-                        key={`${r.roleId ?? r.dimension}-${idx}`}
-                        className={`flex h-full flex-col rounded-xl border border-line border-l-2 bg-surface-2/35 ${STANCE_ACCENT[r.stance] ?? 'border-l-line-strong'}`}
-                      >
-                        <div className="flex items-center justify-between gap-2 border-b border-line/80 px-3.5 py-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-semibold text-ink">
+          {/* 项目承接建议议题卡片 */}
+          <div className="grid gap-1.5">
+            <span className="eyebrow">一键套用议题（承接场地 / 任务书 / 案例）</span>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {suggestedTopics.map((topic) => (
+                <button
+                  key={topic.id}
+                  type="button"
+                  onClick={() => {
+                    setMode(topic.mode);
+                    setDirection(topic.direction);
+                    setOptionA(topic.optionA ?? '');
+                    setOptionB(topic.optionB ?? '');
+                  }}
+                  className="flex items-start justify-between gap-2 rounded-lg border border-line bg-surface-2/40 px-3 py-2 text-left transition-colors hover:border-accent/50 hover:bg-surface"
+                >
+                  <span className="text-xs leading-snug text-ink">{topic.label}</span>
+                  <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] text-faint">
+                    {topic.sourceTag}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 阶段 3 案例论据多选 */}
+          {casesList.length > 0 ? (
+            <div className="grid gap-1.5">
+              <span className="eyebrow">
+                挂载案例论据（{selectedCaseIds.length > 0 ? `已选 ${selectedCaseIds.length} 个` : '不选则默认带入近期案例'}）
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {casesList.slice(0, 8).map((c) => {
+                  const picked = selectedCaseIds.includes(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => toggleCaseId(c.id)}
+                      className={`max-w-[220px] truncate rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                        picked
+                          ? 'border-accent bg-accent-soft font-medium text-accent-strong'
+                          : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+                      }`}
+                      title={c.title}
+                    >
+                      {picked ? '✓ ' : '+ '}
+                      {c.title}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 参会评委与自定义角色配置 */}
+          <RoleRosterPanel roles={roles} onChange={setRoles} />
+          {create.error ? <ErrorNote error={create.error} /> : null}
+        </Pane>
+      ) : (
+        <div className="grid min-w-0 gap-3">
+          {/* 活跃评审室顶栏 */}
+          <div className="grid gap-3 rounded-xl border border-line bg-surface p-4 shadow-card">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="eyebrow">
+                    {activeDebate.mode === 'ab' ? 'A/B 方案对决室' : '多角色评审室'}
+                  </span>
+                  <span className="text-[10.5px] text-faint">
+                    · {new Date(activeDebate.created_at).toLocaleString('zh-CN')}
+                  </span>
+                </div>
+                <h2 className="mt-0.5 text-sm font-semibold text-ink">
+                  {activeDebate.direction || '（未命名方向）'}
+                </h2>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    openAgentDrawerWithPrompt(
+                      `请采纳辩论「${activeDebate.direction || '设计方向'}」的收敛结论（${activeDebate.resolution}），将其记入思维链，并据此调整或生成一版贴合红线的平面分区与三维体块`,
+                      { autoRun: true },
+                    )
+                  }
+                >
+                  让 Agent 落到方案 →
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => handleCopy(activeDebate)}>
+                  复制
+                </Button>
+                <Button size="sm" variant="danger" onClick={() => handleDelete(activeDebate)}>
+                  删除
+                </Button>
+              </div>
+            </div>
+
+            {activeDebate.mode === 'ab' && (activeDebate.optionA || activeDebate.optionB) ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-xs">
+                  <span className="eyebrow text-accent">方案 A</span>
+                  <p className="mt-0.5 text-ink">{activeDebate.optionA}</p>
+                </div>
+                <div className="rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-xs">
+                  <span className="eyebrow text-accent">方案 B</span>
+                  <p className="mt-0.5 text-ink">{activeDebate.optionB}</p>
+                </div>
+              </div>
+            ) : null}
+
+            {/* 顶层三标签切换：多角色群聊 | 通用顾问私聊 | 评审矩阵 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+              <div className="inline-flex rounded-lg border border-line bg-surface-2/60 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setRoomTab('group')}
+                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    roomTab === 'group' ? 'bg-accent text-surface shadow-xs' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  多角色群聊（{activeDebate.groupMessages?.length ?? 0}）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoomTab('private')}
+                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    roomTab === 'private' ? 'bg-ink text-surface shadow-xs' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  通用顾问私聊（{activeDebate.privateMessages?.length ?? 0}）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoomTab('matrix')}
+                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    roomTab === 'matrix' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  评审矩阵（{activeDebate.rounds.length}）
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="text-muted">综合置信度</span>
+                <div className="h-1.5 w-20 overflow-hidden rounded-full bg-surface-2">
+                  <div
+                    className="h-full rounded-full bg-accent transition-[width] duration-300"
+                    style={{
+                      width: `${Math.round(Math.max(0, Math.min(1, activeDebate.confidence)) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <span className="num font-semibold text-ink">
+                  {Math.round(Math.max(0, Math.min(1, activeDebate.confidence)) * 100)}%
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {activeDebate.model === 'offline' || activeDebate.rounds.some((r) => r.offline) ? (
+            <Callout tone="warn" title="离线示例">
+              当前为离线模板推演，不是真实大模型判断。如需真实多角色交锋请在「设置 → AI」配置 API Key。
+            </Callout>
+          ) : null}
+
+          {/* 主内容：群聊 / 中立私聊 / 评审矩阵 */}
+          {roomTab === 'matrix' ? (
+            <div className="grid gap-3">
+              <div className="grid items-stretch gap-3 sm:grid-cols-2">
+                {activeDebate.rounds.map((r, idx) => {
+                  const w = normalizeRoleWeight(r.weight);
+                  return (
+                    <div
+                      key={`${r.roleId ?? r.dimension}-${idx}`}
+                      className={`flex h-full flex-col rounded-xl border border-line border-l-2 bg-surface shadow-card ${STANCE_ACCENT[r.stance] ?? 'border-l-line-strong'}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-line/80 px-3.5 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <span
+                            aria-hidden="true"
+                            className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border text-[10.5px] font-semibold ${roleAvatarTone(idx)}`}
+                          >
+                            {(r.roleName || r.dimension).slice(0, 1)}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-semibold text-ink">
                               {r.roleName || r.dimension}
-                            </span>
+                            </div>
                             {r.roleName && r.roleName !== r.dimension ? (
-                              <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] text-muted">
-                                {r.dimension}
-                              </span>
+                              <div className="text-[10px] text-faint">{r.dimension}</div>
                             ) : null}
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${STANCE_BADGE[r.stance] ?? 'bg-surface-2 text-muted'}`}
-                            >
-                              {STANCE_LABEL[r.stance] ?? r.stance}
-                            </span>
-                            <span className="num text-[10.5px] text-faint">
-                              权重 {w.score}/5
-                            </span>
-                          </div>
                         </div>
-                        <div className="grid flex-1 content-start gap-2 px-3.5 py-3 text-xs leading-relaxed">
-                          <div className="flex items-start gap-2">
-                            <span className="mt-0.5 shrink-0 rounded bg-success-soft px-1.5 py-0.5 text-[10px] font-medium text-success">
-                              支持
-                            </span>
-                            <span className="text-ink/90">{r.pro}</span>
-                          </div>
-                          <div className="flex items-start gap-2">
-                            <span className="mt-0.5 shrink-0 rounded bg-danger-soft px-1.5 py-0.5 text-[10px] font-medium text-danger">
-                              反对
-                            </span>
-                            <span className="text-muted">{r.con}</span>
-                          </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${STANCE_BADGE[r.stance] ?? 'bg-surface-2 text-muted'}`}
+                          >
+                            {STANCE_LABEL[r.stance] ?? r.stance}
+                          </span>
+                          <span className="num text-[10.5px] text-faint">权重 {w.score}/5</span>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <DebateChatPanel
-                  debate={d}
-                  sending={postMessage.isPending}
-                  onSend={({ channel, content, targetRoleId }) => {
-                    postMessage.mutate(
-                      { id: d.id, channel, content, targetRoleId },
-                      {
-                        onSuccess: () =>
-                          notify({
-                            tone: 'ok',
-                            title: channel === 'private' ? '通用总控顾问已回复' : '群聊评委已回应',
-                          }),
-                      },
-                    );
-                  }}
-                />
-              )}
-
-              {/* 收敛结论与设计决策单锁定 */}
-              <DecisionLockPanel
-                debate={d}
-                saving={updateDebate.isPending}
-                onSave={({ resolution, decision, syncToProject, syncToChecklist }) => {
-                  updateDebate.mutate(
-                    {
-                      id: d.id,
-                      patch: { resolution, decision, syncToProject, syncToChecklist },
-                    },
-                    {
-                      onSuccess: () =>
-                        notify({
-                          tone: 'ok',
-                          title: syncToProject
-                            ? '已锁定设计决策单并同步至阶段 5 分区'
-                            : '已保存决策单草稿',
-                        }),
-                    },
+                      <div className="grid flex-1 content-start gap-2.5 px-3.5 py-3 text-xs leading-relaxed">
+                        <div className="flex items-start gap-2">
+                          <span className="mt-0.5 shrink-0 rounded bg-success-soft px-1.5 py-0.5 text-[10px] font-medium text-success">
+                            支持
+                          </span>
+                          <span className="text-ink/90">{r.pro}</span>
+                        </div>
+                        <div className="flex items-start gap-2">
+                          <span className="mt-0.5 shrink-0 rounded bg-danger-soft px-1.5 py-0.5 text-[10px] font-medium text-danger">
+                            反对
+                          </span>
+                          <span className="text-muted">{r.con}</span>
+                        </div>
+                      </div>
+                    </div>
                   );
-                }}
-              />
-            </Pane>
-          );
-        })
+                })}
+              </div>
+
+              <div className="rounded-xl border border-line-strong bg-surface-2/60 px-4 py-3">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="eyebrow text-success">当前收敛结论</span>
+                  <button
+                    type="button"
+                    onClick={() => setRoomTab('group')}
+                    className="text-[11px] font-medium text-accent hover:underline"
+                  >
+                    进入群聊继续追问 →
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-ink">{activeDebate.resolution}</p>
+              </div>
+            </div>
+          ) : (
+            <DebateChatPanel
+              debate={activeDebate}
+              channel={roomTab}
+              targetRoleId={targetRoleId}
+              onSelectTargetRole={setTargetRoleId}
+              sending={postMessage.isPending}
+              onSend={({ channel, content, targetRoleId: tid }) => {
+                postMessage.mutate(
+                  { id: activeDebate.id, channel, content, targetRoleId: tid },
+                  {
+                    onSuccess: () =>
+                      notify({
+                        tone: 'ok',
+                        title: channel === 'private' ? '通用总控顾问已回复' : '群聊评委已回应',
+                      }),
+                  },
+                );
+              }}
+            />
+          )}
+        </div>
       )}
+    </div>
+  );
+
+  // ── 右侧常驻检查器：参会评委席 + 设计决策单 ──
+  const supportingInspector = activeDebate ? (
+    <div className="grid gap-3">
+      {/* 参会评委席速览 */}
+      <div className="grid gap-2 rounded-xl border border-line bg-surface p-3.5 shadow-card">
+        <div className="flex items-center justify-between">
+          <span className="eyebrow">参会评委席（{activeDebate.rounds.length}）</span>
+          <span className="text-[10.5px] text-faint">点击即在群聊 @ 追问</span>
+        </div>
+        <div className="grid gap-1.5">
+          {activeDebate.rounds.map((r, idx) => {
+            const w = normalizeRoleWeight(r.weight);
+            const rid = r.roleId ?? '';
+            return (
+              <button
+                key={`${rid || r.dimension}-${idx}`}
+                type="button"
+                onClick={() => {
+                  setRoomTab('group');
+                  setTargetRoleId(rid);
+                }}
+                className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-2/40 px-2.5 py-1.5 text-left transition-colors hover:border-accent/40 hover:bg-surface"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border text-[10px] font-semibold ${roleAvatarTone(idx)}`}
+                  >
+                    {(r.roleName || r.dimension).slice(0, 1)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-medium text-ink">
+                      {r.roleName || r.dimension}
+                    </div>
+                    <div className="truncate text-[10px] text-faint">{r.dimension}</div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STANCE_BADGE[r.stance] ?? 'bg-surface-2 text-muted'}`}
+                  >
+                    {STANCE_LABEL[r.stance] ?? r.stance}
+                  </span>
+                  <span className="num text-[10px] text-muted">{w.score}/5</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 常驻设计决策单 */}
+      <DecisionLockPanel
+        debate={activeDebate}
+        saving={updateDebate.isPending}
+        onSave={({ resolution: nextRes, decision, syncToProject, syncToChecklist }) => {
+          updateDebate.mutate(
+            {
+              id: activeDebate.id,
+              patch: { resolution: nextRes, decision, syncToProject, syncToChecklist },
+            },
+            {
+              onSuccess: () =>
+                notify({
+                  tone: 'ok',
+                  title: syncToProject
+                    ? '已锁定设计决策单并同步至阶段 5 分区'
+                    : '已保存决策单草稿',
+                }),
+            },
+          );
+        }}
+      />
+    </div>
+  ) : (
+    <div className="grid gap-3 rounded-xl border border-line bg-surface-2/60 p-4 text-xs leading-relaxed text-muted">
+      <div className="eyebrow text-ink">评审室使用说明</div>
+      <p>
+        1. <strong className="text-ink">自定义角色</strong>：除默认 4 位主评委外，可一键加入消防审图、甲方、低碳顾问，或自由新增任意专业角色。
+      </p>
+      <p>
+        2. <strong className="text-ink">多角色群聊</strong>：发起后可在群里随时插话反驳或 <code className="rounded bg-surface px-1">@指定评委</code> 定向追问。
+      </p>
+      <p>
+        3. <strong className="text-ink">通用顾问私聊</strong>：私聊强制锁定<strong className="text-ink">中立通用总控人设</strong>，绝不偏向单一角色，帮你客观收口。
+      </p>
+      <p>
+        4. <strong className="text-ink">决策单直通阶段 5</strong>：拍板后右侧一键锁定「空间原则 / 红线约束 / 风险项」，自动带入平面分区。
+      </p>
+    </div>
+  );
+
+  return (
+    <div className="grid w-full min-w-0 gap-3.5">
+      {/* 顶部精简工作台条 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 shadow-card">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
+          <span className="eyebrow text-ink">阶段 04 · 方案评审室</span>
+          <span>
+            场地 <strong className="num font-medium text-ink">{site.data?.area ? `${Math.round(site.data.area)}㎡` : '未绘红线'}</strong>
+          </span>
+          <span>
+            案例 <strong className="num font-medium text-ink">{casesList.length}</strong> 个
+          </span>
+          <span>
+            已锁决策 <strong className="num font-medium text-ink">{lockedDecisionCount}</strong> 份
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button size="sm" variant="secondary" onClick={askAgentTopics}>
+            让 Agent 提炼分歧
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => setComposing(true)}>
+            + 发起新辩论
+          </Button>
+        </div>
+      </div>
+
+      {debates.error ? <ErrorNote error={debates.error} /> : null}
       {postMessage.error ? <ErrorNote error={postMessage.error} /> : null}
       {updateDebate.error ? <ErrorNote error={updateDebate.error} /> : null}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
+
+      <SupportingPaneLayout
+        primary={primaryStudio}
+        supporting={supportingInspector}
+        supportingTitle="评委席与决策单"
+        storageKey="debate-studio-inspector"
+        defaultSupportingWidth={336}
+        minSupportingWidth={280}
+        maxSupportingWidth={440}
+        stickySupporting
+        enableShortcut
+      />
       {dialog}
-    </SinglePaneLayout>
+    </div>
   );
 }

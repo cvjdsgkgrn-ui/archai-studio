@@ -114,15 +114,16 @@ beforeEach(() => {
 });
 
 describe('DebateStage', () => {
-  it('展示多维辩论结论、置信度与 1~5 权重，并支持按 Enter 发起新辩论', () => {
+  it('三区评审室默认展示激活辩论的评审矩阵、置信度与 1~5 权重，并支持新建辩论按 Enter 发起', () => {
     render(<DebateStage projectId={4} />);
 
-    expect(screen.getByText('把中庭作为公共组织核心')).toBeInTheDocument();
-    expect(screen.getByText('采用偏心小中庭兼顾采光与得房率。')).toBeInTheDocument();
+    expect(screen.getAllByText('把中庭作为公共组织核心').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('采用偏心小中庭兼顾采光与得房率。').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('82%')).toBeInTheDocument();
-    expect(screen.getByText('支持 1')).toBeInTheDocument();
     expect(screen.getByText('权重 4/5')).toBeInTheDocument();
 
+    // 点击「+ 发起新辩论」进入新建画布
+    fireEvent.click(screen.getByRole('button', { name: '+ 发起新辩论' }));
     const input = screen.getByLabelText('辩论方向');
     fireEvent.change(input, { target: { value: '沿河退台形成观景平台' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -132,19 +133,11 @@ describe('DebateStage', () => {
     );
   });
 
-  it('支持自定义角色、群聊与强制通用中立人设私聊自由切换，以及一键锁定决策单', () => {
+  it('支持自定义角色、多角色群聊与强制通用中立私聊自由切换，以及右侧常驻决策单一键锁定', () => {
     render(<DebateStage projectId={4} />);
 
-    // 1. 展开评委席并新增自定义角色
-    fireEvent.click(screen.getByRole('button', { name: /评委与自定义角色/ }));
-    fireEvent.click(screen.getByRole('button', { name: '+ 自定义角色' }));
-    fireEvent.change(screen.getByLabelText('自定义角色名称'), { target: { value: '古建保护专家' } });
-    fireEvent.change(screen.getByLabelText('自定义评审维度'), { target: { value: '历史风貌' } });
-    fireEvent.click(screen.getByRole('button', { name: '加入评委席' }));
-    expect(screen.getByText('古建保护专家')).toBeInTheDocument();
-
-    // 2. 切换到群聊 / 私聊，并测试群聊发言 + 私聊（锁定通用中立人设）
-    fireEvent.click(screen.getByRole('button', { name: /群聊 \/ 私聊/ }));
+    // 1. 切换到多角色群聊发言
+    fireEvent.click(screen.getByRole('button', { name: /多角色群聊/ }));
     fireEvent.change(screen.getByLabelText('在辩论群聊中发言'), {
       target: { value: '原厂房柱网保留，造价风险可控' },
     });
@@ -158,6 +151,7 @@ describe('DebateStage', () => {
       expect.any(Object),
     );
 
+    // 2. 切换到通用顾问私聊（强制锁定通用中立人设）
     fireEvent.click(screen.getByRole('button', { name: /通用顾问私聊/ }));
     expect(screen.getByText('通用总控人设 · 中立防偏颇')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('向通用顾问私聊提问'), {
@@ -174,9 +168,8 @@ describe('DebateStage', () => {
       expect.any(Object),
     );
 
-    // 3. 锁定设计决策单并同步至阶段 5
-    fireEvent.click(screen.getByRole('button', { name: '编辑并锁定决策单 →' }));
-    fireEvent.click(screen.getByRole('button', { name: '锁定决策单并同步至阶段 5' }));
+    // 3. 右侧常驻决策单直接锁定同步至阶段 5
+    fireEvent.click(screen.getByRole('button', { name: '锁定并同步阶段 5' }));
     expect(updateDebateMutate).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 1,
@@ -187,6 +180,14 @@ describe('DebateStage', () => {
       }),
       expect.any(Object),
     );
+
+    // 4. 在新建画布中新增自定义角色
+    fireEvent.click(screen.getByRole('button', { name: '+ 发起新辩论' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ 自定义角色' }));
+    fireEvent.change(screen.getByLabelText('自定义角色名称'), { target: { value: '古建保护专家' } });
+    fireEvent.change(screen.getByLabelText('自定义评审维度'), { target: { value: '历史风貌' } });
+    fireEvent.click(screen.getByRole('button', { name: '加入评委席' }));
+    expect(screen.getByText('古建保护专家')).toBeInTheDocument();
   });
 
   it('支持快速议题预填及一键唤起 Agent 提炼分歧或落到方案', () => {
@@ -194,9 +195,6 @@ describe('DebateStage', () => {
     const unsubscribe = subscribeAgentOpen(onOpen);
     try {
       render(<DebateStage projectId={4} />);
-
-      fireEvent.click(screen.getByRole('button', { name: '以中心中庭组织公共流线' }));
-      expect(screen.getByLabelText('辩论方向')).toHaveValue('以中心中庭组织公共流线');
 
       fireEvent.click(screen.getByRole('button', { name: '让 Agent 提炼分歧' }));
       expect(onOpen).toHaveBeenCalledWith(
@@ -213,6 +211,10 @@ describe('DebateStage', () => {
           prompt: expect.stringContaining('采用偏心小中庭兼顾采光与得房率'),
         }),
       );
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 发起新辩论' }));
+      fireEvent.click(screen.getByRole('button', { name: /以中心中庭组织公共流线/ }));
+      expect(screen.getByLabelText('辩论方向')).toHaveValue('以中心中庭组织公共流线');
     } finally {
       unsubscribe();
     }
