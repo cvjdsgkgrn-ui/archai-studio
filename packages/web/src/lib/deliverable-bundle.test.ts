@@ -236,4 +236,80 @@ describe('deliverable-bundle', () => {
     expect(view.getUint16(eocdOffset + 8, true)).toBe(12);
     expect(view.getUint16(eocdOffset + 10, true)).toBe(12);
   });
+
+  it('collectAttachmentDeliverableEntries 支持归类 AI 渲染图与常规附件、去重重名、跳过失败项并打入二进制 ZIP', async () => {
+    const { collectAttachmentDeliverableEntries } = await import('./deliverable-bundle.js');
+    const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pdfHeader = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+
+    const res = await collectAttachmentDeliverableEntries(
+      [
+        {
+          id: 1,
+          project_id: 5,
+          name: 'ai-render-2-dusk.png',
+          kind: 'image',
+          url: '',
+          size: 8,
+          note: '',
+          mime: 'image/png',
+          created_at: '2026-12-26T00:00:00Z',
+        },
+        {
+          id: 2,
+          project_id: 5,
+          name: 'ai-render-2-dusk.png',
+          kind: 'image',
+          url: '',
+          size: 8,
+          note: '',
+          mime: 'image/png',
+          created_at: '2026-12-26T00:00:01Z',
+        },
+        {
+          id: 3,
+          project_id: 5,
+          name: '任务书红线条件.pdf',
+          kind: 'pdf',
+          url: '',
+          size: 8,
+          note: '',
+          mime: 'application/pdf',
+          created_at: '2026-12-26T00:00:02Z',
+        },
+        {
+          id: 4,
+          project_id: 5,
+          name: '丢失文件.pdf',
+          kind: 'pdf',
+          url: '',
+          size: 100,
+          note: '',
+          mime: 'application/pdf',
+          created_at: '2026-12-26T00:00:03Z',
+        },
+      ],
+      async (att) => {
+        if (att.id === 4) return null;
+        return att.kind === 'image' ? pngHeader : pdfHeader;
+      },
+    );
+
+    expect(res.renderCount).toBe(2);
+    expect(res.otherCount).toBe(1);
+    expect(res.skipped).toEqual(['丢失文件.pdf']);
+    expect(res.entries.map((e) => e.path)).toEqual([
+      '04_AI效果图与视口渲染/ai-render-2-dusk.png',
+      '04_AI效果图与视口渲染/ai-render-2-dusk-2.png',
+      '05_项目附件与参考资料/任务书红线条件.pdf',
+    ]);
+
+    const zip = buildZipBytes([...buildDeliverableFiles(fullContext), ...res.entries]);
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const eocdOffset = zip.byteLength - 22;
+    expect(view.getUint32(eocdOffset, true)).toBe(0x06054b50);
+    // 12 个文本交付文件 + 3 个二进制附件 = 15
+    expect(view.getUint16(eocdOffset + 8, true)).toBe(15);
+    expect(view.getUint16(eocdOffset + 10, true)).toBe(15);
+  });
 });

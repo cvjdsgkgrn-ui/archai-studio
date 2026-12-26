@@ -2,11 +2,14 @@ import { useMemo, useState } from 'react';
 import { Pane } from '../../../components/AdaptiveLayout.js';
 import { Button } from '../../../components/Button.js';
 import { openAgentDrawerWithPrompt } from '../../../lib/agent-stage-prompts.js';
+import { fileUrl } from '../../../lib/api.js';
 import {
   auditFullChainDeliverables,
   buildDeliverableFiles,
   buildDesignDossierMarkdown,
   buildMaterialScheduleCsv,
+  classifyAttachmentFolder,
+  collectAttachmentDeliverableEntries,
   downloadDeliverableZip,
   type FullChainDeliverableContext,
 } from '../../../lib/deliverable-bundle.js';
@@ -28,6 +31,7 @@ export function DeliverableCenterPane({
   attachments,
 }: DeliverableCenterPaneProps) {
   const [notice, setNotice] = useState<string | null>(null);
+  const [packingZip, setPackingZip] = useState(false);
 
   const ctx = useMemo<FullChainDeliverableContext>(
     () => ({ project, zonings, massings, styles, assets, attachments }),
@@ -39,15 +43,43 @@ export function DeliverableCenterPane({
 
   const planFileCount = files.filter((f) => f.path.startsWith('01_平面施工底图_CAD/')).length;
   const elevFileCount = files.filter((f) => f.path.startsWith('02_五立面与剖面_CAD/')).length;
+  const renderAttachmentCount = attachments.filter(
+    (a) => classifyAttachmentFolder(a) === '04_AI效果图与视口渲染',
+  ).length;
+  const otherAttachmentCount = attachments.length - renderAttachmentCount;
+  const totalPackCount = files.length + attachments.length;
 
   const projectStem = `project-${projectId}`;
   const projectName = project?.name?.trim() || projectStem;
 
-  const handleDownloadZip = () => {
-    const res = downloadDeliverableZip(files, `${projectStem}-full-chain-deliverables.zip`);
-    setNotice(
-      `已打包下载全链路交付包（${res.fileCount} 个文件 · ${formatBytes(res.bytes)}，含平面/五立面/剖面分图层 DXF、设计说明书与主材表）`,
-    );
+  const handleDownloadZip = async () => {
+    setPackingZip(true);
+    try {
+      const collected =
+        attachments.length > 0
+          ? await collectAttachmentDeliverableEntries(attachments, async (att) => {
+              const res = await fetch(fileUrl.attachment(att.id), { credentials: 'same-origin' });
+              if (!res.ok) return null;
+              return new Uint8Array(await res.arrayBuffer());
+            })
+          : { entries: [], renderCount: 0, otherCount: 0, skipped: [] };
+
+      const allFiles = [...files, ...collected.entries];
+      const res = downloadDeliverableZip(allFiles, `${projectStem}-full-chain-deliverables.zip`);
+      const extraParts: string[] = [];
+      if (collected.renderCount > 0) extraParts.push(`${collected.renderCount} 张渲染/视口图`);
+      if (collected.otherCount > 0) extraParts.push(`${collected.otherCount} 个项目附件`);
+      const extraText = extraParts.length > 0 ? `，并已打入 ${extraParts.join('、')}` : '';
+      const skipText =
+        collected.skipped.length > 0
+          ? `；跳过 ${collected.skipped.length} 个不可读取或超限附件`
+          : '';
+      setNotice(
+        `已打包下载全链路交付包（${res.fileCount} 个文件 · ${formatBytes(res.bytes)}，含平面/五立面/剖面分图层 DXF、设计说明书与主材表${extraText}${skipText}）`,
+      );
+    } finally {
+      setPackingZip(false);
+    }
   };
 
   const handleDownloadDossier = () => {
@@ -79,14 +111,19 @@ export function DeliverableCenterPane({
       role="primary"
       eyebrow="DELIVERABLE CENTER · 第 9 阶段 · 全链路成果交付与一键打包中心"
       title={`全链路交付完备度 ${audit.scorePct}%（${audit.readyCount} / ${audit.totalCount} 项就绪）`}
-      note={`当前可一键打包 ${files.length} 个交付文件：设计说明书 + 全链路 JSON + ${planFileCount} 层平面 DXF + ${elevFileCount} 张五立面/剖面 DXF + 客装主材表 CSV`}
+      note={`当前可一键打包 ${totalPackCount} 个交付文件：设计说明书 + 全链路 JSON + ${planFileCount} 层平面 DXF + ${elevFileCount} 张五立面/剖面 DXF + 客装主材表 CSV${attachments.length > 0 ? ` + ${attachments.length} 个项目附件/渲染图` : ''}`}
       actions={
         <>
           <Button size="sm" variant="secondary" onClick={handleAgentReview}>
             让 Agent 审校交付缺漏
           </Button>
-          <Button size="sm" variant="primary" onClick={handleDownloadZip}>
-            一键打包全链路成果（.ZIP）
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={packingZip}
+            onClick={() => void handleDownloadZip()}
+          >
+            {packingZip ? '正在打包…' : '一键打包全链路成果（.ZIP）'}
           </Button>
         </>
       }
@@ -144,6 +181,16 @@ export function DeliverableCenterPane({
           <span className="rounded border border-line bg-surface px-1.5 py-0.5">
             03_客装与立面材质表（1）
           </span>
+          {renderAttachmentCount > 0 ? (
+            <span className="rounded border border-accent/35 bg-accent-soft/60 px-1.5 py-0.5 text-accent-strong">
+              04_AI效果图与视口渲染（{renderAttachmentCount}）
+            </span>
+          ) : null}
+          {otherAttachmentCount > 0 ? (
+            <span className="rounded border border-line bg-surface px-1.5 py-0.5">
+              05_项目附件与参考资料（{otherAttachmentCount}）
+            </span>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

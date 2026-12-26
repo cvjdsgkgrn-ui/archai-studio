@@ -60,7 +60,7 @@ export interface FullChainAuditResult {
 
 export interface DeliverableFileEntry {
   path: string;
-  content: string;
+  content: string | Uint8Array;
 }
 
 /** 审计项目从前期场地到五立面材质的全链路交付完备度（共 8 项核心交付维度）。 */
@@ -372,7 +372,91 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** 将 UTF-8 文本文件列表打包为标准 .ZIP 字节数组（STORE 无损存储，兼容所有系统解压工具）。 */
+const MAX_ZIP_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+function sanitizeZipFilename(raw: string, fallback: string): string {
+  const cleaned = Array.from(String(raw ?? ''), (ch) => (ch.charCodeAt(0) < 32 ? '_' : ch))
+    .join('')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .trim();
+  return cleaned || fallback;
+}
+
+/** 区分 AI 渲染图/三维视口截图 与 常规项目附件（PDF / 图纸 / 参考图） */
+export function classifyAttachmentFolder(att: Pick<Attachment, 'name' | 'kind' | 'mime'>): string {
+  const lowerName = String(att.name ?? '').toLowerCase();
+  const isImage =
+    att.kind === 'image' ||
+    String(att.mime ?? '').toLowerCase().startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp)$/.test(lowerName);
+  if (isImage && (lowerName.startsWith('ai-render-') || lowerName.startsWith('massing-') || lowerName.startsWith('render-'))) {
+    return '04_AI效果图与视口渲染';
+  }
+  return '05_项目附件与参考资料';
+}
+
+export interface CollectAttachmentResult {
+  entries: DeliverableFileEntry[];
+  renderCount: number;
+  otherCount: number;
+  skipped: string[];
+}
+
+/**
+ * 拉取项目已入库的二进制附件（AI 建筑效果图、视口截图、PDF / DOCX / CAD 参考等）并组装为 ZIP 条目。
+ * 单个附件拉取失败或超过 25MB 上限时自动跳过并记录到 skipped，避免阻断主交付包下载。
+ */
+export async function collectAttachmentDeliverableEntries(
+  attachments: Attachment[],
+  fetchBytes: (attachment: Attachment) => Promise<Uint8Array | null>,
+): Promise<CollectAttachmentResult> {
+  const entries: DeliverableFileEntry[] = [];
+  const skipped: string[] = [];
+  const usedPaths = new Set<string>();
+  let renderCount = 0;
+  let otherCount = 0;
+
+  for (const att of attachments) {
+    if (att.size > MAX_ZIP_ATTACHMENT_BYTES) {
+      skipped.push(`${att.name}（超过 25 MB 上限）`);
+      continue;
+    }
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await fetchBytes(att);
+    } catch {
+      bytes = null;
+    }
+    if (!bytes || bytes.byteLength === 0) {
+      skipped.push(att.name || `附件 #${att.id}`);
+      continue;
+    }
+    if (bytes.byteLength > MAX_ZIP_ATTACHMENT_BYTES) {
+      skipped.push(`${att.name}（超过 25 MB 上限）`);
+      continue;
+    }
+
+    const folder = classifyAttachmentFolder(att);
+    const baseName = sanitizeZipFilename(att.name, `attachment-${att.id}`);
+    let zipPath = `${folder}/${baseName}`;
+    if (usedPaths.has(zipPath)) {
+      const dot = baseName.lastIndexOf('.');
+      const stem = dot > 0 ? baseName.slice(0, dot) : baseName;
+      const ext = dot > 0 ? baseName.slice(dot) : '';
+      let seq = 2;
+      while (usedPaths.has(`${folder}/${stem}-${seq}${ext}`)) seq += 1;
+      zipPath = `${folder}/${stem}-${seq}${ext}`;
+    }
+    usedPaths.add(zipPath);
+    entries.push({ path: zipPath, content: bytes });
+    if (folder === '04_AI效果图与视口渲染') renderCount += 1;
+    else otherCount += 1;
+  }
+
+  return { entries, renderCount, otherCount, skipped };
+}
+
+/** 将 UTF-8 文本或二进制 Uint8Array 文件列表打包为标准 .ZIP 字节数组（STORE 无损存储，兼容所有系统解压工具）。 */
 export function buildZipBytes(files: DeliverableFileEntry[]): Uint8Array {
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
@@ -381,7 +465,8 @@ export function buildZipBytes(files: DeliverableFileEntry[]): Uint8Array {
 
   for (const file of files) {
     const nameBytes = encoder.encode(file.path);
-    const dataBytes = encoder.encode(file.content);
+    const dataBytes =
+      file.content instanceof Uint8Array ? file.content : encoder.encode(file.content);
     const checksum = crc32(dataBytes);
     const size = dataBytes.length;
 

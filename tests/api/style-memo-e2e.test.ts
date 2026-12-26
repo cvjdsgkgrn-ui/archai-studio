@@ -152,15 +152,24 @@ describe('P4 style + memoranda', () => {
     expect(empty.body.error).toBe('备忘内容不能为空');
   });
 
-  it('POST /memoranda/ask 在 P5 前明确 503，不假装成功', async () => {
+  it('POST /memoranda/ask 已接通 AiService：离线模式下先落库提问再写入离线示例回答', async () => {
     const { status, body } = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${projectId}/memoranda/ask`, {
       content: '这个体量还能怎么收？',
     });
-    expect(status).toBe(503);
-    expect(body.error).toContain('AI 未接入');
-    // 关键：问题不该被悄悄丢掉，也不该被写进库假装成功
+    expect(status).toBe(201);
+    expect(body.offline).toBe(true);
+    expect(body.question?.role).toBe('user');
+    expect(body.question?.content).toBe('这个体量还能怎么收？');
+    expect(body.answer?.role).toBe('ai');
+    expect(String(body.answer?.content ?? '')).toContain('离线示例');
+
     const list = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/memoranda`);
-    expect(list.body.some((m: { content: string }) => m.content === '这个体量还能怎么收？')).toBe(false);
+    expect(
+      list.body.some(
+        (m: { content: string; role: string }) => m.role === 'user' && m.content === '这个体量还能怎么收？',
+      ),
+    ).toBe(true);
+    expect(list.body.some((m: { role: string }) => m.role === 'ai')).toBe(true);
   });
 
   it('DELETE 备忘后列表少一条；删不存在 404', async () => {
