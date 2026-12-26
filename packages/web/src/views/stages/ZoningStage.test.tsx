@@ -155,7 +155,7 @@ describe('ZoningStage', () => {
   it('有分区数据时渲染分区名与分区数量', async () => {
     render(<ZoningStage projectId={1} />);
 
-    expect(await screen.findByText('方案 A · 沿街展开')).toBeInTheDocument();
+    expect((await screen.findAllByText('方案 A · 沿街展开')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/1 个分区 · 基地 60×40 m/)).toBeInTheDocument();
     expect(screen.getByTestId('zone-canvas')).toBeInTheDocument();
   });

@@ -30,13 +30,14 @@ export class ZoningController {
   }
 
   @Post('projects/:id/zonings')
-  @ApiOperation({ summary: '按任务书生成一份规则分区' })
+  @ApiOperation({ summary: '按任务书与布局策略生成一份平面分区' })
   create(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>) {
     return this.svc.create(id, {
       site: typeof body.site === 'string' ? body.site : undefined,
       brief: typeof body.brief === 'string' ? body.brief : undefined,
       siteData: (body.site_data as Record<string, unknown>) ?? {},
       name: typeof body.name === 'string' ? body.name : undefined,
+      strategy: typeof body.strategy === 'string' ? body.strategy : undefined,
     });
   }
 

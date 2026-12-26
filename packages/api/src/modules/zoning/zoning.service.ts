@@ -25,6 +25,7 @@ import * as schema from '../../db/schema.js';
 import { HttpError, notFound } from '../../common/http-error.js';
 import { parseJsonColumn } from '../../common/parse-json.js';
 import { ChainService } from '../project/chain.service.js';
+import { buildStrategicZones, STRATEGY_LABELS } from './zoning-strategy.js';
 
 type Db = BetterSQLite3Database<typeof schema>;
 
@@ -214,16 +215,28 @@ export class ZoningService {
     return base;
   }
 
-  /** 规则分区：core 的 planZones 出几何，这里落库。 */
-  create(projectId: number, input: { site?: string; brief?: string; siteData?: Record<string, unknown>; name?: string } = {}): HydratedZoning {
+  /** 规则/策略分区：承接阶段 2 结构化任务书与阶段 4 锁定决策，无结构化清单时退回 core planZones。 */
+  create(
+    projectId: number,
+    input: { site?: string; brief?: string; siteData?: Record<string, unknown>; name?: string; strategy?: string } = {},
+  ): HydratedZoning {
     const { brief, site, siteData, boundary, holes } = this.resolvePlanInput(projectId, input);
     const name = input.name ?? '';
     const base = planZones({ brief, site, siteData });
-    let zones = base.zones;
-    let analysis = base.analysis;
+    const info = base.info;
+    const effectiveArea = Number(siteData.area) > 0 ? Number(siteData.area) : info.area;
+    const strategic = buildStrategicZones({
+      strategy: input.strategy,
+      siteArea: effectiveArea,
+      siteData,
+      fallbackZones: base.zones,
+    });
+    let zones = strategic ? strategic.zones : base.zones;
+    let analysis = strategic ? strategic.analysis : base.analysis;
+    const strategyTag = strategic ? strategic.strategyKey : 'rule';
     let clippedIrregular = false;
     if (boundary.length >= 3) {
-      const clipped = clipZonesToSite(base.zones, boundary, holes);
+      const clipped = clipZonesToSite(zones, boundary, holes);
       if (clipped.clippedCount > 0 || clipped.droppedCount > 0 || clipped.holeAvoidedCount > 0) {
         zones = clipped.zones;
         clippedIrregular = true;
@@ -237,9 +250,9 @@ export class ZoningService {
         analysis = `${analysis} 已按不规则场地红线${holes.length ? '与内洞' : ''}自动裁剪分区（${details}）。`;
       }
     }
-    const info = base.info;
     const siteArea = Number(siteData.area) > 0 && clippedIrregular ? Number(siteData.area) : info.area;
-    const title = name || `${info.width}×${info.depth} m 分区`;
+    const stratLabel = strategic ? STRATEGY_LABELS[strategic.strategyKey] : '';
+    const title = name || (stratLabel ? `${stratLabel} · ${info.width}×${info.depth} m` : `${info.width}×${info.depth} m 分区`);
     const svg = buildSvg({
       zones,
       info: { width: info.width, depth: info.depth, area: siteArea },
@@ -263,7 +276,7 @@ export class ZoningService {
         analysis,
         zones: JSON.stringify(zones),
         svg,
-        strategy: 'rule',
+        strategy: strategyTag,
         site_w: info.width,
         site_d: info.depth,
         site_area: siteArea,

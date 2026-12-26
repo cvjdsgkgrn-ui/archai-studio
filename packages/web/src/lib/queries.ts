@@ -380,6 +380,7 @@ export function useCreateZoning(projectId: number | null) {
       site?: string;
       site_data?: Record<string, unknown>;
       name?: string;
+      strategy?: string;
     }) => api.post<Zoning>(`/projects/${projectId}/zonings`, input),
     onSuccess: () => {
       invalidate();
