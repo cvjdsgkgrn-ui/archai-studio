@@ -43,17 +43,19 @@ export function StageIcon({
     case 'brief':
       return (
         <svg {...p}>
-          <rect x="5" y="3.5" width="14" height="17" rx="2" />
-          <path d="M9 8h6M9 12h6M9 16h4" />
+          <rect x="5" y="4" width="14" height="16.5" rx="2" />
+          <path d="M9 4V3h6v1" />
+          <path d="m8.2 10 1.2 1.2 2.2-2.2M13.5 10h2.5M8.2 14.8l1.2 1.2 2.2-2.2M13.5 14.8h2.5" />
         </svg>
       );
     case 'cases':
       return (
         <svg {...p}>
-          <rect x="3.5" y="4.5" width="7" height="6.5" rx="1.2" />
-          <rect x="13.5" y="4.5" width="7" height="6.5" rx="1.2" />
-          <rect x="3.5" y="13.5" width="7" height="6" rx="1.2" />
-          <rect x="13.5" y="13.5" width="7" height="6" rx="1.2" />
+          <rect x="3.5" y="4.5" width="7.5" height="6.5" rx="1.4" />
+          <rect x="13" y="4.5" width="7.5" height="6.5" rx="1.4" />
+          <rect x="3.5" y="13" width="7.5" height="6.5" rx="1.4" />
+          <path d="m14.2 18.2 2-2.3 1.5 1.5 1.6-2 1.2 2.8" />
+          <rect x="13" y="13" width="7.5" height="6.5" rx="1.4" />
         </svg>
       );
     case 'debate':
@@ -80,8 +82,10 @@ export function StageIcon({
     case 'style':
       return (
         <svg {...p}>
-          <path d="M5 19h14M6.5 19V7l5.5-3 5.5 3v12" />
-          <path d="M9.5 10h1.5M13 10h1.5M9.5 14h1.5M13 14h1.5" />
+          <rect x="4" y="4" width="6.5" height="16" rx="1.4" />
+          <path d="M10.5 7.5h7.2a1.8 1.8 0 0 1 1.8 1.8v8.9a1.8 1.8 0 0 1-1.8 1.8h-7.2" />
+          <circle cx="7.25" cy="16.2" r="1" fill="currentColor" stroke="none" />
+          <path d="M13.5 11.5h3.5M13.5 15.5h3.5" />
         </svg>
       );
     case 'chain':
@@ -102,8 +106,8 @@ export function StageIcon({
     case 'deepen':
       return (
         <svg {...p}>
-          <rect x="4" y="4" width="16" height="16" rx="2" />
-          <path d="m8.5 12.5 2.4 2.4 4.8-5.2" />
+          <path d="M4.5 19.5h15M6.5 19.5V7.5l5.5-3 5.5 3v12" />
+          <path d="m9.5 13 1.8 1.8 3.6-3.8" />
         </svg>
       );
     default:

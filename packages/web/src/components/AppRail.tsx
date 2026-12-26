@@ -9,12 +9,28 @@ import { hasInsetTitleBar } from '../lib/platform.js';
 import { useAuthSession, useLogoutAuth } from '../lib/queries.js';
 import { useWorkspaceUi } from './Notifications.js';
 
-/** 品牌标记：一个「剖面里的房子」，与旧的屋顶图标区分开。 */
+/** 品牌标记：将字母 A 异化为悬挑屋顶与拱门入口的现代建筑立面，与桌面端 App 图标保持一致。 */
 function BrandMark() {
   return (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M4 19V9l8-5 8 5v10" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-      <path d="M8 19v-6h8v6M4 19h16" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+      {/* 悬挑斜屋顶与右侧主体斜柱 */}
+      <path
+        d="M4.5 9.2 12 4.5 19.5 19.5h-4.2l-1.5-3.4"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* 左侧斜墙与底部拱门洞口 */}
+      <path
+        d="M9.6 8.2 5.2 19.5h4.1v-3.2a2.7 2.7 0 0 1 5.4 0v3.2"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* 中部横梁构成 A 字横杠 */}
+      <path d="M8.5 13h7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
     </svg>
   );
 }
@@ -22,7 +38,10 @@ function BrandMark() {
 function ProjectsIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+      <rect x="3.5" y="4" width="7" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.7" />
+      <rect x="13.5" y="4" width="7" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.7" />
+      <rect x="3.5" y="13.5" width="7" height="6.5" rx="1.6" stroke="currentColor" strokeWidth="1.7" />
+      <rect x="13.5" y="13.5" width="7" height="6.5" rx="1.6" stroke="currentColor" strokeWidth="1.7" />
     </svg>
   );
 }
@@ -30,17 +49,32 @@ function ProjectsIcon() {
 function AgentIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-      <path d="m18 16 .8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8L18 16Z" fill="currentColor" />
+      <path
+        d="m12 3.2 1.85 5.15L19 10.2l-5.15 1.85L12 17.2l-1.85-5.15L5 10.2l5.15-1.85L12 3.2Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="m18.2 15.6.75 2.05L21 18.4l-2.05.75-.75 2.05-.75-2.05L15.4 18.4l2.05-.75.75-2.05Z"
+        fill="currentColor"
+      />
     </svg>
   );
 }
 
+/** 齿轮设置图标（替换旧版类似“小太阳”的放射线图标）。 */
 function SettingsIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17 5.6 18.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <path
+        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
