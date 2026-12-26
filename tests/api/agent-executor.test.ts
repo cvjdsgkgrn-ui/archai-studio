@@ -7,6 +7,9 @@ import { ProjectRepository } from '../../packages/api/src/modules/project/projec
 import { ZoningService } from '../../packages/api/src/modules/zoning/zoning.service.js';
 import { MassingService } from '../../packages/api/src/modules/massing/massing.service.js';
 import { ChainService } from '../../packages/api/src/modules/project/chain.service.js';
+import { StyleService } from '../../packages/api/src/modules/style/style.service.js';
+import { AssetService } from '../../packages/api/src/modules/asset/asset.service.js';
+import { DebateService } from '../../packages/api/src/modules/debate/debate.service.js';
 import { AgentToolExecutor } from '../../packages/api/src/modules/agent/agent-tool.executor.js';
 
 function tempDir(): string {
@@ -27,7 +30,15 @@ describe('Agent 工具执行器', () => {
     const chain = new ChainService(opened.db);
     const zoning = new ZoningService(opened.db, chain);
     const massing = new MassingService(opened.db, zoning, chain);
-    exec = new AgentToolExecutor(projects, zoning, massing, chain);
+    const styles = new StyleService(opened.db, chain);
+    const assets = new AssetService(opened.db, chain);
+    const debates = new DebateService(opened.db, chain);
+    exec = new AgentToolExecutor(projects, zoning, massing, chain, {
+      styles,
+      assets,
+      debates,
+      db: opened.db,
+    });
 
     const p = projects.create({
       name: 'Agent 测试项目',
@@ -110,10 +121,34 @@ describe('Agent 工具执行器', () => {
     const out = await exec.run('inspect_exports', { projectId, massingId: massings.id });
     expect(out.ok).toBe(true);
     const result = out.result as { formats: { format: string; use: string }[] };
-    expect(result.formats.length).toBe(4);
+    expect(result.formats.length).toBe(6);
+    expect(result.formats.map((f) => f.format)).toEqual(
+      expect.arrayContaining(['OBJ', 'DXF', 'IFC4', '3DM', 'GLB/GLTF', 'SVG']),
+    );
     for (const f of result.formats) {
       expect(f.use.length).toBeGreaterThan(3);
     }
+  });
+
+  it('save_massing_form 修改旋转角与坡屋顶并落库', async () => {
+    const massings = raw.prepare('SELECT id FROM massings ORDER BY id DESC LIMIT 1').get() as { id: number };
+    const out = await exec.run('save_massing_form', {
+      projectId,
+      massingId: massings.id,
+      rotDeg: 30,
+      roofType: 'gable',
+      roofHeight: 3.5,
+    });
+    expect(out.ok).toBe(true);
+    const result = out.result as {
+      saved: boolean;
+      updatedBlocks: number;
+      blocks: { rotDeg: number; roof: { type: string; height: number } }[];
+    };
+    expect(result.saved).toBe(true);
+    expect(result.updatedBlocks).toBeGreaterThan(0);
+    expect(result.blocks[0]?.rotDeg).toBe(30);
+    expect(result.blocks[0]?.roof).toEqual({ type: 'gable', height: 3.5 });
   });
 
   it('inspect_exports 拒绝跨项目访问', async () => {
@@ -152,6 +187,114 @@ describe('Agent 工具执行器', () => {
     };
     expect(row.kind).toBe('note');
     expect(row.body).toBe('先确认退线');
+  });
+
+  it('save_style 将风格评估落库并写入思维链', async () => {
+    const out = await exec.run('save_style', { projectId });
+    expect(out.ok).toBe(true);
+    const result = out.result as { saved: boolean; styleId: number; dims: unknown[] };
+    expect(result.saved).toBe(true);
+    expect(result.styleId).toBeGreaterThan(0);
+    expect(result.dims.length).toBeGreaterThan(0);
+    const count = raw.prepare('SELECT COUNT(*) AS c FROM styles WHERE project_id = ?').get(projectId) as { c: number };
+    expect(count.c).toBe(1);
+  });
+
+  it('save_asset 与 list_assets 闭环读写第 9 阶段素材', async () => {
+    const created = await exec.run('save_asset', {
+      projectId,
+      name: '剧场声学剖面参考.pdf',
+      kind: 'reference',
+      note: '观演厅混响时间对标',
+    });
+    expect(created.ok).toBe(true);
+    const cRes = created.result as { saved: boolean; assetId: number; name: string };
+    expect(cRes.saved).toBe(true);
+    expect(cRes.assetId).toBeGreaterThan(0);
+
+    const listed = await exec.run('list_assets', { projectId });
+    expect(listed.ok).toBe(true);
+    const items = listed.result as { id: number; name: string; kind: string }[];
+    expect(items.some((a) => a.id === cRes.assetId && a.name === '剧场声学剖面参考.pdf')).toBe(true);
+  });
+
+  it('get_deepen 基于最新体块返回第 10 阶段构件与回校清单摘要', async () => {
+    const out = await exec.run('get_deepen', { projectId, columnGrid: '8,8' });
+    expect(out.ok).toBe(true);
+    const result = out.result as {
+      ok: boolean;
+      blocks: number;
+      floors: number;
+      totalComponents: number;
+      checklistCount: number;
+    };
+    expect(result.ok).toBe(true);
+    expect(result.blocks).toBeGreaterThan(0);
+    expect(result.floors).toBeGreaterThan(0);
+    expect(result.totalComponents).toBeGreaterThan(0);
+    expect(result.checklistCount).toBeGreaterThan(0);
+  });
+
+  it('save_debate 发起并落库第 4 阶段辩论，get_debate 可读回最新记录', async () => {
+    const saved = await exec.run('save_debate', {
+      projectId,
+      direction: '沿街架空与内院退台组合',
+    });
+    expect(saved.ok).toBe(true);
+    const sRes = saved.result as {
+      saved: boolean;
+      debateId: number;
+      direction: string;
+      rounds: number;
+      resolution: string;
+    };
+    expect(sRes.saved).toBe(true);
+    expect(sRes.debateId).toBeGreaterThan(0);
+    expect(sRes.direction).toBe('沿街架空与内院退台组合');
+    expect(sRes.rounds).toBeGreaterThanOrEqual(4);
+    expect(sRes.resolution.length).toBeGreaterThan(0);
+
+    const latest = await exec.run('get_debate', { projectId });
+    expect(latest.ok).toBe(true);
+    expect((latest.result as { debateId: number }).debateId).toBe(sRes.debateId);
+  });
+
+  it('save_deepen_check 计算回校复核并归档到 backcheck_runs', async () => {
+    const deepen = await exec.run('get_deepen', { projectId, columnGrid: '8,8' });
+    expect(deepen.ok).toBe(true);
+    const sample = (deepen.result as { criteriaSample: { code?: string; label: string; expected: number }[] })
+      .criteriaSample;
+    expect(sample.length).toBeGreaterThan(0);
+    const first = sample[0]!;
+    const key = first.code ?? first.label;
+
+    const checked = await exec.run('save_deepen_check', {
+      projectId,
+      measured: JSON.stringify({ [key]: first.expected }),
+      columnGrid: '8,8',
+    });
+    expect(checked.ok).toBe(true);
+    const cRes = checked.result as {
+      ok: boolean;
+      saved: boolean;
+      archived: boolean;
+      summary: { total: number; pass: number; fail: number; unanswered: number };
+    };
+    expect(cRes.ok).toBe(true);
+    expect(cRes.saved).toBe(true);
+    expect(cRes.archived).toBe(true);
+    expect(cRes.summary.total).toBe(1);
+    expect(cRes.summary.pass).toBe(1);
+    expect(cRes.summary.fail).toBe(0);
+
+    const count = raw
+      .prepare('SELECT COUNT(*) AS c FROM backcheck_runs WHERE project_id = ?')
+      .get(projectId) as { c: number };
+    expect(count.c).toBe(1);
+
+    const bad = await exec.run('save_deepen_check', { projectId, measured: 'not-json' });
+    expect(bad.ok).toBe(true);
+    expect((bad.result as { error?: string }).error).toContain('JSON 对象');
   });
 
   it('工具报错时原文返回，不改写', async () => {

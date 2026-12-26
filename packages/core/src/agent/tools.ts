@@ -146,9 +146,30 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
     },
   },
   {
+    name: 'save_massing_form',
+    description:
+      '修改已有体块的旋转角（rotDeg）、坡屋顶形态（flat/shed/gable/hip 及坡高）或层数/层高并写库。不传 blockId/blockLabel 时批量作用于全部体块。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        massingId: { type: 'integer', description: '体块方案 ID；不传默认该项目最新方案' },
+        blockId: { type: 'string', description: '目标体块 ID；不传则尝试按 blockLabel 匹配或批量修改全部体块' },
+        blockLabel: { type: 'string', description: '目标体块名称关键字（如「剧场」「主楼」）' },
+        rotDeg: { type: 'number', description: '旋转角（度，-180 到 180）' },
+        roofType: { type: 'string', description: '屋顶形态：flat 平屋顶 / shed 单坡 / gable 双坡 / hip 四坡' },
+        roofHeight: { type: 'number', description: '坡屋顶高度（米，0.5 到 15）' },
+        layers: { type: 'integer', description: '层数（1 到 40）' },
+        floorH: { type: 'number', description: '层高（米，2.2 到 8）' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
     name: 'inspect_exports',
     description:
-      '列出某个体块能导出什么（OBJ/DXF/IFC/轴测/剖面），带面数与构件数。要说「能导出什么」或核对尺寸时用它，不要凭印象报格式。',
+      '列出某个体块能导出什么（OBJ/DXF/IFC/.3dm/GLB/轴测/剖面），带面数、构件数与屋顶/旋转形态摘要。要说「能导出什么」或核对尺寸时用它，不要凭印象报格式。',
     tier: 'read',
     parameters: {
       type: 'object',
@@ -306,9 +327,32 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
     },
   },
   {
+    name: 'save_debate',
+    description: '发起并保存第 4 阶段人机辩论（写库并记入思维链），针对给定的设计方向生成四维交锋与收敛结论。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        direction: { type: 'string', description: '拟辩论的设计方向或核心争议，不传按项目任务书自动归纳' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
     name: 'compute_style',
     description: '根据任务书与案例库做第 7 阶段风格关键词评分与主导意向建议（只算，不写库）。',
     tier: 'compute',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'save_style',
+    description: '执行第 7 阶段风格规则评估并将结果落库写入思维链。用户要求保存或自动推进风格阶段时调用。',
+    tier: 'write-data',
     parameters: {
       type: 'object',
       properties: { projectId: { type: 'integer' } },
@@ -326,6 +370,63 @@ export const AGENT_TOOLS: readonly ToolDefinition[] = [
         limit: { type: 'integer', description: '最多返回条数，默认 12' },
       },
       required: ['projectId'],
+    },
+  },
+  {
+    name: 'list_assets',
+    description: '列出第 9 阶段已登记的复用素材（名称、类型、路径、链接与标签）。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'save_asset',
+    description: '在第 9 阶段登记一条建模或出图素材（写库并记入思维链）。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        name: { type: 'string', description: '素材名称' },
+        kind: { type: 'string', description: '类型：image 图片 / model 模型 / drawing 图纸 / reference 参考资料 / link 链接' },
+        path: { type: 'string', description: '本地路径（可选）' },
+        url: { type: 'string', description: '外部链接（可选）' },
+        note: { type: 'string', description: '备注说明（可选）' },
+      },
+      required: ['projectId', 'name'],
+    },
+  },
+  {
+    name: 'get_deepen',
+    description: '读取第 10 阶段深化指令与回校清单摘要（体块楼层、构件数量、正负零与容差口径），用于交付前核对。',
+    tier: 'read',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        columnGrid: { type: 'string', description: '柱网跨度（米），如 8,8 或 6；不传默认 8×8' },
+      },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'save_deepen_check',
+    description: '提交第 10 阶段实测值执行回校复核并归档到回校历史（写库），返回通过项、未通过项与未实测项清单。',
+    tier: 'write-data',
+    parameters: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        measured: {
+          type: 'string',
+          description: '实测键值 JSON 对象，键为回校项 code 或 label、值为数字，如 {"datum.elevation":0}',
+        },
+        columnGrid: { type: 'string', description: '柱网跨度（米），如 8,8 或 6；不传默认 8×8' },
+      },
+      required: ['projectId', 'measured'],
     },
   },
   {

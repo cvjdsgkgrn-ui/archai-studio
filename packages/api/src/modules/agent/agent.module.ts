@@ -10,6 +10,9 @@ import { SiteModule } from '../site/site.module.js';
 import { CaseModule } from '../case/case.module.js';
 import { DebateModule } from '../debate/debate.module.js';
 import { MemoModule } from '../memo/memo.module.js';
+import { AttachmentModule } from '../attachment/attachment.module.js';
+import { StyleModule } from '../style/style.module.js';
+import { AssetModule } from '../asset/asset.module.js';
 
 @Module({
   imports: [
@@ -22,6 +25,9 @@ import { MemoModule } from '../memo/memo.module.js';
     CaseModule,
     DebateModule,
     MemoModule,
+    AttachmentModule,
+    StyleModule,
+    AssetModule,
   ],
   controllers: [AgentController],
   providers: [agentRepoProvider, agentExecutorProvider, agentRunnerProvider],

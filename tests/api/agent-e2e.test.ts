@@ -157,4 +157,48 @@ describe('P5 Agent API', () => {
     expect(dupRes.status).toBe(201);
     expect((dupRes.body as { name: string }).name).toContain('(副本)');
   });
+
+  it('POST /agent/run 支持 attachmentIds 自动读取当前项目附件正文，并隔离跨项目附件', async () => {
+    const p1Res = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: '附件读取项目 A',
+    });
+    const p2Res = await inject(app as NestFastifyApplication, 'POST', '/api/v1/projects', {
+      name: '附件隔离项目 B',
+    });
+    const p1Id = (p1Res.body as { id: number }).id;
+    const p2Id = (p2Res.body as { id: number }).id;
+
+    const textContent = '屋顶需预留 300㎡ 公共观景平台，建筑限高 21m。';
+    const upRes = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${p1Id}/attachments`, {
+      name: '补充设计条件.txt',
+      mime: 'text/plain',
+      data: Buffer.from(textContent, 'utf8').toString('base64'),
+    });
+    expect(upRes.status).toBe(201);
+    const attId = (upRes.body as { id: number }).id;
+
+    // 当前项目：自动读取附件正文并在回复中回显摘要
+    const runOk = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId: p1Id,
+      question: '请先看看我刚上传的补充条件',
+      attachmentIds: [attId],
+      allowOfflineTools: true,
+    });
+    expect(runOk.status).toBe(201);
+    const okReply = (runOk.body as { reply: string }).reply;
+    expect(okReply).toContain('补充设计条件.txt');
+    expect(okReply).toContain('300㎡ 公共观景平台');
+
+    // 跨项目：拿项目 A 的附件 ID 在项目 B 里调用，不得泄露任何内容
+    const runCross = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId: p2Id,
+      question: '请先看看附件',
+      attachmentIds: [attId],
+      allowOfflineTools: true,
+    });
+    expect(runCross.status).toBe(201);
+    const crossReply = (runCross.body as { reply: string }).reply;
+    expect(crossReply).not.toContain('补充设计条件.txt');
+    expect(crossReply).not.toContain('300㎡ 公共观景平台');
+  });
 });

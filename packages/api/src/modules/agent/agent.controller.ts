@@ -82,6 +82,17 @@ export class AgentController {
     return this.repo.deleteSession(id);
   }
 
+  private parseAttachmentIds(raw: unknown): number[] {
+    if (!Array.isArray(raw)) return [];
+    const ids = new Set<number>();
+    for (const item of raw) {
+      const n = Number(item);
+      if (Number.isInteger(n) && n > 0) ids.add(n);
+      if (ids.size >= 5) break;
+    }
+    return Array.from(ids);
+  }
+
   @Post('run')
   @ApiOperation({ summary: '跑一轮 Agent（模型决定工具，服务端执行）' })
   run(@Body() body: Record<string, unknown>) {
@@ -89,6 +100,7 @@ export class AgentController {
       projectId: typeof body.projectId === 'number' ? body.projectId : null,
       sessionId: typeof body.sessionId === 'number' ? body.sessionId : null,
       question: String(body.question ?? ''),
+      attachmentIds: this.parseAttachmentIds(body.attachmentIds),
       history: Array.isArray(body.history)
         ? (body.history as { role: 'user' | 'assistant'; content: string }[])
         : [],
@@ -131,6 +143,7 @@ export class AgentController {
         projectId: typeof body.projectId === 'number' ? body.projectId : null,
         sessionId: typeof body.sessionId === 'number' ? body.sessionId : null,
         question,
+        attachmentIds: this.parseAttachmentIds(body.attachmentIds),
         history: Array.isArray(body.history)
           ? (body.history as { role: 'user' | 'assistant'; content: string }[])
           : [],

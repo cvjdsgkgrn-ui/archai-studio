@@ -5,6 +5,8 @@
 //   2. **compute 档绝不写库**：算完就返回，落库是 save_* / append_* 的事
 //   3. **数字只来自工具**：每个返回值都是确定性算法的输出，不夹带模型生成的数
 import { Inject, Injectable } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import {
   boundsOfPoints,
   gateToolCall,
@@ -15,6 +17,7 @@ import {
   type StyleCase,
   type ToolDefinition,
 } from '@archai/core';
+import type * as schema from '../../db/schema.js';
 import { ProjectRepository } from '../project/project.repository.js';
 import { ZoningService } from '../zoning/zoning.service.js';
 import { MassingService } from '../massing/massing.service.js';
@@ -23,6 +26,8 @@ import type { SiteService } from '../site/site.service.js';
 import type { CaseService } from '../case/case.service.js';
 import type { DebateService } from '../debate/debate.service.js';
 import type { MemoService } from '../memo/memo.service.js';
+import type { StyleService } from '../style/style.service.js';
+import type { AssetService } from '../asset/asset.service.js';
 import { PROJECT_REPO } from '../project/project.tokens.js';
 import { ZONING_SVC } from '../zoning/zoning.tokens.js';
 import { MASSING_SVC } from '../massing/massing.tokens.js';
@@ -39,6 +44,20 @@ export interface AgentToolExtras {
   cases?: CaseService;
   debates?: DebateService;
   memos?: MemoService;
+  styles?: StyleService;
+  assets?: AssetService;
+  db?: BetterSQLite3Database<typeof schema>;
+}
+
+function parseColumnGridArg(raw: unknown): { x: number; y: number } | undefined {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return undefined;
+  const parts = text.split(',');
+  if (parts.length > 2) return undefined;
+  const gx = Number(parts[0]?.trim() ?? '');
+  const gy = parts.length === 2 ? Number(parts[1]?.trim() ?? '') : gx;
+  if (!Number.isFinite(gx) || !Number.isFinite(gy) || gx <= 0 || gy <= 0) return undefined;
+  return { x: gx, y: gy };
 }
 
 @Injectable()
@@ -188,6 +207,25 @@ export class AgentToolExecutor {
           model: latest.model,
         };
       }
+      case 'save_debate': {
+        const pid = num(args.projectId);
+        const project = this.projects.get(pid);
+        if (!this.extras.debates) return { error: '当前实例未挂载辩论服务' };
+        const rawDir = typeof args.direction === 'string' ? args.direction.trim() : '';
+        const fallbackDir = String(project.brief ?? '').trim().slice(0, 80) || project.name;
+        const created = await this.extras.debates.create(pid, {
+          direction: rawDir || fallbackDir,
+        });
+        return {
+          saved: true,
+          debateId: created.id,
+          direction: created.direction,
+          resolution: created.resolution,
+          confidence: created.confidence,
+          rounds: created.rounds.length,
+          model: created.model,
+        };
+      }
       case 'compute_zoning': {
         // compute 档：不落库，与 save_zoning 共用同一套第 1 阶段场地尺寸与任务书解析。
         const base = this.zoning.preview(num(args.projectId), {
@@ -269,8 +307,98 @@ export class AgentToolExecutor {
             mD: b.mD,
             layers: b.layers,
             mH: b.mH,
+            ...(b.rotDeg !== undefined ? { rotDeg: b.rotDeg } : {}),
+            ...(b.roof ? { roof: b.roof } : {}),
           })),
           totalFloorArea: massing.total_floor_area,
+        };
+      }
+      case 'save_massing_form': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        const targetId = args.massingId === undefined ? null : num(args.massingId);
+        const current = targetId ? this.massing.get(targetId) : this.massing.list(pid)[0];
+        if (!current) {
+          return { saved: false, error: '当前项目还没有体块方案，请先执行 save_massing 生成体块' };
+        }
+        if (Number(current.project_id) !== pid) {
+          return { saved: false, error: '指定的体块方案不属于当前项目' };
+        }
+
+        const blockId = typeof args.blockId === 'string' ? args.blockId.trim() : '';
+        const blockLabel = typeof args.blockLabel === 'string' ? args.blockLabel.trim() : '';
+        const hasRot = args.rotDeg !== undefined && Number.isFinite(Number(args.rotDeg));
+        const rawRoofType = typeof args.roofType === 'string' ? args.roofType.trim() : '';
+        const validRoofType =
+          rawRoofType === 'flat' || rawRoofType === 'shed' || rawRoofType === 'gable' || rawRoofType === 'hip'
+            ? rawRoofType
+            : null;
+        const hasRoofHeight = args.roofHeight !== undefined && Number.isFinite(Number(args.roofHeight));
+        const hasLayers = args.layers !== undefined && Number.isFinite(Number(args.layers));
+        const hasFloorH = args.floorH !== undefined && Number.isFinite(Number(args.floorH));
+
+        let matchedCount = 0;
+        const nextBlocks = current.blocks.map((b) => {
+          const hit = blockId
+            ? b.id === blockId
+            : blockLabel
+              ? b.label.includes(blockLabel)
+              : true;
+          if (!hit) return b;
+          matchedCount += 1;
+
+          const nextLayers = hasLayers
+            ? Math.max(1, Math.min(40, Math.round(Number(args.layers))))
+            : b.layers;
+          const nextFloorH = hasFloorH
+            ? Math.max(2.2, Math.min(8, Number(args.floorH)))
+            : b.floorH;
+          const nextHeights =
+            hasLayers || hasFloorH
+              ? Array.from({ length: nextLayers }, () => nextFloorH)
+              : b.heights;
+          const nextRoof =
+            validRoofType !== null || hasRoofHeight
+              ? {
+                  type: validRoofType ?? b.roof?.type ?? 'flat',
+                  height: Math.max(
+                    0.5,
+                    Math.min(15, hasRoofHeight ? Number(args.roofHeight) : b.roof?.height ?? 2.4),
+                  ),
+                }
+              : b.roof;
+
+          return {
+            ...b,
+            layers: nextLayers,
+            floorH: nextFloorH,
+            heights: nextHeights,
+            ...(hasRot ? { rotDeg: Number(args.rotDeg) } : {}),
+            ...(nextRoof ? { roof: nextRoof } : {}),
+          };
+        });
+
+        if (matchedCount === 0) {
+          return {
+            saved: false,
+            error: `未找到匹配的体块（blockId=${blockId || '无'}，blockLabel=${blockLabel || '无'}）`,
+          };
+        }
+
+        const updated = this.massing.update(current.id, { blocks: nextBlocks });
+        return {
+          saved: true,
+          massingId: updated.id,
+          updatedBlocks: matchedCount,
+          totalFloorArea: updated.total_floor_area,
+          blocks: updated.blocks.map((b) => ({
+            id: b.id,
+            label: b.label,
+            layers: b.layers,
+            mH: b.mH,
+            rotDeg: b.rotDeg ?? 0,
+            roof: b.roof ?? { type: 'flat', height: 0 },
+          })),
         };
       }
       case 'compute_style': {
@@ -288,6 +416,151 @@ export class AgentToolExecutor {
           suggestion: res.suggestion || offlineSuggestion(res.leading),
         };
       }
+      case 'save_style': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.styles) return { error: '当前实例未挂载风格服务' };
+        const created = this.extras.styles.create(pid);
+        return {
+          saved: true,
+          styleId: created.id,
+          leading: created.leading,
+          dims: created.dims,
+          suggestion: created.suggestion ?? '',
+        };
+      }
+      case 'list_assets': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.assets) return { error: '当前实例未挂载素材服务' };
+        return this.extras.assets.list(pid).map((a) => ({
+          id: a.id,
+          name: a.name,
+          kind: a.kind,
+          path: a.path,
+          url: a.url,
+          tags: a.tags,
+        }));
+      }
+      case 'save_asset': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        if (!this.extras.assets) return { error: '当前实例未挂载素材服务' };
+        const created = this.extras.assets.create(pid, {
+          name: args.name,
+          kind: typeof args.kind === 'string' && args.kind.trim() ? args.kind.trim() : 'reference',
+          path: typeof args.path === 'string' ? args.path : '',
+          url: typeof args.url === 'string' ? args.url : '',
+          note: typeof args.note === 'string' ? args.note : '',
+        });
+        return {
+          saved: true,
+          assetId: created.id,
+          name: created.name,
+          kind: created.kind,
+        };
+      }
+      case 'get_deepen': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        const [latest] = this.massing.list(pid);
+        if (!latest || latest.blocks.length === 0) {
+          return { ok: false, note: '项目还没有体块，先做体块阶段' };
+        }
+        const columnGrid = parseColumnGridArg(args.columnGrid);
+        const { buildDeepenInstruction, planBackcheck } = await import('@archai/core');
+        const instruction = buildDeepenInstruction({
+          projectId: pid,
+          blocks: latest.blocks,
+          levels: latest.levels,
+          columnGrid,
+        });
+        const planned = planBackcheck(instruction);
+        let totalFloors = 0;
+        let totalComponents = 0;
+        for (const blk of instruction.blocks) {
+          totalFloors += blk.floors.length;
+          for (const fl of blk.floors) {
+            for (const comp of fl.components) {
+              totalComponents += comp.qty;
+            }
+          }
+        }
+        return {
+          ok: true,
+          version: instruction.version,
+          datum: instruction.datum,
+          tolerance: instruction.tolerance,
+          blocks: instruction.blocks.length,
+          floors: totalFloors,
+          totalComponents,
+          checklistCount: planned.length,
+          criteriaSample: planned.slice(0, 8).map((c) => ({
+            ...(c.code ? { code: c.code } : {}),
+            label: c.label,
+            expected: c.expected,
+            unit: c.unit,
+          })),
+        };
+      }
+      case 'save_deepen_check': {
+        const pid = num(args.projectId);
+        this.projects.get(pid);
+        const [latest] = this.massing.list(pid);
+        if (!latest || latest.blocks.length === 0) {
+          return { ok: false, note: '项目还没有体块，先做体块阶段' };
+        }
+        let rawMeasured: unknown = args.measured;
+        if (typeof rawMeasured === 'string') {
+          try {
+            rawMeasured = JSON.parse(rawMeasured) as unknown;
+          } catch {
+            return { ok: false, error: 'measured 必须是 JSON 对象，键为回校项 code 或 label、值为数字' };
+          }
+        }
+        if (!rawMeasured || typeof rawMeasured !== 'object' || Array.isArray(rawMeasured)) {
+          return { ok: false, error: 'measured 必须是 JSON 对象，键为回校项 code 或 label、值为数字' };
+        }
+        const measured: Record<string, number> = {};
+        for (const [k, v] of Object.entries(rawMeasured as Record<string, unknown>)) {
+          const n = typeof v === 'number' ? v : Number(v);
+          if (Number.isFinite(n)) measured[k] = n;
+        }
+        const columnGrid = parseColumnGridArg(args.columnGrid);
+        const { backcheckRows, buildDeepenInstruction, fillActuals, planBackcheck } = await import('@archai/core');
+        const instruction = buildDeepenInstruction({
+          projectId: pid,
+          blocks: latest.blocks,
+          levels: latest.levels,
+          columnGrid,
+        });
+        const planned = planBackcheck(instruction);
+        const { filled, unanswered } = fillActuals(planned, measured);
+        const rows = backcheckRows({ criteria: filled });
+        const total = rows.length;
+        const pass = rows.filter((row) => row.verdict === 'ok').length;
+        const summary = { total, pass, fail: total - pass, unanswered: unanswered.length };
+        const payload = { ok: true, projectId: pid, rows, summary, unanswered };
+        let archived = false;
+        if (this.extras.db) {
+          try {
+            this.extras.db.run(
+              sql`INSERT INTO backcheck_runs (project_id, payload) VALUES (${pid}, ${JSON.stringify(payload)})`,
+            );
+            this.extras.db.run(
+              sql`DELETE FROM backcheck_runs
+                  WHERE project_id = ${pid}
+                    AND id NOT IN (
+                      SELECT id FROM backcheck_runs WHERE project_id = ${pid} ORDER BY id DESC LIMIT 20
+                    )`,
+            );
+            archived = true;
+          } catch {
+            archived = false;
+          }
+        }
+        return { ...payload, saved: archived, archived };
+      }
       case 'list_chain': {
         const pid = num(args.projectId);
         this.projects.get(pid);
@@ -304,19 +577,26 @@ export class AgentToolExecutor {
         const pid = num(args.projectId);
         const project = this.projects.get(pid);
         const counts = this.projects.counts(pid);
-        const stageMap = this.projects.stageDone(project, counts);
+        const stale = this.projects.staleStages(pid, counts);
+        const stageMap = this.projects.stageDone(project, counts, stale);
         const stages = STAGES.map((s) => ({
           index: s.index,
           key: s.key,
           label: s.label,
           status: stageMap[s.key] ?? 'pending',
+          ...(stale[s.key] ? { staleReasons: stale[s.key]!.reasons } : {}),
         }));
+        const staleStages = stages
+          .filter((s) => Boolean(stale[s.key]))
+          .map((s) => `${s.index}.${s.label}（${stale[s.key]!.reasons.join('、')}）`);
         return {
           projectId: project.id,
           name: project.name,
           doneCount: stages.filter((s) => s.status === 'done').length,
           totalStages: stages.length,
-          missing: stages.filter((s) => s.status !== 'done').map((s) => `${s.index}.${s.label}`),
+          missing: stages.filter((s) => s.status === 'pending').map((s) => `${s.index}.${s.label}`),
+          staleStages,
+          stale,
           stages,
           counts,
         };
@@ -352,14 +632,35 @@ export class AgentToolExecutor {
           d: Number(savedSite.depth ?? 0) || 0,
         } as never);
         const ifc = (await import('@archai/core')).ifcSummary({ blocks: massing.blocks });
+        const roofBlocks = massing.blocks.filter((b) => b.roof && b.roof.type !== 'flat');
+        const rotatedBlocks = massing.blocks.filter((b) => Math.abs(Number(b.rotDeg) || 0) >= 0.01);
+        const maxRidgeHeight = Math.round(
+          Math.max(
+            0,
+            ...massing.blocks.map(
+              (b) =>
+                (Number(b.baseElev) || 0) +
+                (Number(b.mH) || 0) +
+                (b.roof && b.roof.type !== 'flat' ? Number(b.roof.height) || 0 : 0),
+            ),
+          ) * 100,
+        ) / 100;
         return {
           // 每个格式带一句「给谁用」，模型才不会把 DXF 说成给 Revit 的
           formats: [
             { format: 'OBJ', unit: '米', use: 'SketchUp / Rhino / Blender', blocks: massing.blocks.length },
             { format: 'DXF', unit: '毫米', use: 'AutoCAD / 中望 / 浩辰', faces: dxf.faces },
             { format: 'IFC4', unit: '米', use: 'Revit / ArchiCAD / BricsCAD', slabs: ifc.slabs, storeys: ifc.storeys },
+            { format: '3DM', unit: '米', use: 'Rhino（闭合实体 Brep，含旋转与坡屋顶）', blocks: massing.blocks.length, roofs: roofBlocks.length },
+            { format: 'GLB/GLTF', unit: '米', use: '浏览器实时三维导出（含表皮与坡屋顶）', blocks: massing.blocks.length },
             { format: 'SVG', unit: '米', use: '浏览器 / 矢量编辑', axo: out.axo.length > 0, section: out.section.length > 0 },
           ],
+          formSummary: {
+            blocks: massing.blocks.length,
+            roofBlocks: roofBlocks.length,
+            rotatedBlocks: rotatedBlocks.length,
+            maxRidgeHeight,
+          },
           totalFloorArea: massing.total_floor_area,
         };
       }

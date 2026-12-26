@@ -57,7 +57,7 @@ describe('Agent 算术工具', () => {
     for (const t of toolsByTier('compute')) {
       expect(t.name.startsWith('compute_') || t.name === 'check_constraints').toBe(true);
     }
-    expect(AGENT_TOOLS.length).toBe(23);
+    expect(AGENT_TOOLS.length).toBe(30);
   });
 
   it('compute_area：按层数逐块展开，不按平均层数', async () => {

@@ -8,6 +8,8 @@ import { AiService } from '../ai/ai.service.js';
 import { AgentToolExecutor, type ToolRunResult } from './agent-tool.executor.js';
 import { AgentRepository } from './agent.repository.js';
 import { AI_SVC } from '../ai/ai.tokens.js';
+import { ATTACHMENT_SVC } from '../attachment/attachment.tokens.js';
+import type { AttachmentService } from '../attachment/attachment.service.js';
 import { badRequest } from '../../common/http-error.js';
 import { AGENT_EXECUTOR, AGENT_REPO } from './agent.tokens.js';
 
@@ -40,6 +42,8 @@ export interface AgentRunInput {
   projectId?: number | null;
   sessionId?: number | null;
   question: string;
+  /** 本轮附带的项目附件 ID：服务端校验归属并自动抽取文本注入上下文 */
+  attachmentIds?: number[];
   history?: { role: 'user' | 'assistant'; content: string }[];
   maxRounds?: number;
   /** 只读模式：写类工具会被闸门拒绝 */
@@ -49,6 +53,15 @@ export interface AgentRunInput {
   stage?: string;
   signal?: AbortSignal;
   onEvent?: (evt: AgentStreamEvent) => void;
+}
+
+interface AttachmentExcerpt {
+  id: number;
+  name: string;
+  kind: string;
+  size: number;
+  text?: string;
+  note?: string;
 }
 
 const SYSTEM = [
@@ -113,13 +126,24 @@ export function summarizeStep(step: AgentStep): string {
   }
   if ('leading' in obj && 'dims' in obj) {
     const leading = (obj.leading as string[] | undefined)?.join('、') || '暂无';
-    return `主导风格：${leading}`;
+    return 'styleId' in obj ? `风格 #${obj.styleId} 已落库：${leading}` : `主导风格：${leading}`;
   }
   if ('zoningId' in obj) {
     const site = (obj.site ?? {}) as { area?: number };
     return `分区 ${obj.zoningId}，${(obj.zones as unknown[] | undefined)?.length ?? 0} 个，${site.area ?? '?'} ㎡`;
   }
   if ('massingId' in obj) return `体块 ${obj.massingId}，${(obj.blocks as unknown[] | undefined)?.length ?? 0} 块`;
+  if ('debateId' in obj) {
+    const rounds = Number(obj.rounds ?? 0);
+    return 'saved' in obj ? `辩论 #${obj.debateId} 已落库（${rounds} 轮）` : `辩论 #${obj.debateId}（${rounds} 轮）`;
+  }
+  if ('summary' in obj && 'rows' in obj && 'unanswered' in obj) {
+    const s = (obj.summary ?? {}) as { total?: number; pass?: number; fail?: number; unanswered?: number };
+    return `回校复核：通过 ${s.pass ?? 0}/${s.total ?? 0}（未过 ${s.fail ?? 0} · 未填 ${s.unanswered ?? 0}）`;
+  }
+  if ('checklistCount' in obj) {
+    return `深化构件 ${obj.totalComponents ?? 0} 个 · 回校项 ${obj.checklistCount} 条`;
+  }
   if ('saved' in obj && obj.saved === false) {
     const n =
       (obj.zones as unknown[] | undefined)?.length ?? (obj.blocks as unknown[] | undefined)?.length ?? 0;
@@ -130,6 +154,7 @@ export function summarizeStep(step: AgentStep): string {
   if ('entryId' in obj) return `思维链第 ${obj.seq} 条`;
   if ('memoId' in obj) return `已记入备忘 #${obj.memoId}`;
   if ('caseId' in obj) return `已收录案例「${obj.title}」`;
+  if ('assetId' in obj) return `已登记素材「${obj.name}」`;
   if ('area' in obj && 'vertices' in obj) return `净用地 ${obj.area} ㎡（${obj.vertices} 点）`;
   if ('id' in obj && 'name' in obj) return String(obj.name);
   return Object.keys(obj).slice(0, 4).join('、');
@@ -153,6 +178,7 @@ export class AgentRunner {
     @Inject(AI_SVC) private readonly ai: AiService,
     @Inject(AGENT_EXECUTOR) private readonly executor: AgentToolExecutor,
     @Optional() @Inject(AGENT_REPO) private readonly repo?: AgentRepository,
+    @Optional() @Inject(ATTACHMENT_SVC) private readonly attachments?: AttachmentService,
   ) {}
 
   async run(input: AgentRunInput): Promise<AgentRunResult> {
@@ -182,12 +208,15 @@ export class AgentRunner {
       model: modelName,
     });
 
+    const attachmentExcerpts = await this.loadAttachmentExcerpts(input.projectId ?? null, input.attachmentIds);
+
     if (isOffline && input.allowOfflineTools) {
       const res = await this.runOfflineDeterministic({
         ...input,
         question,
         allowWrite,
         sessionId,
+        attachmentExcerpts,
       });
       if (sessionId && this.repo) {
         this.repo.appendMessage(sessionId, {
@@ -217,6 +246,13 @@ export class AgentRunner {
           p.site ? `基地：${p.site}` : '',
         );
       }
+    }
+    if (attachmentExcerpts.length) {
+      const blocks = attachmentExcerpts.map((att) => {
+        const header = `- 附件「${att.name}」（${att.kind}，${att.size < 1024 ? `${att.size} B` : `${(att.size / 1024).toFixed(1)} KB`}）`;
+        return att.text ? `${header}\n${att.text}` : `${header}：${att.note ?? '非文本附件，未抽取正文'}`;
+      });
+      context.push(`本次对话附带的项目附件（已自动读取正文）：\n${blocks.join('\n\n')}`);
     }
     if (history.length) {
       const recent = history
@@ -316,7 +352,12 @@ export class AgentRunner {
    * 所有结果严格标注为「离线确定性计算」，不假装经过大模型推理。
    */
   private async runOfflineDeterministic(
-    input: AgentRunInput & { question: string; allowWrite: boolean; sessionId?: number },
+    input: AgentRunInput & {
+      question: string;
+      allowWrite: boolean;
+      sessionId?: number;
+      attachmentExcerpts: AttachmentExcerpt[];
+    },
   ): Promise<AgentRunResult> {
     const q = input.question;
     const steps: AgentStep[] = [];
@@ -367,6 +408,18 @@ export class AgentRunner {
     const wantsSave = wantsAutoPipeline || /保存|写入|落库|生成并存/.test(q);
     let matched = false;
 
+    if (input.attachmentExcerpts.length) {
+      matched = true;
+      for (const att of input.attachmentExcerpts) {
+        if (att.text) {
+          const snippet = att.text.replace(/\s+/g, ' ').trim().slice(0, 240);
+          lines.push(`• 已读取附件「${att.name}」：${snippet}${att.text.length > 240 ? '…' : ''}`);
+        } else {
+          lines.push(`• 已接收附件「${att.name}」（${att.kind}）：${att.note ?? '非文本格式，未抽取正文'}`);
+        }
+      }
+    }
+
     if (wantsAutoPipeline) {
       const ov = await invoke('get_overview', { projectId: pid });
       const st = await invoke('get_site', { projectId: pid });
@@ -401,10 +454,19 @@ export class AgentRunner {
           `• 第 6 阶段体块${d.massingId ? `已落库 (#${d.massingId})` : '已推导'}：${(d.blocks ?? []).length} 个体块${d.totalFloorArea ? `，总建面 ${d.totalFloorArea} ㎡` : ''}。`,
         );
       }
-      const styleOut = await invoke('compute_style', { projectId: pid });
+      const styleOut = await invoke(input.allowWrite ? 'save_style' : 'compute_style', { projectId: pid });
       if (styleOut?.ok) {
-        const d = styleOut.result as { leading: string[] };
-        lines.push(`• 第 7 阶段风格主导意向：${d.leading.join('、') || '暂无'}。`);
+        const d = styleOut.result as { styleId?: number; leading: string[] };
+        lines.push(
+          `• 第 7 阶段风格${d.styleId ? `已落库 (#${d.styleId})` : '已评估'}：主导意向 ${d.leading.join('、') || '暂无'}。`,
+        );
+      }
+      const deepenOut = await invoke('get_deepen', { projectId: pid });
+      if (deepenOut?.ok) {
+        const d = deepenOut.result as { ok?: boolean; totalComponents?: number; checklistCount?: number };
+        if (d.ok) {
+          lines.push(`• 第 10 阶段深化就绪：${d.totalComponents ?? 0} 个构件、${d.checklistCount ?? 0} 项回校清单。`);
+        }
       }
       if (input.allowWrite) {
         await invoke('append_note', {
@@ -412,7 +474,7 @@ export class AgentRunner {
           title: 'Agent 核心流程自动推进',
           body: lines.slice(1).join('\n'),
         });
-        lines.push('• 已同步写入第 8 阶段思维链，可在右侧「附属 10 阶段面板」点开任意阶段继续精调。');
+        lines.push('• 已同步写入第 8 阶段思维链，可在各阶段工作台继续精调。');
       }
       return {
         reply: lines.join('\n'),
@@ -428,8 +490,17 @@ export class AgentRunner {
       matched = true;
       const ov = await invoke('get_overview', { projectId: pid });
       if (ov?.ok) {
-        const d = ov.result as { name: string; doneCount: number; totalStages: number; missing: string[] };
+        const d = ov.result as {
+          name: string;
+          doneCount: number;
+          totalStages: number;
+          missing: string[];
+          staleStages?: string[];
+        };
         lines.push(`• 项目「${d.name}」当前完成 ${d.doneCount}/${d.totalStages} 阶段。`);
+        if (d.staleStages?.length) {
+          lines.push(`• 上游已更新、待同步：${d.staleStages.join('、')}`);
+        }
         lines.push(d.missing.length ? `• 尚待推进：${d.missing.join('、')}` : '• 全 10 个阶段均已有产出。');
       }
     }
@@ -511,10 +582,12 @@ export class AgentRunner {
 
     if (/风格|调性|气质/.test(q)) {
       matched = true;
-      const st = await invoke('compute_style', { projectId: pid });
+      const st = await invoke(wantsSave && input.allowWrite ? 'save_style' : 'compute_style', { projectId: pid });
       if (st?.ok) {
-        const d = st.result as { leading: string[]; suggestion: string };
-        lines.push(`• 风格主导维度：${d.leading.join('、') || '暂无'}。建议：${d.suggestion}`);
+        const d = st.result as { styleId?: number; leading: string[]; suggestion: string };
+        lines.push(
+          `• ${d.styleId ? `已保存风格评估 #${d.styleId}` : '风格主导维度'}：${d.leading.join('、') || '暂无'}。建议：${d.suggestion}`,
+        );
       }
     }
 
@@ -527,12 +600,52 @@ export class AgentRunner {
       }
     }
 
+    if (/素材|模型库|图纸库/.test(q)) {
+      matched = true;
+      const asOut = await invoke('list_assets', { projectId: pid });
+      if (asOut?.ok) {
+        const list = asOut.result as { name: string; kind: string }[];
+        lines.push(
+          `• 已登记素材 ${list.length} 项：${list.slice(0, 5).map((a) => `${a.name}(${a.kind})`).join('、') || '空'}`,
+        );
+      }
+    }
+
+    if (/深化|作业单|回校|柱网|交付/.test(q)) {
+      matched = true;
+      const dpOut = await invoke('get_deepen', { projectId: pid });
+      if (dpOut?.ok) {
+        const d = dpOut.result as {
+          ok?: boolean;
+          note?: string;
+          blocks?: number;
+          floors?: number;
+          totalComponents?: number;
+          checklistCount?: number;
+        };
+        if (d.ok) {
+          lines.push(
+            `• 第 10 阶段深化指令：${d.blocks ?? 0} 栋体块 / ${d.floors ?? 0} 层 / ${d.totalComponents ?? 0} 个构件，生成 ${d.checklistCount ?? 0} 项回校判据。`,
+          );
+        } else {
+          lines.push(`• ${d.note ?? '暂未生成深化指令'}`);
+        }
+      }
+    }
+
     if (/辩论|争议/.test(q)) {
       matched = true;
-      const db = await invoke('get_debate', { projectId: pid });
+      const db = await invoke(wantsSave && input.allowWrite ? 'save_debate' : 'get_debate', {
+        projectId: pid,
+        ...(wantsSave && input.allowWrite ? { direction: q } : {}),
+      });
       if (db?.ok) {
-        const d = db.result as { resolution?: string; note?: string };
-        lines.push(d.resolution ? `• 最新辩论收敛结论：${d.resolution}` : `• ${d.note ?? '暂无辩论记录'}`);
+        const d = db.result as { debateId?: number; saved?: boolean; resolution?: string; note?: string };
+        if (d.resolution) {
+          lines.push(`• ${d.saved ? `已发起并保存辩论 #${d.debateId}` : '最新辩论收敛结论'}：${d.resolution}`);
+        } else {
+          lines.push(`• ${d.note ?? '暂无辩论记录'}`);
+        }
       }
     }
 
@@ -565,6 +678,54 @@ export class AgentRunner {
       model: 'offline-deterministic',
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     };
+  }
+
+  /**
+   * 读取本轮附带的项目附件文本摘要。
+   * 严格校验 project_id 归属，避免跨项目越权读取；非文本附件（如 DXF/图片）降级为元信息说明，不中断对话。
+   */
+  private async loadAttachmentExcerpts(
+    projectId: number | null,
+    attachmentIds?: number[],
+  ): Promise<AttachmentExcerpt[]> {
+    if (!projectId || !attachmentIds?.length || !this.attachments) return [];
+    const excerpts: AttachmentExcerpt[] = [];
+    let remainingBudget = 8000;
+
+    for (const rawId of attachmentIds.slice(0, 5)) {
+      const id = Number(rawId);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      try {
+        const row = this.attachments.raw(id);
+        if (Number(row.project_id) !== projectId) continue;
+        const name = String(row.name ?? `附件#${id}`);
+        const kind = String(row.kind ?? 'file');
+        const size = Number(row.size ?? 0);
+        try {
+          const fullText = await this.attachments.readText(id);
+          const trimmed = fullText.trim();
+          const limit = Math.min(3000, remainingBudget);
+          if (trimmed && limit > 0) {
+            const slice = trimmed.slice(0, limit);
+            remainingBudget -= slice.length;
+            excerpts.push({ id, name, kind, size, text: slice });
+          } else {
+            excerpts.push({ id, name, kind, size, note: trimmed ? '超出单轮附件文本预算，已略过' : '文件内容为空' });
+          }
+        } catch (err) {
+          excerpts.push({
+            id,
+            name,
+            kind,
+            size,
+            note: err instanceof Error ? err.message : '非文本附件，无法直接抽取正文',
+          });
+        }
+      } catch {
+        /* 不存在或无权限的附件静默忽略 */
+      }
+    }
+    return excerpts;
   }
 
   /** 只读模式下不把写类工具放进提示词：少一类被拒的可能，也让模型少一层纠结。 */
