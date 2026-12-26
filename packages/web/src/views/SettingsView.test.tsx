@@ -137,4 +137,27 @@ describe('SettingsView', () => {
     expect(screen.getByText('整库已安全还原')).toBeInTheDocument();
     expect(screen.getByText(/pre-restore\.sqlite/)).toBeInTheDocument();
   });
+
+  it('支持在 AI 设置页配置生图 API 并随保存请求一并提交', async () => {
+    renderSettings('ai');
+    const protocol = await screen.findByLabelText('生图接口协议');
+    fireEvent.change(protocol, { target: { value: 'openai' } });
+    fireEvent.change(screen.getByLabelText('生图模型'), { target: { value: 'flux-pro' } });
+    fireEvent.change(screen.getByLabelText('生图 API Key'), { target: { value: 'sk-img-test' } });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+
+    await waitFor(() => {
+      expect(mocks.put).toHaveBeenCalledWith(
+        '/settings',
+        expect.objectContaining({
+          imageGen: expect.objectContaining({
+            provider: 'openai',
+            model: 'flux-pro',
+            apiKey: 'sk-img-test',
+          }),
+        }),
+      );
+    });
+  });
 });

@@ -13,6 +13,7 @@ import {
   useCreateZoning,
   useDeleteMassing,
   useDuplicateMassing,
+  useImageGenStatus,
   useMassings,
   useOverview,
   useProject,
@@ -58,7 +59,7 @@ import {
   type MorphologyPresetId,
 } from '../../lib/massing-morphology.js';
 import type { ClipAxis, RenderStyle, SolarTerm } from '../../lib/massing-env.js';
-import { fileUrl } from '../../lib/api.js';
+import { fileUrl, renderAiImage, type AiRenderImageResult } from '../../lib/api.js';
 import { triggerBlobDownload } from '../../lib/floor-plan-export.js';
 import { navigate } from '../../lib/router.js';
 import {
@@ -111,12 +112,18 @@ function MassingWorkbenchCard({
   const update = useUpdateMassing(projectId);
   const updateProject = useUpdateProject();
   const uploadAttachment = useUploadAttachment(projectId);
+  const imageGenStatus = useImageGenStatus();
   const [snapNote, setSnapNote] = useState<string | null>(null);
   const [siteEnv, setSiteEnv] = useState<SiteEnvironmentSpec>(() =>
     buildInitialSiteEnvironment(project),
   );
   const [siteEnvDirty, setSiteEnvDirty] = useState(false);
   const [renderingPng, setRenderingPng] = useState(false);
+  const [aiRendering, setAiRendering] = useState(false);
+  const [aiRenderResult, setAiRenderResult] = useState<AiRenderImageResult | null>(null);
+  const [aiRenderError, setAiRenderError] = useState<string | null>(null);
+  const [aiPromptDraft, setAiPromptDraft] = useState('');
+  const [savingRenderAttachment, setSavingRenderAttachment] = useState(false);
   const [renderNote, setRenderNote] = useState<string | null>(null);
   const siteW = Number(massing.rules.site?.width) || 80;
   const siteD = Number(massing.rules.site?.depth) || 60;
@@ -543,6 +550,98 @@ function MassingWorkbenchCard({
     }
   };
 
+  const handleAiRender = async (customPrompt?: string) => {
+    const status = imageGenStatus.data;
+    if (!status?.ready) {
+      const hint =
+        status?.hint ||
+        '尚未配置生图 API，请先前往「设置 → AI 与模型 → 生图 API」开启并填写密钥';
+      setAiRenderError(hint);
+      notify({ tone: 'warn', title: '请先配置生图 API' });
+      return;
+    }
+
+    const promptText =
+      (customPrompt ?? aiPromptDraft).trim() ||
+      buildArchitecturalRenderPrompt(
+        project?.brief?.slice(0, 24) || `项目 #${projectId}`,
+        massing,
+        siteEnv,
+        project?.site_data?.facadeMaterialSpec as Record<string, string> | undefined,
+      );
+    setAiPromptDraft(promptText);
+    setAiRendering(true);
+    setAiRenderError(null);
+    setRenderNote(null);
+
+    try {
+      let referenceImageBase64: string | undefined;
+      if (status.useReferenceImage && viewerRef.current) {
+        const refBlob = await viewerRef.current.capturePng();
+        referenceImageBase64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const str = String(reader.result ?? '');
+            const idx = str.indexOf(',');
+            resolve(idx >= 0 ? str.slice(idx + 1) : str);
+          };
+          reader.onerror = () => reject(new Error('视口底图读取失败'));
+          reader.readAsDataURL(refBlob);
+        });
+      }
+
+      const result = await renderAiImage({
+        prompt: promptText,
+        referenceImageBase64,
+        referenceMime: 'image/png',
+      });
+      setAiRenderResult(result);
+      setRenderNote(`AI 渲染完成（${result.model}）`);
+      notify({ tone: 'ok', title: `AI 建筑效果图已生成（${result.model}）` });
+      setTimeout(() => setRenderNote(null), 3500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI 生图渲染失败，请检查生图 API 配置';
+      setAiRenderError(msg);
+      notify({ tone: 'warn', title: msg });
+    } finally {
+      setAiRendering(false);
+    }
+  };
+
+  const base64ToBlob = (b64: string, mime: string): Blob => {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  };
+
+  const handleDownloadAiRender = () => {
+    if (!aiRenderResult) return;
+    const blob = base64ToBlob(aiRenderResult.imageBase64, aiRenderResult.mime || 'image/png');
+    const ext = aiRenderResult.mime.includes('jpeg') ? 'jpg' : aiRenderResult.mime.includes('webp') ? 'webp' : 'png';
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    triggerBlobDownload(blob, `ai-render-${massing.id}-${siteEnv.atmosphere}-${stamp}.${ext}`);
+  };
+
+  const handleSaveAiRenderAttachment = async () => {
+    if (!aiRenderResult) return;
+    setSavingRenderAttachment(true);
+    try {
+      const blob = base64ToBlob(aiRenderResult.imageBase64, aiRenderResult.mime || 'image/png');
+      const ext = aiRenderResult.mime.includes('jpeg') ? 'jpg' : aiRenderResult.mime.includes('webp') ? 'webp' : 'png';
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      const file = new File([blob], `ai-render-${massing.id}-${siteEnv.atmosphere}-${stamp}.${ext}`, {
+        type: aiRenderResult.mime || 'image/png',
+      });
+      await uploadAttachment.mutateAsync(file);
+      notify({ tone: 'ok', title: 'AI 效果图已存入项目附件（可随第 9 阶段打包交付）' });
+    } catch {
+      notify({ tone: 'warn', title: '保存 AI 效果图到附件失败' });
+    } finally {
+      setSavingRenderAttachment(false);
+    }
+  };
+
   const handleRenderPng = async () => {
     const handle = viewerRef.current;
     if (!handle) {
@@ -557,8 +656,8 @@ function MassingWorkbenchCard({
       const blob = await handle.captureRenderPng(caption);
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
       triggerBlobDownload(blob, `render-${massing.id}-${siteEnv.atmosphere}-${stamp}.png`);
-      setRenderNote('渲染图已下载');
-      notify({ tone: 'ok', title: `已生成并下载建筑渲染图（${atmLabel}）` });
+      setRenderNote('视口底图已下载');
+      notify({ tone: 'ok', title: `已导出视口底图（${atmLabel}）` });
       setTimeout(() => setRenderNote(null), 2500);
     } catch {
       setRenderNote('渲染图导出失败');
@@ -803,6 +902,9 @@ function MassingWorkbenchCard({
           dirty={siteEnvDirty}
           saving={updateProject.isPending}
           rendering={renderingPng}
+          aiRendering={aiRendering}
+          imageGenReady={Boolean(imageGenStatus.data?.ready)}
+          imageGenModel={imageGenStatus.data?.model}
           renderNote={renderNote}
           onToggleEnabled={handleToggleSiteEnv}
           onApplyPreset={handleApplySiteEnvPreset}
@@ -810,10 +912,104 @@ function MassingWorkbenchCard({
           onClearItems={handleClearSiteEnv}
           onAtmosphereChange={handleAtmosphereChange}
           onSaveSiteEnv={() => void handleSaveSiteEnv()}
+          onAiRender={() => void handleAiRender()}
+          onOpenImageGenSettings={() => navigate({ name: 'settings', section: 'ai' })}
           onRenderPng={() => void handleRenderPng()}
           onAskAgentRender={handleAskAgentRender}
         />
       </div>
+
+      {aiRenderError ? (
+        <Callout tone="warn" title="AI 渲染效果图未完成">
+          <span>{aiRenderError}</span>
+          <span className="ml-2 inline-flex flex-wrap items-center gap-2 align-middle">
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => navigate({ name: 'settings', section: 'ai' })}
+            >
+              前往配置生图 API
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setAiRenderError(null)}>
+              关闭
+            </Button>
+          </span>
+        </Callout>
+      ) : null}
+
+      {aiRenderResult ? (
+        <div className="grid gap-3 rounded-xl border border-accent/35 bg-surface p-3.5 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded bg-accent-soft px-2 py-0.5 text-[10.5px] font-semibold text-accent-strong">
+                AI 建筑效果图
+              </span>
+              <span className="text-[12px] font-medium text-ink">
+                {massing.name} · {RENDER_ATMOSPHERE_META[siteEnv.atmosphere].label}
+              </span>
+              <span className="text-[11px] text-muted">
+                模型：{aiRenderResult.model} ·{' '}
+                {aiRenderResult.usedReferenceImage ? '已参考 3D 视口底图' : '纯提示词文生图'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" variant="primary" onClick={handleDownloadAiRender}>
+                下载渲染图（PNG）
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={savingRenderAttachment}
+                onClick={() => void handleSaveAiRenderAttachment()}
+              >
+                {savingRenderAttachment ? '保存中…' : '存入项目附件'}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={aiRendering}
+                onClick={() => void handleAiRender(aiPromptDraft)}
+              >
+                {aiRendering ? '重绘中…' : '重新 AI 渲染'}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setAiRenderResult(null)}>
+                收起
+              </Button>
+            </div>
+          </div>
+
+          {aiRenderResult.fallbackNote ? (
+            <div className="text-[11px] text-warning">{aiRenderResult.fallbackNote}</div>
+          ) : null}
+
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <div className="overflow-hidden rounded-lg border border-line bg-surface-2">
+              <img
+                src={`data:${aiRenderResult.mime || 'image/png'};base64,${aiRenderResult.imageBase64}`}
+                alt={`AI 建筑渲染图 - ${massing.name}`}
+                className="max-h-[420px] w-full object-contain"
+              />
+            </div>
+            <div className="grid content-start gap-2">
+              <label className="text-[11px] font-medium text-muted" htmlFor={`ai-render-prompt-${massing.id}`}>
+                渲染提示词（修改后点击「重新 AI 渲染」可微调材质、视角与光线）
+              </label>
+              <textarea
+                id={`ai-render-prompt-${massing.id}`}
+                rows={6}
+                value={aiPromptDraft}
+                onChange={(e) => setAiPromptDraft(e.target.value)}
+                className="w-full rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-[11.5px] leading-relaxed text-ink focus:border-accent focus:outline-none"
+              />
+              {aiRenderResult.revisedPrompt ? (
+                <p className="m-0 text-[10.5px] leading-relaxed text-muted">
+                  模型修订说明：{aiRenderResult.revisedPrompt}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {pendingRemoteRevision !== null ? (
         <Callout

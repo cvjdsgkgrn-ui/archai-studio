@@ -42,6 +42,16 @@ export const SETTINGS_DEFAULTS = {
   map: {
     customTileUrl: '',
   },
+  imageGen: {
+    provider: 'disabled' as 'disabled' | 'openai' | 'gemini',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-image-1',
+    size: '1536x1024',
+    quality: 'standard',
+    useReferenceImage: true,
+    reuseAiKey: false,
+    timeoutMs: 90000,
+  },
 };
 
 type Json = Record<string, unknown>;
@@ -136,6 +146,13 @@ export class SettingsService {
     if (process.env.ARCHAI_AI_KEY) return process.env.ARCHAI_AI_KEY.trim();
     const secrets = readJson(this.paths.secrets, {});
     return typeof secrets.apiKey === 'string' ? secrets.apiKey.trim() : '';
+  }
+
+  /** 内部使用：生图 API 独立密钥，绝不返回给前端。 */
+  imageGenApiKey(): string {
+    if (process.env.ARCHAI_IMAGE_KEY) return process.env.ARCHAI_IMAGE_KEY.trim();
+    const secrets = readJson(this.paths.secrets, {});
+    return typeof secrets.imageGenApiKey === 'string' ? secrets.imageGenApiKey.trim() : '';
   }
 
   /** 账号模式的令牌：环境变量优先（便于测试），其次 secrets.json。 */
@@ -257,6 +274,38 @@ export class SettingsService {
       }
       allowed.map = next;
     }
+    if (isPlainObject(patch.imageGen)) {
+      const ig = patch.imageGen;
+      const curIg = (current.imageGen ?? SETTINGS_DEFAULTS.imageGen) as Json;
+      const next: Json = {};
+      if (ig.provider !== undefined) {
+        next.provider = ['disabled', 'openai', 'gemini'].includes(String(ig.provider))
+          ? String(ig.provider)
+          : curIg.provider;
+      }
+      if (ig.baseUrl !== undefined) {
+        next.baseUrl = asString(ig.baseUrl, curIg.baseUrl, 400) || curIg.baseUrl;
+      }
+      if (ig.model !== undefined) {
+        next.model = asString(ig.model, curIg.model, 120);
+      }
+      if (ig.size !== undefined) {
+        next.size = asString(ig.size, curIg.size, 32) || curIg.size;
+      }
+      if (ig.quality !== undefined) {
+        next.quality = asString(ig.quality, curIg.quality, 24) || curIg.quality;
+      }
+      if (ig.useReferenceImage !== undefined) {
+        next.useReferenceImage = Boolean(ig.useReferenceImage);
+      }
+      if (ig.reuseAiKey !== undefined) {
+        next.reuseAiKey = Boolean(ig.reuseAiKey);
+      }
+      if (ig.timeoutMs !== undefined) {
+        next.timeoutMs = Math.min(180000, Math.max(10000, Number(ig.timeoutMs) || 90000));
+      }
+      allowed.imageGen = next;
+    }
 
     const next = merge(current, allowed);
     writeJson(this.paths.settings, next, 0o600);
@@ -288,6 +337,18 @@ export class SettingsService {
       }
       // 值等于 *** 时视为「保持原密钥」，什么都不做。
     }
+
+    if (isPlainObject(patch.imageGen) && Object.hasOwn(patch.imageGen, 'apiKey')) {
+      const value = patch.imageGen.apiKey;
+      const secrets = readJson(this.paths.secrets, {});
+      if (value === null || value === '') {
+        delete secrets.imageGenApiKey;
+        writeJson(this.paths.secrets, secrets, 0o600);
+      } else if (typeof value === 'string' && value !== '***' && !value.startsWith('***')) {
+        secrets.imageGenApiKey = value.trim();
+        writeJson(this.paths.secrets, secrets, 0o600);
+      }
+    }
     return this.publicView();
   }
 
@@ -296,8 +357,10 @@ export class SettingsService {
     const ai = (s.ai ?? {}) as Json;
     const gateway = (s.gateway ?? {}) as Json;
     const account = (s.account ?? {}) as Json;
+    const imageGen = (s.imageGen ?? SETTINGS_DEFAULTS.imageGen) as Json;
     // 无论 AI 配置从哪来，密钥永远不出现在响应里，只回一个 hasKey 布尔值。
     const { apiKey: _omit, ...aiPublic } = ai;
+    const { apiKey: _omitIg, ...imageGenPublic } = imageGen;
     return {
       ai: { ...aiPublic, hasKey: Boolean(this.apiKey()) },
       gateway: { ...gateway, hasKey: Boolean(this.gatewayKey()) },
@@ -305,6 +368,7 @@ export class SettingsService {
       ui: s.ui,
       style: s.style,
       map: s.map,
+      imageGen: { ...imageGenPublic, hasKey: Boolean(this.imageGenApiKey()) },
     };
   }
 

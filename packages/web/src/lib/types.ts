@@ -346,6 +346,18 @@ export interface AuthSession {
   walletError: string | null;
 }
 
+export interface ImageGenSettings {
+  provider: 'disabled' | 'openai' | 'gemini';
+  baseUrl: string;
+  model: string;
+  size: string;
+  quality: string;
+  useReferenceImage: boolean;
+  reuseAiKey: boolean;
+  timeoutMs: number;
+  hasKey: boolean;
+}
+
 export interface PublicSettings {
   ai: {
     provider: string;
@@ -360,6 +372,7 @@ export interface PublicSettings {
   account: { baseUrl: string; plan: string; activatedAt: string; hasToken: boolean; mode?: string; email?: string; displayName?: string };
   ui: { theme: string; density: string; showGrid: boolean };
   style: { enabledDims: string[] };
+  imageGen?: ImageGenSettings;
 }
 
 interface AgentTool {

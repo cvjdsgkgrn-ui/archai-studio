@@ -55,6 +55,8 @@ const {
   updateMutateMock,
   updateProjectMutateAsyncMock,
   deleteMutateMock,
+  useImageGenStatusMock,
+  renderAiImageMock,
   notifyMock,
 } = vi.hoisted(() => ({
   useMassingsMock: vi.fn(),
@@ -69,8 +71,18 @@ const {
   updateMutateMock: vi.fn(),
   updateProjectMutateAsyncMock: vi.fn(),
   deleteMutateMock: vi.fn(),
+  useImageGenStatusMock: vi.fn(),
+  renderAiImageMock: vi.fn(),
   notifyMock: vi.fn(),
 }));
+
+vi.mock('../../lib/api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/api.js')>();
+  return {
+    ...actual,
+    renderAiImage: renderAiImageMock,
+  };
+});
 
 vi.mock('../../lib/queries.js', () => ({
   useMassings: useMassingsMock,
@@ -78,6 +90,7 @@ vi.mock('../../lib/queries.js', () => ({
   useSite: useSiteMock,
   useProject: useProjectMock,
   useOverview: useOverviewMock,
+  useImageGenStatus: useImageGenStatusMock,
   useCreateMassing: () => ({
     mutate: createMutateMock,
     mutateAsync: createMutateAsyncMock,
@@ -151,6 +164,27 @@ beforeEach(() => {
   createZoningMutateAsyncMock.mockResolvedValue({ id: 99 });
   createMutateAsyncMock.mockResolvedValue({ id: 100 });
   updateProjectMutateAsyncMock.mockResolvedValue({});
+  useImageGenStatusMock.mockReturnValue({
+    data: {
+      provider: 'disabled',
+      model: 'gpt-image-1',
+      size: '1536x1024',
+      quality: 'standard',
+      useReferenceImage: true,
+      reuseAiKey: false,
+      hasKey: false,
+      ready: false,
+      hint: '生图 API 尚未启用，请前往「设置 → AI 与模型 → 生图 API」开启并配置接口',
+    },
+  });
+  renderAiImageMock.mockResolvedValue({
+    imageBase64: 'iVBORw0KGgo=',
+    mime: 'image/png',
+    model: 'gpt-image-1',
+    provider: 'openai',
+    usedReferenceImage: false,
+    revisedPrompt: 'photorealistic architectural render',
+  });
   useSiteMock.mockReturnValue({
     data: {
       area: 2400,
@@ -577,5 +611,37 @@ describe('MassingStage', () => {
     } finally {
       unsub();
     }
+  });
+
+  it('未配置生图 API 时引导去设置，配置就绪后可直接调用生图 API 渲染并预览效果图', async () => {
+    const { rerender } = render(<MassingStage projectId={PROJECT_ID} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '✦ AI 渲染效果图' }));
+    expect(screen.getByText('AI 渲染效果图未完成')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '前往配置生图 API' })).toBeInTheDocument();
+
+    useImageGenStatusMock.mockReturnValue({
+      data: {
+        provider: 'openai',
+        model: 'gpt-image-1',
+        size: '1536x1024',
+        quality: 'standard',
+        useReferenceImage: false,
+        reuseAiKey: false,
+        hasKey: true,
+        ready: true,
+        hint: '',
+      },
+    });
+    rerender(<MassingStage projectId={PROJECT_ID} />);
+    expect(screen.getByText('生图 API · gpt-image-1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '✦ AI 渲染效果图' }));
+    await vi.waitFor(() => {
+      expect(renderAiImageMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByAltText('AI 建筑渲染图 - 主楼体量 v1')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '下载渲染图（PNG）' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '存入项目附件' })).toBeInTheDocument();
+    });
   });
 });

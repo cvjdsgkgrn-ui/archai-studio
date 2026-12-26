@@ -13,6 +13,9 @@ export interface MassingSiteEnvBarProps {
   dirty: boolean;
   saving: boolean;
   rendering: boolean;
+  aiRendering: boolean;
+  imageGenReady: boolean;
+  imageGenModel?: string;
   renderNote: string | null;
   onToggleEnabled: () => void;
   onApplyPreset: (preset: SiteEnvPresetId) => void;
@@ -20,6 +23,8 @@ export interface MassingSiteEnvBarProps {
   onClearItems: () => void;
   onAtmosphereChange: (atmosphere: RenderAtmosphere) => void;
   onSaveSiteEnv: () => void;
+  onAiRender: () => void;
+  onOpenImageGenSettings: () => void;
   onRenderPng: () => void;
   onAskAgentRender: () => void;
 }
@@ -41,12 +46,15 @@ const QUICK_ADD_KINDS: { kind: SiteEnvItemKind; label: string }[] = [
   { kind: 'road', label: '+ 道路' },
 ];
 
-/** 场地环境模型布景 + 建筑效果图氛围渲染控制栏。 */
+/** 场地环境模型布景 + AI 效果图生图 API 渲染控制栏。 */
 export function MassingSiteEnvBar({
   siteEnv,
   dirty,
   saving,
   rendering,
+  aiRendering,
+  imageGenReady,
+  imageGenModel,
   renderNote,
   onToggleEnabled,
   onApplyPreset,
@@ -54,6 +62,8 @@ export function MassingSiteEnvBar({
   onClearItems,
   onAtmosphereChange,
   onSaveSiteEnv,
+  onAiRender,
+  onOpenImageGenSettings,
   onRenderPng,
   onAskAgentRender,
 }: MassingSiteEnvBarProps) {
@@ -120,7 +130,7 @@ export function MassingSiteEnvBar({
         ) : null}
       </div>
 
-      {/* 右侧：氛围光线预设 + 直接生成渲染图 + 保存 */}
+      {/* 右侧：氛围光线预设 + AI 渲染效果图（调用生图 API）+ 生图 API 设置 + 视口底图 */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-faint">渲染氛围：</span>
         <div className="flex flex-wrap items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
@@ -140,8 +150,27 @@ export function MassingSiteEnvBar({
           ))}
         </div>
 
-        <Button size="sm" variant="primary" disabled={rendering} onClick={onRenderPng}>
-          {rendering ? '出图中…' : '一键生成渲染图（PNG）'}
+        <Button size="sm" variant="primary" disabled={aiRendering} onClick={onAiRender}>
+          {aiRendering ? 'AI 渲染中…' : '✦ AI 渲染效果图'}
+        </Button>
+        <button
+          type="button"
+          onClick={onOpenImageGenSettings}
+          title={
+            imageGenReady
+              ? `已连接生图模型：${imageGenModel || '已配置'}（点击修改设置）`
+              : '前往设置页配置生图 API（OpenAI 兼容 / Gemini）'
+          }
+          className={`rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors ${
+            imageGenReady
+              ? 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 hover:bg-emerald-600/15 dark:text-emerald-300'
+              : 'border-warning/40 bg-warning-soft text-warning hover:opacity-90'
+          }`}
+        >
+          {imageGenReady ? `生图 API · ${imageGenModel || '已就绪'}` : '⚙ 配置生图 API'}
+        </button>
+        <Button size="sm" variant="secondary" disabled={rendering} onClick={onRenderPng}>
+          {rendering ? '出图中…' : '视口底图（PNG）'}
         </Button>
         <Button size="sm" variant="secondary" onClick={onAskAgentRender}>
           AI 效果图深化

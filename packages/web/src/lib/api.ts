@@ -410,6 +410,38 @@ export function adoptCasesApi(
   });
 }
 
+export interface ImageGenStatus {
+  provider: 'disabled' | 'openai' | 'gemini';
+  model: string;
+  size: string;
+  quality: string;
+  useReferenceImage: boolean;
+  reuseAiKey: boolean;
+  hasKey: boolean;
+  ready: boolean;
+  hint: string;
+}
+
+export interface AiRenderImageResult {
+  imageBase64: string;
+  mime: string;
+  model: string;
+  provider: 'disabled' | 'openai' | 'gemini';
+  usedReferenceImage: boolean;
+  revisedPrompt?: string;
+  fallbackNote?: string;
+}
+
+export function renderAiImage(input: {
+  prompt: string;
+  referenceImageBase64?: string;
+  referenceMime?: string;
+  size?: string;
+  quality?: string;
+}): Promise<AiRenderImageResult> {
+  return api.post<AiRenderImageResult>('/ai/render-image', input);
+}
+
 /** 触发浏览器下载。用 <a download> 而不是 fetch+blob，省一次内存拷贝。 */
 export function download(url: string, filename?: string): void {
   const a = document.createElement('a');

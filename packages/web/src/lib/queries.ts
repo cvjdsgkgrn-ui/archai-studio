@@ -5,7 +5,7 @@
 //   - key 用数组形式（['zonings', projectId]），失效时按前缀批量刷
 import { useMemo } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, fetchSiteLayerAsset } from './api.js';
+import { api, fetchSiteLayerAsset, type ImageGenStatus } from './api.js';
 import type {
   AgentSessionDetail,
   AgentSessionSummary,
@@ -53,6 +53,7 @@ const qk = {
   agentSessions: (projectId: number | null) => ['agentSessions', projectId] as const,
   agentSession: (sessionId: number) => ['agentSession', sessionId] as const,
   settings: ['settings'] as const,
+  imageGenStatus: ['imageGenStatus'] as const,
   authSession: ['authSession'] as const,
 };
 
@@ -780,6 +781,14 @@ export function useSettings() {
   return useQuery({
     queryKey: qk.settings,
     queryFn: () => api.get<PublicSettings>('/settings'),
+    staleTime: 30_000,
+  });
+}
+
+export function useImageGenStatus() {
+  return useQuery({
+    queryKey: qk.imageGenStatus,
+    queryFn: () => api.get<ImageGenStatus>('/ai/image-gen/status'),
     staleTime: 30_000,
   });
 }

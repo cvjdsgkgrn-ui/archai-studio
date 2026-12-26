@@ -9,7 +9,7 @@ import { useHealth } from '../lib/queries.js';
 import { navigate, SETTINGS_SECTION_META, type SettingsSection } from '../lib/router.js';
 import { applyTheme, type Theme } from '../lib/theme.js';
 import type { PublicSettings } from '../lib/types.js';
-import { SettingsAiSection } from './settings/SettingsAiSection.js';
+import { DEFAULT_IMAGE_GEN_SETTINGS, SettingsAiSection } from './settings/SettingsAiSection.js';
 import { SettingsAppearanceSection } from './settings/SettingsAppearanceSection.js';
 import { SettingsDataSection, type DataSectionState } from './settings/SettingsDataSection.js';
 import { SettingsSystemSection, type UpdateCheckResult } from './settings/SettingsSystemSection.js';
@@ -85,6 +85,7 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
   const [form, setForm] = useState<PublicSettings | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [accountToken, setAccountToken] = useState('');
+  const [imageGenApiKey, setImageGenApiKey] = useState('');
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
   const [dataState, setDataState] = useState<DataSectionState>({
@@ -109,16 +110,24 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
 
   const hasUnsavedChanges = useMemo(() => {
     if (!form || !settings.data) return false;
-    if (apiKey || accountToken) return true;
+    if (apiKey || accountToken || imageGenApiKey) return true;
     return (
       JSON.stringify(form.ai) !== JSON.stringify(settings.data.ai) ||
       JSON.stringify(form.gateway) !== JSON.stringify(settings.data.gateway) ||
-      JSON.stringify(form.ui) !== JSON.stringify(settings.data.ui)
+      JSON.stringify(form.ui) !== JSON.stringify(settings.data.ui) ||
+      JSON.stringify(form.imageGen ?? null) !== JSON.stringify(settings.data.imageGen ?? null)
     );
-  }, [form, settings.data, apiKey, accountToken]);
+  }, [form, settings.data, apiKey, accountToken, imageGenApiKey]);
 
   const patch = (sectionKey: keyof PublicSettings, value: Record<string, unknown>) => {
-    setForm((prev) => (prev ? { ...prev, [sectionKey]: { ...prev[sectionKey], ...value } } : prev));
+    setForm((prev) => {
+      if (!prev) return prev;
+      const base =
+        sectionKey === 'imageGen'
+          ? { ...DEFAULT_IMAGE_GEN_SETTINGS, ...(prev.imageGen ?? {}) }
+          : (prev[sectionKey] as Record<string, unknown> | undefined) ?? {};
+      return { ...prev, [sectionKey]: { ...base, ...value } };
+    });
   };
 
   const save = async () => {
@@ -140,12 +149,32 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
         gateway: form.gateway,
         ui: form.ui,
       };
+      if (form.imageGen || imageGenApiKey) {
+        const ig = form.imageGen;
+        payload.imageGen = {
+          ...(ig
+            ? {
+                provider: ig.provider,
+                baseUrl: ig.baseUrl,
+                model: ig.model,
+                size: ig.size,
+                quality: ig.quality,
+                useReferenceImage: ig.useReferenceImage,
+                reuseAiKey: ig.reuseAiKey,
+                timeoutMs: ig.timeoutMs,
+              }
+            : {}),
+          ...(imageGenApiKey ? { apiKey: imageGenApiKey } : {}),
+        };
+      }
       if (accountToken) payload.account = { token: accountToken };
       await api.put<PublicSettings>('/settings', payload);
       applyTheme((form.ui.theme as Theme) || 'light');
       setApiKey('');
       setAccountToken('');
+      setImageGenApiKey('');
       await qc.invalidateQueries({ queryKey: ['settings'] });
+      await qc.invalidateQueries({ queryKey: ['imageGenStatus'] });
       await qc.invalidateQueries({ queryKey: ['agentTools'] });
       void qc.invalidateQueries({ queryKey: ['health'] });
       void qc.invalidateQueries({ queryKey: ['authSession'] });
@@ -302,8 +331,10 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
               form={form}
               apiKey={apiKey}
               accountToken={accountToken}
+              imageGenApiKey={imageGenApiKey}
               onApiKeyChange={setApiKey}
               onAccountTokenChange={setAccountToken}
+              onImageGenApiKeyChange={setImageGenApiKey}
               onPatch={patch}
             />
           ) : null}
