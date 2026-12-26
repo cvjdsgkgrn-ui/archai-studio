@@ -355,3 +355,55 @@ export function IconDistributeY({ size = 12, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconMaximize({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4" />
+    </svg>
+  );
+}
+
+export function IconRuler({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M3.5 16.5 16.5 3.5l4 4-13 13-4-4Z" />
+      <path d="m13 7 1.8 1.8M10 10l1.8 1.8M7 13l1.8 1.8" />
+    </svg>
+  );
+}
+
+export function IconTrash({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4.5 7h15M9.5 7V4.5h5V7M7 7l1 12.5h8L17 7" />
+    </svg>
+  );
+}
+
+export function IconDownload({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 4v11M8 11.5 12 15.5l4-4" />
+      <path d="M4.5 18.5h15" />
+    </svg>
+  );
+}
+
+export function IconHole({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+      <rect x="9" y="9" width="6" height="6" strokeDasharray="2 1.5" />
+    </svg>
+  );
+}
+
+export function IconDimensions({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4 16h16M4 13v6M20 13v6" />
+      <path d="M8 10h8M12 6v4" />
+    </svg>
+  );
+}

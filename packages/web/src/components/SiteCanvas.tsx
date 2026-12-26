@@ -17,6 +17,7 @@ import {
   type Terrain,
   type XY,
 } from '@archai/core';
+import { isAgentDrawerOpen } from '../lib/agent-stage-prompts.js';
 import { fitView, screenToWorld, zoomAt as zoomViewAt } from '../lib/site-view.js';
 
 interface View {
@@ -38,6 +39,12 @@ type Drag =
 export interface SiteCanvasProps {
   boundary: XY[];
   holes?: XY[][];
+  setbackPolygon?: XY[] | null;
+  showSetbacks?: boolean;
+  showDimensions?: boolean;
+  snapStep?: number;
+  measureMode?: boolean;
+  measurePoints?: XY[];
   extent?: XY[] | null;
   layers?: SiteLayer[];
   terrain?: Terrain | null;
@@ -56,6 +63,7 @@ export interface SiteCanvasProps {
   onChange?: (boundary: XY[]) => void;
   onCursor?: (point: XY | null) => void;
   onAddSpotLevel?: (point: XY) => void;
+  onMeasurePoint?: (point: XY) => void;
   onCalibrationPoint?: (point: XY) => void;
 }
 
@@ -63,6 +71,12 @@ const FIT_MARGIN = 48;
 
 function pointsAttr(points: readonly XY[]): string {
   return points.map((p) => `${p.x},${p.y}`).join(' ');
+}
+
+function snapCoord(point: XY, step: number): XY {
+  if (!Number.isFinite(step) || step <= 0) return point;
+  const roundTo = (v: number) => Math.round(Math.round(v / step) * step * 1000) / 1000;
+  return { x: roundTo(point.x), y: roundTo(point.y) };
 }
 
 interface VectorPathGroup {
@@ -114,6 +128,12 @@ function gridStep(scale: number): number {
 export function SiteCanvas({
   boundary,
   holes = [],
+  setbackPolygon = null,
+  showSetbacks = true,
+  showDimensions = true,
+  snapStep = 0,
+  measureMode = false,
+  measurePoints = [],
   extent,
   layers = [],
   terrain = null,
@@ -131,6 +151,7 @@ export function SiteCanvas({
   onChange,
   onCursor,
   onAddSpotLevel,
+  onMeasurePoint,
   onCalibrationPoint,
 }: SiteCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -256,6 +277,11 @@ export function SiteCanvas({
 
   const handleBackgroundDown = (event: ReactPointerEvent<SVGElement>) => {
     if (event.button !== 0) return;
+    if (!calibration && measureMode && onMeasurePoint) {
+      event.stopPropagation();
+      onMeasurePoint(snapCoord(toWorld(event.clientX, event.clientY), snapStep));
+      return;
+    }
     if (!readOnly && !calibration && spotPickMode && onAddSpotLevel) {
       event.stopPropagation();
       onAddSpotLevel(toWorld(event.clientX, event.clientY));
@@ -273,7 +299,7 @@ export function SiteCanvas({
   };
 
   const handleVertexDown = (index: number) => (event: ReactPointerEvent<SVGCircleElement>) => {
-    if (readOnly || event.button !== 0) return;
+    if (readOnly || measureMode || event.button !== 0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = { mode: 'vertex', index };
@@ -293,7 +319,8 @@ export function SiteCanvas({
     };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const point = toWorld(event.clientX, event.clientY);
+    const rawPoint = toWorld(event.clientX, event.clientY);
+    const point = snapStep > 0 ? snapCoord(rawPoint, snapStep) : rawPoint;
     onCursor?.(point);
     const drag = dragRef.current;
     if (!drag) return;
@@ -319,7 +346,7 @@ export function SiteCanvas({
   };
 
   const handleDoubleClick = (event: ReactMouseEvent<SVGPolygonElement>) => {
-    if (readOnly || !onChange) return;
+    if (readOnly || measureMode || !onChange) return;
     const point = toWorld(event.clientX, event.clientY);
     let nearest: { index: number; distance: number; point: XY } | null = null;
     for (let i = 0; i < boundary.length; i += 1) {
@@ -333,16 +360,18 @@ export function SiteCanvas({
     if (!nearest) return;
     const threshold = 14 / viewRef.current.scale;
     if (nearest.distance > threshold) return;
+    const inserted = snapStep > 0 ? snapCoord(nearest.point, snapStep) : nearest.point;
     onBeforeEdit?.();
     onChange([
       ...boundary.slice(0, nearest.index + 1),
-      nearest.point,
+      inserted,
       ...boundary.slice(nearest.index + 1),
     ]);
   };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isAgentDrawerOpen()) return;
       if (readOnly || selectedIndex === null || !onChange) return;
       if (event.key !== 'Delete' && event.key !== 'Backspace') return;
       const target = event.target as HTMLElement | null;
@@ -401,6 +430,41 @@ export function SiteCanvas({
     return { meters, pixels: meters * view.scale };
   }, [size.width, view.scale]);
 
+  const edgeLabels = useMemo(() => {
+    if (!showDimensions || boundary.length < 3) return [];
+    const labels: Array<{ x: number; y: number; text: string }> = [];
+    for (let i = 0; i < boundary.length; i += 1) {
+      const a = boundary[i]!;
+      const b = boundary[(i + 1) % boundary.length]!;
+      const worldLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (worldLen * view.scale < 36) continue;
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      labels.push({
+        x: view.x + midX * view.scale,
+        y: view.y - midY * view.scale,
+        text: `${Math.round(worldLen * 10) / 10} m`,
+      });
+    }
+    return labels;
+  }, [boundary, showDimensions, view.scale, view.x, view.y]);
+
+  const measureReadout = useMemo(() => {
+    if (measurePoints.length !== 2) return null;
+    const [p1, p2] = measurePoints as [XY, XY];
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const dist = Math.hypot(dx, dy);
+    const angle = Math.round(((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360 * 10) / 10;
+    return {
+      midX: view.x + ((p1.x + p2.x) / 2) * view.scale,
+      midY: view.y - ((p1.y + p2.y) / 2) * view.scale,
+      text: `${Math.round(dist * 100) / 100} m · ${angle}°`,
+    };
+  }, [measurePoints, view.scale, view.x, view.y]);
+
+  const crosshairActive = !calibration && (measureMode || (!readOnly && spotPickMode));
+
   return (
     <svg
       ref={svgRef}
@@ -418,7 +482,7 @@ export function SiteCanvas({
         width={size.width || 1}
         height={size.height || 1}
         fill="transparent"
-        className={!readOnly && !calibration && spotPickMode ? 'cursor-crosshair' : undefined}
+        className={crosshairActive ? 'cursor-crosshair' : undefined}
         onPointerDown={handleBackgroundDown}
         onDoubleClick={() => onSelect?.(null)}
       />
@@ -683,6 +747,17 @@ export function SiteCanvas({
           />
         ))}
 
+        {showSetbacks && setbackPolygon && setbackPolygon.length >= 3 ? (
+          <polygon
+            points={pointsAttr(setbackPolygon)}
+            fill="rgba(180, 100, 20, 0.06)"
+            stroke="var(--color-warning)"
+            strokeDasharray={`${5 / view.scale} ${3 / view.scale}`}
+            strokeWidth={1.3 / view.scale}
+            pointerEvents="none"
+          />
+        ) : null}
+
         <polygon
           points={pointsAttr(boundary)}
           // SVG 属性不认 CSS 变量，这里写死与 --color-ink 同值的墨色。
@@ -697,7 +772,34 @@ export function SiteCanvas({
           onDoubleClick={handleDoubleClick}
         />
 
-        {!readOnly && !calibration
+        {measurePoints.length > 0 ? (
+          <g pointerEvents="none">
+            {measurePoints.length === 2 ? (
+              <line
+                x1={measurePoints[0]!.x}
+                y1={measurePoints[0]!.y}
+                x2={measurePoints[1]!.x}
+                y2={measurePoints[1]!.y}
+                stroke="var(--color-accent)"
+                strokeDasharray={`${5 / view.scale} ${3 / view.scale}`}
+                strokeWidth={1.6 / view.scale}
+              />
+            ) : null}
+            {measurePoints.map((pt, idx) => (
+              <circle
+                key={`measure-${idx}`}
+                cx={pt.x}
+                cy={pt.y}
+                r={5 / view.scale}
+                fill="var(--color-accent)"
+                stroke="var(--color-surface)"
+                strokeWidth={1.4 / view.scale}
+              />
+            ))}
+          </g>
+        ) : null}
+
+        {!readOnly && !calibration && !measureMode
           ? boundary.map((point, index) => {
               const selected = index === selectedIndex;
               return (
@@ -728,9 +830,8 @@ export function SiteCanvas({
         </text>
       </g>
 
-      {/* 轴刻度：屏幕空间绘制，不随 scale 缩放，读数仍是世界米制坐标。 */}
+      {/* 轴刻度、边长标注、高程注记与测距读数：屏幕空间绘制，不随 scale 缩放。 */}
       <g pointerEvents="none">
-        {/* X 轴读数：贴视口底缘，基准线沿用 ScaleBar 的底部锚定写法。 */}
         {axisTicks.x.map((m) => (
           <text
             key={`tick-x-${m}`}
@@ -743,7 +844,6 @@ export function SiteCanvas({
             {Math.round(m)}
           </text>
         ))}
-        {/* Y 轴读数：贴视口左缘，y 由世界 Y 反推（屏幕 Y 向下）。 */}
         {axisTicks.y.map((m) => (
           <text
             key={`tick-y-${m}`}
@@ -756,7 +856,53 @@ export function SiteCanvas({
             {Math.round(m)}
           </text>
         ))}
-        {/* 地形高程点标高注记：屏幕空间绘制，上限 120 个以保帧率。 */}
+        {edgeLabels.map((label, index) => (
+          <g key={`edge-len-${index}`} transform={`translate(${label.x} ${label.y})`}>
+            <rect
+              x={-22}
+              y={-8}
+              width={44}
+              height={15}
+              rx={4}
+              fill="var(--color-surface)"
+              stroke="var(--color-line)"
+              strokeWidth={0.8}
+              opacity={0.92}
+            />
+            <text
+              x={0}
+              y={3}
+              textAnchor="middle"
+              fontSize={9}
+              fill="var(--color-muted)"
+            >
+              {label.text}
+            </text>
+          </g>
+        ))}
+        {measureReadout ? (
+          <g transform={`translate(${measureReadout.midX} ${measureReadout.midY - 14})`}>
+            <rect
+              x={-52}
+              y={-9}
+              width={104}
+              height={18}
+              rx={5}
+              fill="var(--color-accent)"
+              opacity={0.95}
+            />
+            <text
+              x={0}
+              y={3.5}
+              textAnchor="middle"
+              fontSize={9.5}
+              fontWeight={600}
+              fill="var(--color-surface)"
+            >
+              {measureReadout.text}
+            </text>
+          </g>
+        ) : null}
         {visibleSpots.slice(0, 120).map((spot, index) => {
           const zText = Math.round(spot.z * 100) / 100;
           return (

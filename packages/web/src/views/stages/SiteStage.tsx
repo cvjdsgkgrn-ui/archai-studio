@@ -8,6 +8,7 @@ import {
   isRasterLayer,
   parseSpotLevelsCsv,
   polygonArea,
+  polygonPerimeter,
   polygonSelfIntersects,
   summarizeTerrain,
   type SiteLayer,
@@ -18,8 +19,25 @@ import { SupportingPaneLayout } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
 import { Callout } from '../../components/Callout.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
+import {
+  IconDimensions,
+  IconDownload,
+  IconHole,
+  IconMagnet,
+  IconMaximize,
+  IconRedo,
+  IconRuler,
+  IconSave,
+  IconSparkles,
+  IconTrash,
+  IconUndo,
+} from '../../components/Icons.js';
 import { useWorkspaceUi } from '../../components/Notifications.js';
 import { SiteCanvas } from '../../components/SiteCanvas.js';
+import {
+  isAgentDrawerOpen,
+  openAgentDrawerWithPrompt,
+} from '../../lib/agent-stage-prompts.js';
 import { renderPdfPage } from '../../lib/pdf.js';
 import { projectPath } from '../../lib/router.js';
 import {
@@ -39,6 +57,8 @@ import { SiteLayersCard } from './site/SiteLayersCard.js';
 import { SiteTerrainCard } from './site/SiteTerrainCard.js';
 import { SiteVertexCard } from './site/SiteVertexCard.js';
 import {
+  computeNetSiteArea,
+  computeSetbackPolygon,
   downloadSiteSvg,
   layerBounds,
   newLayerId,
@@ -74,6 +94,11 @@ export function SiteStage({ projectId }: { projectId: number }) {
   const upload = useUploadAttachment(projectId);
   const [setbacks, setSetbacks] = useState<SiteSetbacksValue>({ north: 0, south: 0, east: 0, west: 0 });
   const [setbacksDirty, setSetbacksDirty] = useState(false);
+  const [showSetbacks, setShowSetbacks] = useState(true);
+  const [showDimensions, setShowDimensions] = useState(true);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [measureMode, setMeasureMode] = useState(false);
+  const [measurePoints, setMeasurePoints] = useState<XY[]>([]);
 
   useEffect(() => {
     if (!project.data || setbacksDirty) return;
@@ -135,6 +160,10 @@ export function SiteStage({ projectId }: { projectId: number }) {
       }),
     [layerAssets.byLayer, layers],
   );
+  const setbackPolygon = useMemo(
+    () => computeSetbackPolygon(draft, setbacks),
+    [draft, setbacks],
+  );
 
   useEffect(() => {
     if (!site.data || loadedRevision.current === site.data.revision) return;
@@ -151,6 +180,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setBearing('');
     setLayerError(null);
     setSpotPickMode(false);
+    setMeasureMode(false);
+    setMeasurePoints([]);
     setTerrainNote(null);
     setDirty(false);
     setSelected(null);
@@ -186,6 +217,13 @@ export function SiteStage({ projectId }: { projectId: number }) {
   const commit = (next: XY[]) => {
     setDraft(next);
     setDirty(true);
+  };
+
+  const applyPresetBoundary = (nextBoundary: XY[]) => {
+    beginEdit();
+    commit(nextBoundary);
+    setSelected(null);
+    setFitRequest((value) => value + 1);
   };
 
   const changePoint = (index: number, axis: 'x' | 'y', raw: string) => {
@@ -249,6 +287,20 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setDirty(computeGeometryDirty(draft, []));
   };
 
+  const askAgentSiteReview = () => {
+    const grossArea = polygonArea(draft);
+    const netArea = computeNetSiteArea(draft, holes);
+    const perimeter = polygonPerimeter(draft);
+    const buildableArea = setbackPolygon ? polygonArea(setbackPolygon) : 0;
+    const prompt = [
+      `请基于当前第 1 阶段场地「${name.trim() || '未命名地块'}」做专业建筑场地条件分析（仅做只读评估，不修改工作台数据）：`,
+      `- 用地面积 ${num(grossArea)} ㎡${holes.length ? `（扣 ${holes.length} 个内洞后净用地 ${num(netArea)} ㎡）` : ''}，周长 ${num(perimeter)} m，北向角 ${northAngle}°`,
+      `- 四向规划退线：北 ${setbacks.north}m / 南 ${setbacks.south}m / 东 ${setbacks.east}m / 西 ${setbacks.west}m${buildableArea > 0 ? `，退线后可建面积约 ${num(buildableArea)} ㎡` : ''}`,
+      `请分析日照朝向、主次入口组织、建筑布局效率及下一步任务书面积控制建议。`,
+    ].join('\n');
+    openAgentDrawerWithPrompt(prompt, { requiresWrite: false });
+  };
+
   const selfIntersects = draft.length >= 3 && polygonSelfIntersects(draft);
   const holesDirty = JSON.stringify(holes) !== JSON.stringify(site.data?.holes ?? []);
   const uploadBusy =
@@ -299,6 +351,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isAgentDrawerOpen()) return;
       if (!(event.metaKey || event.ctrlKey)) return;
       const key = event.key.toLowerCase();
 
@@ -482,7 +535,6 @@ export function SiteStage({ projectId }: { projectId: number }) {
       const isSvg = /\.svg$/i.test(file.name) || file.type === 'image/svg+xml';
       if (isSvg) {
         if (file.size > 15 * 1024 * 1024) throw new Error('SVG 超过 15 MB，请简化或按图层拆分后再导入');
-        // SVG 不进附件表（避免存储型 XSS），直接发文本给服务端提取纯数值几何资产。
         const svgText = await file.text();
         const imported = await importSvg.mutateAsync({
           svgText,
@@ -502,8 +554,6 @@ export function SiteStage({ projectId }: { projectId: number }) {
       const isDxf = /\.dxf$/i.test(file.name);
       if (isDxf) {
         if (file.size > 30 * 1024 * 1024) throw new Error('DXF 超过 30 MB，请按图层拆分后再导入');
-        // 解析在服务端做：前端只上传附件和拿返回的图层元数据，不再把大几何
-        // 塞进 React state 后再随 PATCH 回传。
         const attachment = await upload.mutateAsync(file);
         const imported = await importDxf.mutateAsync({
           attachmentId: attachment.id,
@@ -626,6 +676,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
       setLayerError('先解锁图层，再改配准；锁定是为了防止误拖底图');
       return;
     }
+    setMeasureMode(false);
     setActiveLayerId(layer.id);
     setCalibrationLayerId(layer.id);
     setCalibrationPoints(layer.calibration?.points.map((point) => ({ ...point })) ?? []);
@@ -687,6 +738,16 @@ export function SiteStage({ projectId }: { projectId: number }) {
     setLayerError(null);
   };
 
+  const measureSummary = useMemo(() => {
+    if (measurePoints.length !== 2) return null;
+    const [a, b] = measurePoints as [XY, XY];
+    const dx = Math.abs(b.x - a.x);
+    const dy = Math.abs(b.y - a.y);
+    const dist = Math.hypot(dx, dy);
+    const azimuth = Math.round(((Math.atan2(b.x - a.x, b.y - a.y) * 180) / Math.PI + 360) % 360 * 10) / 10;
+    return `测距 ${num(dist)} m（ΔX ${num(dx)} · ΔY ${num(dy)} · 方位 ${azimuth}°）`;
+  }, [measurePoints]);
+
   if (site.error) return <ErrorNote error={site.error} />;
   if (site.isLoading || !site.data)
     return <div className="text-[12px] text-muted">读取场地模型…</div>;
@@ -730,14 +791,52 @@ export function SiteStage({ projectId }: { projectId: number }) {
           <div className="flex min-h-[440px] flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card">
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-surface-2/60 px-3 py-2">
               <Button size="sm" onClick={() => setFitRequest((value) => value + 1)}>
-                适配视图
+                <IconMaximize size={13} />
+                <span>适配视图</span>
               </Button>
               <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
               <Button size="sm" variant="ghost" onClick={undo} disabled={!undoStack.length}>
-                撤销
+                <IconUndo size={13} />
+                <span>撤销</span>
               </Button>
               <Button size="sm" variant="ghost" onClick={redo} disabled={!redoStack.length}>
-                重做
+                <IconRedo size={13} />
+                <span>重做</span>
+              </Button>
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
+              <Button
+                size="sm"
+                variant={snapEnabled ? 'primary' : 'ghost'}
+                aria-pressed={snapEnabled}
+                onClick={() => setSnapEnabled((v) => !v)}
+                title="拖点与测距按 0.5m 网格吸附"
+              >
+                <IconMagnet size={13} />
+                <span>捕捉 0.5m</span>
+              </Button>
+              <Button
+                size="sm"
+                variant={showDimensions ? 'primary' : 'ghost'}
+                aria-pressed={showDimensions}
+                onClick={() => setShowDimensions((v) => !v)}
+              >
+                <IconDimensions size={13} />
+                <span>边长标注</span>
+              </Button>
+              <Button
+                size="sm"
+                variant={measureMode ? 'primary' : 'ghost'}
+                aria-pressed={measureMode}
+                onClick={() => {
+                  setMeasureMode((v) => {
+                    if (v) setMeasurePoints([]);
+                    return !v;
+                  });
+                  setSpotPickMode(false);
+                }}
+              >
+                <IconRuler size={13} />
+                <span>测距</span>
               </Button>
               <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
               <Button
@@ -745,10 +844,12 @@ export function SiteStage({ projectId }: { projectId: number }) {
                 onClick={removeSelected}
                 disabled={selected === null || draft.length <= 3}
               >
-                删除顶点
+                <IconTrash size={13} />
+                <span>删除顶点</span>
               </Button>
               <Button size="sm" onClick={addHole}>
-                加内洞
+                <IconHole size={13} />
+                <span>加内洞</span>
               </Button>
               <Button size="sm" variant="ghost" onClick={clearHoles} disabled={!holes.length}>
                 清洞
@@ -756,11 +857,24 @@ export function SiteStage({ projectId }: { projectId: number }) {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => downloadSiteSvg({ projectId, draft, holes, northAngle })}
+                onClick={() =>
+                  downloadSiteSvg({
+                    projectId,
+                    draft,
+                    holes,
+                    northAngle,
+                    setbackPolygon: showSetbacks ? setbackPolygon : null,
+                  })
+                }
               >
-                导出 SVG
+                <IconDownload size={13} />
+                <span>导出 SVG</span>
               </Button>
               <span className="flex-1" />
+              <Button size="sm" variant="ghost" onClick={askAgentSiteReview}>
+                <IconSparkles size={13} />
+                <span>AI 场地分析</span>
+              </Button>
               {dirty || holesDirty ? (
                 <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10.5px] font-medium text-warning">
                   未保存
@@ -774,7 +888,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
                 </a>
               )}
               <Button size="sm" variant="primary" onClick={save} disabled={!canSave}>
-                {update.isPending ? '保存中…' : '保存场地'}
+                <IconSave size={13} />
+                <span>{update.isPending ? '保存中…' : '保存场地'}</span>
               </Button>
             </div>
 
@@ -782,6 +897,12 @@ export function SiteStage({ projectId }: { projectId: number }) {
               <SiteCanvas
                 boundary={draft}
                 holes={holes}
+                setbackPolygon={setbackPolygon}
+                showSetbacks={showSetbacks}
+                showDimensions={showDimensions}
+                snapStep={snapEnabled ? 0.5 : 0}
+                measureMode={measureMode}
+                measurePoints={measurePoints}
                 extent={site.data.extent}
                 layers={renderLayers}
                 terrain={terrain}
@@ -802,6 +923,9 @@ export function SiteStage({ projectId }: { projectId: number }) {
                 onChange={commit}
                 onCursor={setCursor}
                 onAddSpotLevel={addSpotLevelAt}
+                onMeasurePoint={(pt) =>
+                  setMeasurePoints((prev) => (prev.length >= 2 ? [pt] : [...prev, pt]))
+                }
                 onCalibrationPoint={(point) =>
                   setCalibrationPoints((current) =>
                     current.length >= 2 ? [point] : [...current, point],
@@ -811,16 +935,36 @@ export function SiteStage({ projectId }: { projectId: number }) {
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/40 px-3 py-1.5 text-[11px] text-faint">
-              <span>
-                拖空白平移 · 滚轮缩放 · 拖点改边界 · 双击边线插点 · Delete 删点 · ⌘Z/⇧⌘Z 撤销重做 · ⌘S 保存
-              </span>
+              {measureMode ? (
+                <span className="flex items-center gap-2 text-accent-strong">
+                  <span className="font-medium">
+                    {measureSummary ??
+                      (measurePoints.length === 1
+                        ? '已选起点，请在画布点击终点测量距离与方位角'
+                        : '测距模式：在画布依次点击两点测量直线距离与方位角')}
+                  </span>
+                  {measurePoints.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setMeasurePoints([])}
+                      className="underline hover:text-ink"
+                    >
+                      清空
+                    </button>
+                  ) : null}
+                </span>
+              ) : (
+                <span>
+                  拖空白平移 · 滚轮缩放 · 拖点改边界 · 双击边线插点 · Delete 删点 · ⌘Z/⇧⌘Z 撤销重做 · ⌘S 保存
+                </span>
+              )}
               {cursor ? (
                 <span className="num shrink-0 font-medium text-muted">
                   X {num(cursor.x)} m · Y {num(cursor.y)} m
                   {cursorElevation !== null ? ` · Z ≈ ${num(cursorElevation)} m` : ''}
                 </span>
               ) : (
-                <span className="shrink-0 text-faint">虚线为出图范围 · 面积以保存后为准</span>
+                <span className="shrink-0 text-faint">虚线为出图/退线范围 · 面积以保存后为准</span>
               )}
             </div>
           </div>
@@ -836,6 +980,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
             setbacks={setbacks}
             setbacksDirty={setbacksDirty}
             savingSetbacks={updateProject.isPending}
+            setbackPolygon={setbackPolygon}
+            showSetbacks={showSetbacks}
             draft={draft}
             holes={holes}
             layers={layers}
@@ -856,6 +1002,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
               setSetbacksDirty(true);
             }}
             onSaveSetbacks={saveSetbacks}
+            onToggleShowSetbacks={setShowSetbacks}
+            onApplyPresetBoundary={applyPresetBoundary}
             onSetExtentToBoundary={() => update.mutate({ extent: draft })}
             onResetExtent={() => update.mutate({ extent: null })}
           />
@@ -907,6 +1055,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
             onSpotElevationChange={setSpotElevation}
             onToggleSpotPickMode={() => {
               setSpotPickMode((v) => !v);
+              setMeasureMode(false);
               setCalibrationLayerId(null);
             }}
             onImportCsv={(file) => void importTerrainCsv(file)}
@@ -923,8 +1072,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
           />
 
           <Callout tone="info" title="S1 范围">
-            PNG/JPG/WebP、PDF 按页导入与两点配准、DXF/SVG 矢量底图、地形高程点（画布采点 / CSV /
-            DXF Z 提取）与高差坡度统计已可用。INSERT 展开、三维 TIN 网格与识图候选留待后续版本。
+            PNG/JPG/WebP、PDF 按页导入与两点配准、DXF/SVG 矢量底图、四向退线包络可视化、边长标注与两点测距、地形高程点与高差坡度统计均已可用。
           </Callout>
         </div>
       }
