@@ -550,13 +550,84 @@ export function useCreateDebate(projectId: number | null) {
   const invalidate = useInvalidateProject(projectId);
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { direction: string; case_ids?: number[] }) =>
-      api.post<Debate>(`/projects/${projectId}/debates`, input),
+    mutationFn: (input: {
+      direction: string;
+      case_ids?: number[];
+      mode?: 'single' | 'ab';
+      optionA?: string;
+      optionB?: string;
+      roles?: {
+        id: string;
+        name: string;
+        dimension: string;
+        persona: string;
+        weight: number;
+        custom?: boolean;
+      }[];
+    }) => api.post<Debate>(`/projects/${projectId}/debates`, input),
     onSuccess: () => {
       invalidate();
       if (projectId) {
         void qc.invalidateQueries({ queryKey: qk.debates(projectId) });
         void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+      }
+    },
+  });
+}
+
+export function usePostDebateMessage(projectId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      channel,
+      content,
+      targetRoleId,
+    }: {
+      id: number;
+      channel: 'group' | 'private';
+      content: string;
+      targetRoleId?: string;
+    }) =>
+      api.post<Debate>(`/debates/${id}/messages`, {
+        channel,
+        content,
+        targetRoleId,
+      }),
+    onSuccess: () => {
+      if (projectId) {
+        void qc.invalidateQueries({ queryKey: qk.debates(projectId) });
+      }
+    },
+  });
+}
+
+export function useUpdateDebate(projectId: number | null) {
+  const invalidate = useInvalidateProject(projectId);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      patch,
+    }: {
+      id: number;
+      patch: {
+        resolution?: string;
+        roles?: Debate['roles'];
+        rounds?: Debate['rounds'];
+        decision?: Debate['decision'];
+        syncToProject?: boolean;
+        syncToChecklist?: boolean;
+      };
+    }) => api.patch<Debate>(`/debates/${id}`, patch),
+    onSuccess: (_data, vars) => {
+      if (projectId) {
+        void qc.invalidateQueries({ queryKey: qk.debates(projectId) });
+        if (vars.patch.syncToProject) {
+          invalidate();
+          void qc.invalidateQueries({ queryKey: qk.project(projectId) });
+          void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
+        }
       }
     },
   });

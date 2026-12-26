@@ -134,6 +134,67 @@ describe('P4 images + debates', () => {
     expect(missing.body.error).toBe('辩论记录不存在');
   });
 
+  it('支持自定义角色、A/B 对决、群聊与强制通用中立私聊，以及决策单锁定同步', async () => {
+    const created = await inject(app as NestFastifyApplication, 'POST', `/api/v1/projects/${projectId}/debates`, {
+      direction: '老厂房空间组织策略',
+      mode: 'ab',
+      optionA: '保留主体做集中大中庭',
+      optionB: '拆分为散点院落组团',
+      roles: [
+        { id: 'architect', name: '主创建筑师', dimension: '方案开放性', persona: '空间原型', weight: 4 },
+        { id: 'heritage', name: '古建保护专家', dimension: '历史风貌', persona: '最小干预原则', weight: 5, custom: true },
+      ],
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.mode).toBe('ab');
+    expect(created.body.roles.length).toBe(2);
+    expect(created.body.rounds.map((r: { roleName: string }) => r.roleName)).toEqual(['主创建筑师', '古建保护专家']);
+    const debateId = created.body.id;
+
+    // 群聊支持 @指定自定义角色
+    const groupRes = await inject(app as NestFastifyApplication, 'POST', `/api/v1/debates/${debateId}/messages`, {
+      channel: 'group',
+      content: '如果保留原柱网呢？',
+      targetRoleId: 'heritage',
+    });
+    expect(groupRes.status).toBe(201);
+    const lastGroup = groupRes.body.groupMessages.at(-1);
+    expect(lastGroup.roleId).toBe('heritage');
+    expect(lastGroup.roleName).toBe('古建保护专家');
+
+    // 私聊严格锁定通用中立总控人设（即使误传 targetRoleId 也必须忽略）
+    const privateRes = await inject(app as NestFastifyApplication, 'POST', `/api/v1/debates/${debateId}/messages`, {
+      channel: 'private',
+      content: '请中立评估 A/B 两个方案的综合风险',
+      targetRoleId: 'heritage',
+    });
+    expect(privateRes.status).toBe(201);
+    const lastPrivate = privateRes.body.privateMessages.at(-1);
+    expect(lastPrivate.sender).toBe('generalist');
+    expect(lastPrivate.roleId).toBe('generalist');
+    expect(lastPrivate.roleName).toContain('通用总控顾问');
+
+    // 锁定决策单并同步至项目 site_data + 阶段 2 待办清单
+    const lockRes = await inject(app as NestFastifyApplication, 'PATCH', `/api/v1/debates/${debateId}`, {
+      resolution: '保留原柱网并采用偏心中庭折中方案',
+      decision: {
+        locked: true,
+        chosenOption: 'hybrid',
+        spacePrinciples: ['首层全面开放'],
+        hardConstraints: ['保留既有老厂房柱网'],
+        openRisks: ['核验中庭防火分区'],
+      },
+      syncToProject: true,
+      syncToChecklist: true,
+    });
+    expect(lockRes.status).toBe(200);
+    expect(lockRes.body.decision.locked).toBe(true);
+
+    const proj = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}`);
+    expect(proj.body.site_data.debateDecisions[0].debateId).toBe(debateId);
+    expect(proj.body.site_data.brief_spec.checklist[0].text).toContain('核验中庭防火分区');
+  });
+
   it('autoTag 的判定与 core 完全一致（api 不重算）', () => {
     const core = autoTag({ src: 'https://x.com/floor-plan.jpg', alt: '', context: '' });
     expect(core.group_type).toBe('平面图');

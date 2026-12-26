@@ -219,6 +219,43 @@ export function ZoningStage({ projectId }: { projectId: number }) {
         {create.error ? <ErrorNote error={create.error} /> : null}
       </div>
 
+      {Array.isArray((project.data?.site_data as Record<string, unknown> | undefined)?.debateDecisions) &&
+      ((project.data?.site_data as Record<string, unknown>).debateDecisions as unknown[]).length > 0 ? (
+        <div className="grid gap-1.5 rounded-xl border border-accent/30 bg-accent-soft/35 px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="eyebrow text-accent-strong">已承接第 4 阶段设计决策单</span>
+            <span className="text-[10.5px] text-muted">生成分区时已自动带入以下核心原则与约束</span>
+          </div>
+          {(
+            (project.data?.site_data as Record<string, unknown>).debateDecisions as {
+              debateId?: number;
+              direction?: string;
+              resolution?: string;
+              spacePrinciples?: string[];
+              hardConstraints?: string[];
+            }[]
+          )
+            .slice(0, 2)
+            .map((dec, idx) => (
+              <div key={dec.debateId ?? idx} className="grid gap-0.5 text-[11.5px] text-ink">
+                <span className="font-medium">
+                  • {dec.direction || '已锁定决策'}：{dec.resolution}
+                </span>
+                {(dec.spacePrinciples?.length ?? 0) > 0 ? (
+                  <span className="pl-3 text-[11px] text-muted">
+                    空间原则：{dec.spacePrinciples?.join('；')}
+                  </span>
+                ) : null}
+                {(dec.hardConstraints?.length ?? 0) > 0 ? (
+                  <span className="pl-3 text-[11px] text-muted">
+                    红线约束：{dec.hardConstraints?.join('；')}
+                  </span>
+                ) : null}
+              </div>
+            ))}
+        </div>
+      ) : null}
+
       {staleZoning && zonings.data && zonings.data.length > 0 ? (
         <Callout tone="warn" title="上游场地或任务书已更新，当前分区可能已过期">
           <span>{staleZoning.reasons.join('；')}</span>

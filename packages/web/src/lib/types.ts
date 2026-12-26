@@ -177,8 +177,40 @@ export interface Case {
   created_at: string;
 }
 
+export interface DebateRoleSpec {
+  id: string;
+  name: string;
+  dimension: string;
+  persona: string;
+  weight: number;
+  custom?: boolean;
+}
+
+export interface DebateChatMessage {
+  id: string;
+  channel: 'group' | 'private';
+  sender: 'user' | 'role' | 'generalist';
+  roleId?: string;
+  roleName: string;
+  content: string;
+  stance?: 'support' | 'oppose' | 'neutral';
+  offline?: boolean;
+  createdAt: string;
+}
+
+export interface DebateDecision {
+  locked: boolean;
+  chosenOption: 'A' | 'B' | 'hybrid' | '';
+  spacePrinciples: string[];
+  hardConstraints: string[];
+  openRisks: string[];
+  syncedAt?: string;
+}
+
 interface DebateRound {
   dimension: string;
+  roleId?: string;
+  roleName?: string;
   pro: string;
   con: string;
   stance: 'support' | 'oppose' | 'neutral';
@@ -190,7 +222,14 @@ export interface Debate {
   id: number;
   project_id: number;
   direction: string;
+  mode?: 'single' | 'ab';
+  optionA?: string;
+  optionB?: string;
+  roles?: DebateRoleSpec[];
   rounds: DebateRound[];
+  groupMessages?: DebateChatMessage[];
+  privateMessages?: DebateChatMessage[];
+  decision?: DebateDecision | null;
   resolution: string;
   confidence: number;
   model: string;
