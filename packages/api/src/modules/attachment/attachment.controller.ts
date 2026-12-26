@@ -42,6 +42,12 @@ export class AttachmentController {
     return this.svc.save(id, { name: body.name, mime: body.mime, buffer, note: body.note });
   }
 
+  @Get('attachments/ocr/status')
+  @ApiOperation({ summary: '探测当前可用的图片与扫描件 OCR 引擎状态' })
+  ocrStatus() {
+    return this.svc.getOcrStatus();
+  }
+
   @Get('attachments/:id/file')
   @ApiOperation({ summary: '下载/内联附件' })
   async file(

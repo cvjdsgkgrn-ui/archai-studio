@@ -281,6 +281,7 @@ export type BriefExtractEngine =
   | 'pdf-scan'
   | 'docx-xml'
   | 'vision-ai'
+  | 'macos-vision'
   | 'tesseract';
 
 export interface BriefExtractResult {
@@ -290,6 +291,22 @@ export interface BriefExtractResult {
   model?: string;
   needsPageOcr?: boolean;
   warning?: string;
+}
+
+export interface OcrStatusResult {
+  ready: boolean;
+  preferredEngine: 'vision-ai' | 'macos-vision' | 'tesseract' | 'none';
+  engines: {
+    visionAi: { available: boolean };
+    macosVision: { available: boolean };
+    tesseract: { available: boolean };
+  };
+  hint: string;
+}
+
+/** 探测当前服务端可用的图片 / 扫描件 OCR 引擎状态。 */
+export function getOcrStatus(): Promise<OcrStatusResult> {
+  return api.get<OcrStatusResult>('/attachments/ocr/status');
 }
 
 function fileToBase64(file: Blob): Promise<string> {

@@ -22,6 +22,7 @@ export type ExtractEngine =
   | 'pdf-scan'
   | 'docx-xml'
   | 'vision-ai'
+  | 'macos-vision'
   | 'tesseract';
 
 export interface ExtractedTextResult {
@@ -31,6 +32,50 @@ export interface ExtractedTextResult {
   needsPageOcr?: boolean;
   warning?: string;
 }
+
+export interface OcrStatusResult {
+  ready: boolean;
+  preferredEngine: 'vision-ai' | 'macos-vision' | 'tesseract' | 'none';
+  engines: {
+    visionAi: { available: boolean };
+    macosVision: { available: boolean };
+    tesseract: { available: boolean };
+  };
+  hint: string;
+}
+
+/**
+ * macOS 原生 Vision 框架离线中英文 OCR（通过 osascript JXA 调用，零第三方依赖、不走 shell）。
+ * 通过 argv[0] 传文件路径，先默认模式、失败时回退 CPU 模式以兼容无 GPU 场景。
+ */
+const MACOS_VISION_JXA = [
+  'ObjC.import("Foundation");',
+  'ObjC.import("Vision");',
+  'function recognize(path, cpuOnly) {',
+  '  var nsUrl = $.NSURL.fileURLWithPath(path);',
+  '  var req = $.VNRecognizeTextRequest.alloc.init;',
+  '  req.usesCPUOnly = cpuOnly;',
+  '  req.recognitionLevel = $.VNRequestTextRecognitionLevelAccurate;',
+  '  req.usesLanguageCorrection = true;',
+  '  req.recognitionLanguages = $(["zh-Hans", "zh-Hant", "en-US"]);',
+  '  var handler = $.VNImageRequestHandler.alloc.initWithURLOptions(nsUrl, $({}));',
+  '  var ok = handler.performRequestsError($([req]), null);',
+  '  if (!ok) return null;',
+  '  var results = req.results;',
+  '  var lines = [];',
+  '  for (var i = 0; i < results.count; i++) {',
+  '    var cands = results.objectAtIndex(i).topCandidates(1);',
+  '    if (cands.count > 0) lines.push(ObjC.unwrap(cands.objectAtIndex(0).string));',
+  '  }',
+  '  return lines.join("\\n");',
+  '}',
+  'function run(argv) {',
+  '  var p = argv[0];',
+  '  var out = recognize(p, false);',
+  '  if (out === null) out = recognize(p, true);',
+  '  return out || "";',
+  '}',
+].join('\n');
 
 type Db = BetterSQLite3Database<typeof schema>;
 
@@ -133,6 +178,8 @@ function publicAttachment(row: AttachmentRow | undefined): Record<string, unknow
 export class AttachmentService {
   private readonly chain: ChainService;
   private readonly ai?: AiService;
+  private macosVisionAvailable?: boolean;
+  private tesseractAvailable?: boolean;
 
   constructor(
     private readonly db: Db,
@@ -264,8 +311,92 @@ export class AttachmentService {
     return { ok: true };
   }
 
+  /** 探测 macOS 原生 Vision OCR 是否可用（进程内缓存结果）。 */
+  private async hasMacOsVision(): Promise<boolean> {
+    if (this.macosVisionAvailable !== undefined) return this.macosVisionAvailable;
+    if (process.platform !== 'darwin') {
+      this.macosVisionAvailable = false;
+      return false;
+    }
+    try {
+      const { stdout } = await execFileAsync(
+        '/usr/bin/osascript',
+        ['-l', 'JavaScript', '-e', 'ObjC.import("Vision"); "ok"'],
+        { timeout: 5_000 },
+      );
+      this.macosVisionAvailable = String(stdout ?? '').trim().includes('ok');
+    } catch {
+      this.macosVisionAvailable = false;
+    }
+    return this.macosVisionAvailable;
+  }
+
+  /** 探测本机 tesseract CLI 是否可用（进程内缓存结果）。 */
+  private async hasLocalTesseract(): Promise<boolean> {
+    if (this.tesseractAvailable !== undefined) return this.tesseractAvailable;
+    try {
+      await execFileAsync('tesseract', ['--version'], { timeout: 5_000 });
+      this.tesseractAvailable = true;
+    } catch {
+      this.tesseractAvailable = false;
+    }
+    return this.tesseractAvailable;
+  }
+
+  /** 返回当前可用的图片/扫描件 OCR 引擎状态，供导入弹窗预检提示。 */
+  async getOcrStatus(): Promise<OcrStatusResult> {
+    const visionAi = Boolean(this.ai && !this.ai.isOffline());
+    const [macosVision, tesseract] = await Promise.all([
+      this.hasMacOsVision(),
+      this.hasLocalTesseract(),
+    ]);
+    const preferredEngine: OcrStatusResult['preferredEngine'] = visionAi
+      ? 'vision-ai'
+      : macosVision
+        ? 'macos-vision'
+        : tesseract
+          ? 'tesseract'
+          : 'none';
+    const ready = preferredEngine !== 'none';
+    const hint =
+      preferredEngine === 'vision-ai'
+        ? '已就绪：优先使用多模态视觉 AI 识别，失败时自动回退本机离线 OCR。'
+        : preferredEngine === 'macos-vision'
+          ? '已就绪：当前为离线模式，图片与扫描件 PDF 将自动使用 macOS 原生 Vision 离线识别（无需安装依赖）。'
+          : preferredEngine === 'tesseract'
+            ? '已就绪：当前为离线模式，图片与扫描件 PDF 将自动使用本机 Tesseract 离线识别。'
+            : '未检测到可用 OCR 引擎：纯文本 / 文字型 PDF / DOCX 可直接导入；图片与扫描件需在「设置 → AI」配置视觉模型或安装 tesseract。';
+    return {
+      ready,
+      preferredEngine,
+      engines: {
+        visionAi: { available: visionAi },
+        macosVision: { available: macosVision },
+        tesseract: { available: tesseract },
+      },
+      hint,
+    };
+  }
+
+  /** 调用 macOS 原生 Vision 框架做零依赖离线中英文 OCR（不走 shell）。 */
+  private async tryMacOsVision(filePath: string): Promise<string | null> {
+    if (!(await this.hasMacOsVision())) return null;
+    try {
+      const { stdout } = await execFileAsync(
+        '/usr/bin/osascript',
+        ['-l', 'JavaScript', '-e', MACOS_VISION_JXA, filePath],
+        { timeout: 20_000, maxBuffer: 2 * 1024 * 1024 },
+      );
+      const text = String(stdout ?? '').trim();
+      return text ? text.slice(0, 50000) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** 调用本机 tesseract CLI 做离线兜底 OCR（不走 shell，无命令注入风险）。 */
   private async tryLocalTesseract(filePath: string): Promise<string | null> {
+    if (!(await this.hasLocalTesseract())) return null;
     for (const lang of ['chi_sim+eng', 'eng']) {
       try {
         const { stdout } = await execFileAsync('tesseract', [filePath, 'stdout', '-l', lang], {
@@ -281,7 +412,7 @@ export class AttachmentService {
     return null;
   }
 
-  /** 对图片附件执行文字识别：优先多模态视觉模型，其次本机 tesseract OCR，均不可用时给出可操作指引。 */
+  /** 对图片附件执行文字识别：优先多模态视觉模型，其次 macOS 原生 Vision，再回退本机 tesseract。 */
   async ocrImageAttachment(
     id: number,
     options: { hint?: string } = {},
@@ -326,6 +457,17 @@ export class AttachmentService {
       }
     }
 
+    const macText = await this.tryMacOsVision(file);
+    if (macText) {
+      return {
+        text: macText,
+        engine: 'macos-vision',
+        ...(visionError
+          ? { warning: `视觉模型不可用（${visionError}），已自动回退 macOS 原生离线 OCR` }
+          : {}),
+      };
+    }
+
     const localText = await this.tryLocalTesseract(file);
     if (localText) {
       return {
@@ -340,12 +482,12 @@ export class AttachmentService {
     if (visionError) {
       throw new HttpError(
         422,
-        `图片 OCR 识别失败（${visionError}），且本机未检测到 Tesseract OCR；可检查视觉模型配置、安装 tesseract 或改贴文字。`,
+        `图片 OCR 识别失败（${visionError}），且本机离线 OCR 引擎未提取到文字；可检查视觉模型配置、安装 tesseract 或改贴文字。`,
       );
     }
     throw new HttpError(
       422,
-      '当前处于离线模式且本机未安装 Tesseract OCR：请到「设置 → AI」配置支持视觉的模型（如 GPT-4o / Gemini / Qwen-VL），或在本机安装 tesseract 后重试。',
+      '当前处于离线模式且本机未检测到可用 OCR 文字：请到「设置 → AI」配置支持视觉的模型（如 GPT-4o / Gemini / Qwen-VL），或确认图片文字清晰后重试。',
     );
   }
 

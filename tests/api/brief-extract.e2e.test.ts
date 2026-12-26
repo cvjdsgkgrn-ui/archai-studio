@@ -119,4 +119,19 @@ describe('Brief 文档导入与图片 OCR 接口（e2e）', () => {
     expect(ocrBody.engine).toBe('vision-ai');
     expect(ocrBody.text).toContain('咖啡书店 180㎡');
   });
+
+  it('GET /attachments/ocr/status 返回当前可用 OCR 引擎与预检提示', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/attachments/ocr/status',
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.payload);
+    expect(body.ready).toBe(true);
+    expect(body.preferredEngine).toBe('vision-ai');
+    expect(body.engines?.visionAi?.available).toBe(true);
+    expect(typeof body.engines?.macosVision?.available).toBe('boolean');
+    expect(typeof body.engines?.tesseract?.available).toBe('boolean');
+    expect(typeof body.hint).toBe('string');
+  });
 });
