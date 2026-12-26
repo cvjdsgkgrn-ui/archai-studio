@@ -353,6 +353,16 @@ describe('DeepenStage', () => {
     await user.clear(wallH);
     await user.type(wallH, '2.8');
 
+    // 切换至放门窗模式，校验单开门/双开门/推拉门/常规窗/落地窗均可选
+    await user.click(screen.getByRole('button', { name: '放门窗' }));
+    expect(screen.getByRole('button', { name: '单开门' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '常规窗' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '落地窗' })).toBeInTheDocument();
+
+    // 校验 2D + 3D 同步切换按钮存在
+    expect(screen.getByRole('button', { name: '2D + 3D 同步' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '3D 预览' })).toBeInTheDocument();
+
     // 切换至放柱模式，支持斜柱与侧拉柱
     await user.click(screen.getByRole('button', { name: '放柱' }));
     expect(screen.getByRole('button', { name: '斜柱' })).toBeInTheDocument();

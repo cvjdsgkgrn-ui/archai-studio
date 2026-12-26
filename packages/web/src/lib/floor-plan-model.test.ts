@@ -4,11 +4,15 @@ import {
   buildInitialFloorPlanModel,
   computeCutElevation,
   deriveFloorLevels,
+  evaluateOpeningCutStatus,
   evaluateStairFloorMode,
   evaluateWallCutStatus,
   formatHorizontalAxisLabel,
   formatVerticalAxisLabel,
   generateAxesAndColumns,
+  projectPointOntoWall,
+  splitWallByCutOpenings,
+  type PlanOpening,
   type PlanStair,
   type PlanWall,
 } from './floor-plan-model.js';
@@ -108,5 +112,54 @@ describe('floor-plan-model', () => {
     expect(evaluateStairFloorMode(partialStair, 1)).toBe('start');
     expect(evaluateStairFloorMode(partialStair, 2)).toBe('top');
     expect(evaluateStairFloorMode(partialStair, 3)).toBe('hidden');
+  });
+
+  it('门窗开洞自动打断被剖切墙体，高窗（窗台高于剖切面）保持实墙并标记为 above-cut', () => {
+    const levels = deriveFloorLevels(sampleMassing);
+    const wall: PlanWall = {
+      id: 'w_host',
+      floor: 1,
+      x1: 0,
+      y1: 0,
+      x2: 10,
+      y2: 0,
+      thicknessMm: 240,
+      height: 4.2,
+      kind: 'bearing',
+    };
+    const door: PlanOpening = {
+      id: 'op_door',
+      wallId: 'w_host',
+      kind: 'door',
+      offsetM: 3,
+      widthM: 1.0,
+      heightM: 2.1,
+      sillHeightM: 0,
+      swingDir: 1,
+    };
+    const highWindow: PlanOpening = {
+      id: 'op_high',
+      wallId: 'w_host',
+      kind: 'window',
+      offsetM: 7,
+      widthM: 1.8,
+      heightM: 0.9,
+      sillHeightM: 2.0,
+      swingDir: 1,
+    };
+
+    expect(evaluateOpeningCutStatus(door, wall, 1, 1.2, levels)).toBe('cut');
+    expect(evaluateOpeningCutStatus(highWindow, wall, 1, 1.2, levels)).toBe('above-cut');
+
+    // 在 +1.2m 剖切时，只有门打断墙线（分成 [0, 2.5] 与 [3.5, 10] 两段），高窗不打断
+    const segs = splitWallByCutOpenings(wall, [door, highWindow], 1, 1.2, levels);
+    expect(segs).toHaveLength(2);
+    expect(segs[0]?.x2).toBeCloseTo(2.5, 2);
+    expect(segs[1]?.x1).toBeCloseTo(3.5, 2);
+
+    // 投影吸附验证
+    const proj = projectPointOntoWall(4.2, 0.3, wall);
+    expect(proj.dist).toBeCloseTo(0.3, 2);
+    expect(proj.offsetM).toBeCloseTo(4.2, 2);
   });
 });

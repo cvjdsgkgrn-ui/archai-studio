@@ -3,6 +3,7 @@ import type { Massing, MassingBlock, Project } from './types.js';
 export type WallKind = 'bearing' | 'partition' | 'shear' | 'glass' | 'dwarf';
 export type ColumnShape = 'square' | 'round' | 'l-shape' | 't-shape' | 'slanted' | 'tie';
 export type StairKind = 'double-flight' | 'scissor' | 'spiral';
+export type OpeningKind = 'door' | 'double-door' | 'sliding-door' | 'window' | 'french-window';
 
 export interface FloorLevelInfo {
   floor: number; // 1-based: 1F, 2F, ...
@@ -29,6 +30,20 @@ export interface PlanWall {
   height: number; // meters, user-adjustable; default = floorHeight
   kind: WallKind;
   label?: string;
+}
+
+export interface PlanOpening {
+  id: string;
+  wallId: string;
+  kind: OpeningKind;
+  /** 洞口中心沿墙体起点→终点方向的距离（米） */
+  offsetM: number;
+  widthM: number;
+  heightM: number;
+  /** 窗台高度（米）；门默认 0，常规窗默认 0.9m */
+  sillHeightM: number;
+  /** 门开启扇方向（1 或 -1） */
+  swingDir: 1 | -1;
 }
 
 export interface PlanColumn {
@@ -68,6 +83,7 @@ export interface FloorPlanModel {
   gridY: number;
   axes: AxisLine[];
   walls: PlanWall[];
+  openings: PlanOpening[];
   columns: PlanColumn[];
   stairs: PlanStair[];
 }
@@ -81,6 +97,17 @@ export const WALL_KIND_META: Record<
   partition: { label: '内隔墙', defaultThicknessMm: 120, color: '#64748b', stroke: '#334155' },
   glass: { label: '玻璃幕墙', defaultThicknessMm: 150, color: '#38bdf8', stroke: '#0284c7' },
   dwarf: { label: '矮墙 / 护栏', defaultThicknessMm: 180, color: '#94a3b8', stroke: '#475569' },
+};
+
+export const OPENING_KIND_META: Record<
+  OpeningKind,
+  { label: string; category: 'door' | 'window'; defaultWidthM: number; defaultHeightM: number; defaultSillM: number }
+> = {
+  door: { label: '单开门', category: 'door', defaultWidthM: 0.9, defaultHeightM: 2.1, defaultSillM: 0 },
+  'double-door': { label: '双开门', category: 'door', defaultWidthM: 1.8, defaultHeightM: 2.1, defaultSillM: 0 },
+  'sliding-door': { label: '推拉门', category: 'door', defaultWidthM: 2.0, defaultHeightM: 2.1, defaultSillM: 0 },
+  window: { label: '常规窗', category: 'window', defaultWidthM: 1.8, defaultHeightM: 1.5, defaultSillM: 0.9 },
+  'french-window': { label: '落地窗', category: 'window', defaultWidthM: 2.4, defaultHeightM: 2.4, defaultSillM: 0.1 },
 };
 
 export const COLUMN_SHAPE_META: Record<ColumnShape, { label: string; short: string }> = {
@@ -196,6 +223,105 @@ export function evaluateWallCutStatus(
   return 'hidden';
 }
 
+/** 判断门窗洞口在当前水平剖切面下的状态：被剖切打断墙体 / 高窗虚线（在剖切面之上） / 隐藏 */
+export function evaluateOpeningCutStatus(
+  opening: PlanOpening,
+  wall: PlanWall,
+  currentFloor: number,
+  cutOffsetM: number,
+  levels: FloorLevelInfo[],
+): 'cut' | 'above-cut' | 'hidden' {
+  const wallStatus = evaluateWallCutStatus(wall, currentFloor, cutOffsetM, levels);
+  if (wallStatus === 'hidden') return 'hidden';
+  const curLevel = levels.find((l) => l.floor === currentFloor);
+  const wallLevel = levels.find((l) => l.floor === wall.floor);
+  const cutZ = (curLevel?.elev ?? 0) + cutOffsetM;
+  const openBottom = (wallLevel?.elev ?? 0) + Math.max(0, opening.sillHeightM);
+  const openTop = openBottom + Math.max(0.2, opening.heightM);
+  if (cutZ >= openBottom && cutZ <= openTop) return 'cut';
+  if (wall.floor === currentFloor && openBottom > cutZ) return 'above-cut';
+  return 'hidden';
+}
+
+/** 将点击坐标投影到墙体线段上，返回垂距与沿墙偏移量（米） */
+export function projectPointOntoWall(
+  px: number,
+  py: number,
+  wall: PlanWall,
+): { dist: number; offsetM: number; wallLen: number } {
+  const dx = wall.x2 - wall.x1;
+  const dy = wall.y2 - wall.y1;
+  const lenSq = dx * dx + dy * dy;
+  const wallLen = Math.sqrt(lenSq);
+  if (wallLen < 0.05) return { dist: Math.hypot(px - wall.x1, py - wall.y1), offsetM: 0, wallLen: 0 };
+  const t = Math.max(0, Math.min(1, ((px - wall.x1) * dx + (py - wall.y1) * dy) / lenSq));
+  const projX = wall.x1 + t * dx;
+  const projY = wall.y1 + t * dy;
+  return {
+    dist: Math.hypot(px - projX, py - projY),
+    offsetM: Math.round(t * wallLen * 100) / 100,
+    wallLen,
+  };
+}
+
+/** 按当前被剖切到的门窗洞口自动打断墙段，返回剩余实墙子线段 */
+export function splitWallByCutOpenings(
+  wall: PlanWall,
+  openings: PlanOpening[],
+  currentFloor: number,
+  cutOffsetM: number,
+  levels: FloorLevelInfo[],
+): { x1: number; y1: number; x2: number; y2: number }[] {
+  const len = wallLengthM(wall);
+  if (len < 0.05) return [];
+
+  const intervals: [number, number][] = [];
+  for (const op of openings) {
+    if (op.wallId !== wall.id) continue;
+    if (evaluateOpeningCutStatus(op, wall, currentFloor, cutOffsetM, levels) !== 'cut') continue;
+    const half = op.widthM / 2;
+    const s = Math.max(0.05, op.offsetM - half);
+    const e = Math.min(len - 0.05, op.offsetM + half);
+    if (e - s > 0.05) intervals.push([s, e]);
+  }
+  if (intervals.length === 0) {
+    return [{ x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 }];
+  }
+
+  intervals.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const [s, e] of intervals) {
+    const last = merged[merged.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+
+  const ux = (wall.x2 - wall.x1) / len;
+  const uy = (wall.y2 - wall.y1) / len;
+  const segments: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  let cursor = 0;
+  for (const [s, e] of merged) {
+    if (s - cursor > 0.05) {
+      segments.push({
+        x1: wall.x1 + ux * cursor,
+        y1: wall.y1 + uy * cursor,
+        x2: wall.x1 + ux * s,
+        y2: wall.y1 + uy * s,
+      });
+    }
+    cursor = Math.max(cursor, e);
+  }
+  if (len - cursor > 0.05) {
+    segments.push({
+      x1: wall.x1 + ux * cursor,
+      y1: wall.y1 + uy * cursor,
+      x2: wall.x2,
+      y2: wall.y2,
+    });
+  }
+  return segments;
+}
+
 /** 判断楼梯间在当前楼层的 GB/T 50104 表达模式 */
 export function evaluateStairFloorMode(
   stair: PlanStair,
@@ -304,7 +430,7 @@ export function buildInitialFloorPlanModel(
   gridX: number,
   gridY: number,
 ): FloorPlanModel {
-  const saved = project?.site_data?.floorPlan as FloorPlanModel | undefined;
+  const saved = project?.site_data?.floorPlan as Partial<FloorPlanModel> | undefined;
   if (
     saved &&
     saved.version === 1 &&
@@ -312,7 +438,17 @@ export function buildInitialFloorPlanModel(
     Array.isArray(saved.columns) &&
     Array.isArray(saved.stairs)
   ) {
-    return saved;
+    return {
+      version: 1,
+      cutOffsetM: Number(saved.cutOffsetM) || GB_DEFAULT_CUT_OFFSET_M,
+      gridX: Number(saved.gridX) || Number(gridX) || 8,
+      gridY: Number(saved.gridY) || Number(gridY) || 8,
+      axes: Array.isArray(saved.axes) ? saved.axes : [],
+      walls: saved.walls,
+      openings: Array.isArray(saved.openings) ? saved.openings : [],
+      columns: saved.columns,
+      stairs: saved.stairs,
+    };
   }
 
   const levels = deriveFloorLevels(massing);
@@ -347,6 +483,7 @@ export function buildInitialFloorPlanModel(
     gridY: Number(gridY) || 8,
     axes,
     walls: [],
+    openings: [],
     columns,
     stairs,
   };

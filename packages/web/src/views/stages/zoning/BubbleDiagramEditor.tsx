@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pane } from '../../../components/AdaptiveLayout.js';
 import { Button } from '../../../components/Button.js';
 import { Input } from '../../../components/Field.js';
@@ -46,13 +46,24 @@ export function BubbleDiagramEditor({
 }: BubbleDiagramEditorProps) {
   const initial = useMemo(
     () => seedBubblesFromContext(project, activeZoning),
-    // 仅在切换项目或首次挂载时初始化，避免编辑过程中被覆盖
     [project?.id],
   );
 
   const [nodes, setNodes] = useState<BubbleNode[]>(initial.nodes);
   const [edges, setEdges] = useState<BubbleEdge[]>(initial.edges);
   const [selectedId, setSelectedId] = useState<string | null>(initial.nodes[0]?.id ?? null);
+  const hydratedKeyRef = useRef(`${project?.id ?? 0}:${activeZoning?.id ?? 0}`);
+
+  // 异步项目/分区数据到达时水合已保存的泡泡图或任务书清单，避免首帧空数据锁死
+  useEffect(() => {
+    const nextKey = `${project?.id ?? 0}:${activeZoning?.id ?? 0}`;
+    if (nextKey === hydratedKeyRef.current) return;
+    const seeded = seedBubblesFromContext(project, activeZoning);
+    setNodes(seeded.nodes);
+    setEdges(seeded.edges);
+    setSelectedId(seeded.nodes[0]?.id ?? null);
+    hydratedKeyRef.current = nextKey;
+  }, [project, activeZoning]);
 
   // 交互模式：拖拽排布 vs 点击两个泡泡连线
   const [mode, setMode] = useState<'drag' | 'link'>('drag');
