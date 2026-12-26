@@ -142,7 +142,7 @@ export function MassingInspectorPane({
               <span>⚠ {selectedAlert}</span>
               {onAskAgentFixCompliance ? (
                 <Button size="sm" variant="secondary" onClick={onAskAgentFixCompliance}>
-                  一键退台纠偏
+                  {selectedCompliance?.groundFloorViolation ? '一键平移纠偏' : '一键退台纠偏'}
                 </Button>
               ) : null}
             </div>

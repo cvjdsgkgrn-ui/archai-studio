@@ -18,6 +18,7 @@ export interface BlockCompliance {
   status: 'ok' | 'setback' | 'redline';
   outsideRedline: boolean;
   outsideSetback: boolean;
+  groundFloorViolation: boolean;
   violatedSides: ViolationSide[];
   overrunBySide: Partial<Record<ViolationSide, number>>;
   maxOverrunMeters: number;
@@ -110,6 +111,7 @@ export function evaluateBlockCompliance(
 
   let outsideRedline = false;
   let outsideSetback = false;
+  let groundFloorViolation = false;
   let maxRedlineOverrun = 0;
   let maxSetbackOverrun = 0;
   const sides = new Set<ViolationSide>();
@@ -132,6 +134,7 @@ export function evaluateBlockCompliance(
       if (hasPolygonSite) {
         if (!pointInSite(p, ctx.siteBoundary!, holes)) {
           outsideRedline = true;
+          if (i === 0) groundFloorViolation = true;
           const boxOver = Math.max(0, overBoxW, overBoxE, overBoxN, overBoxS);
           if (boxOver > maxRedlineOverrun) maxRedlineOverrun = boxOver;
           recordSide('north', overBoxN);
@@ -143,6 +146,7 @@ export function evaluateBlockCompliance(
         const over = Math.max(overBoxW, overBoxE, overBoxN, overBoxS);
         if (over > EPS) {
           outsideRedline = true;
+          if (i === 0) groundFloorViolation = true;
           if (over > maxRedlineOverrun) maxRedlineOverrun = over;
           recordSide('north', overBoxN);
           recordSide('south', overBoxS);
@@ -160,6 +164,7 @@ export function evaluateBlockCompliance(
         const over = Math.max(overW, overE, overN, overS);
         if (over > EPS) {
           outsideSetback = true;
+          if (i === 0) groundFloorViolation = true;
           if (over > maxSetbackOverrun) maxSetbackOverrun = over;
           recordSide('north', overN);
           recordSide('south', overS);
@@ -185,6 +190,7 @@ export function evaluateBlockCompliance(
     status,
     outsideRedline,
     outsideSetback,
+    groundFloorViolation,
     violatedSides: [...sides],
     overrunBySide,
     maxOverrunMeters: roundOverrun(outsideRedline ? Math.max(maxRedlineOverrun, maxSetbackOverrun) : maxSetbackOverrun),
@@ -251,7 +257,7 @@ function ceilSetbackMeters(v: number): number {
   return Math.max(0.5, Math.min(15, Math.ceil(v * 10) / 10));
 }
 
-/** 根据实时越界方向与超距，生成一键唤起 Agent 自动分方向退台纠偏的指令。 */
+/** 根据实时越界方向与超距，生成一键唤起 Agent 自动平移/退台纠偏的指令。 */
 export function buildComplianceFixPrompt(
   block: Pick<MassingBlock, 'id' | 'label'>,
   compliance: BlockCompliance | undefined,
@@ -261,8 +267,11 @@ export function buildComplianceFixPrompt(
   const parts = SIDE_ORDER.filter((s) => (compliance.overrunBySide[s] ?? 0) > EPS).map(
     (s) => `${SIDE_LABEL[s]}退台 ${ceilSetbackMeters(compliance.overrunBySide[s]!)}m`,
   );
-  const actionText = parts.length
+  const setbackText = parts.length
     ? parts.join('、')
     : `统一退台 ${ceilSetbackMeters(compliance.maxOverrunMeters || 1.5)}m`;
-  return `对体块「${block.label}」（id=${block.id}，massingId=${massingId}）按超距自动退台纠偏：${actionText}，并重新核验红线退线合规`;
+  if (compliance.groundFloorViolation) {
+    return `对体块「${block.label}」（id=${block.id}，massingId=${massingId}）执行首层纠偏：平移收进可建区，并结合超距做${setbackText}，然后重新核验红线退线合规`;
+  }
+  return `对体块「${block.label}」（id=${block.id}，massingId=${massingId}）按超距自动退台纠偏：${setbackText}，并重新核验红线退线合规`;
 }

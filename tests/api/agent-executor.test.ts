@@ -175,6 +175,50 @@ describe('Agent 工具执行器', () => {
     const upperInset = dirResult.blocks[0]?.insets[1] ?? dirResult.blocks[0]?.insets[0];
     expect(upperInset?.s).toBe(3.5);
     expect(upperInset?.w).toBe(1.5);
+
+    // 显式平移/缩放 + fitInside 按项目退线自动收进可建区
+    raw
+      .prepare('UPDATE projects SET site_data = ? WHERE id = ?')
+      .run(
+        JSON.stringify({ width: 60, depth: 40, setbacks: { north: 5, south: 8, east: 10, west: 5 } }),
+        projectId,
+      );
+    const pushedOut = await exec.run('save_massing_form', {
+      projectId,
+      massingId: massings.id,
+      ox: 35,
+      oy: 22,
+      mW: 20,
+      mD: 15,
+    });
+    expect(pushedOut.ok).toBe(true);
+    const pushedBlock = (
+      pushedOut.result as { blocks: { ox: number; oy: number; mW: number; mD: number }[] }
+    ).blocks[0]!;
+    expect(pushedBlock.ox).toBe(35);
+    expect(pushedBlock.oy).toBe(22);
+    expect(pushedBlock.mW).toBe(20);
+    expect(pushedBlock.mD).toBe(15);
+
+    const fitted = await exec.run('save_massing_form', {
+      projectId,
+      massingId: massings.id,
+      fitInside: true,
+    });
+    expect(fitted.ok).toBe(true);
+    const fittedRes = fitted.result as {
+      saved: boolean;
+      fittedToBuildable: { x: number; y: number; w: number; d: number; area: number };
+      blocks: { ox: number; oy: number; mW: number; mD: number }[];
+    };
+    expect(fittedRes.saved).toBe(true);
+    expect(fittedRes.fittedToBuildable).toEqual({ x: 5, y: 5, w: 45, d: 27, area: 1215 });
+    const fb = fittedRes.blocks[0]!;
+    // 可建区为 x=[5, 50], y=[5, 32]，20×15 体块应被收进到 ox<=30, oy<=17
+    expect(fb.ox).toBeLessThanOrEqual(30);
+    expect(fb.oy).toBeLessThanOrEqual(17);
+    expect(fb.ox).toBeGreaterThanOrEqual(5);
+    expect(fb.oy).toBeGreaterThanOrEqual(5);
   });
 
   it('inspect_exports 拒绝跨项目访问', async () => {

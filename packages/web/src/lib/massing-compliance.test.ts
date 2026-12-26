@@ -132,9 +132,11 @@ describe('massing-compliance', () => {
       setbacks,
     });
     expect(res.byId.b1?.overrunBySide).toEqual({ east: 1.3, south: 2.2 });
+    expect(res.byId.b1?.groundFloorViolation).toBe(true);
     const prompt = buildComplianceFixPrompt({ id: 'b1', label: '主展厅' }, res.byId.b1, 21);
     expect(prompt).toContain('id=b1');
     expect(prompt).toContain('massingId=21');
+    expect(prompt).toContain('平移收进可建区');
     expect(prompt).toContain('南侧退台 2.2m');
     expect(prompt).toContain('东侧退台 1.3m');
     expect(prompt).toContain('红线退线合规');

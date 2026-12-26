@@ -278,14 +278,15 @@ describe('MassingStage', () => {
       expect(screen.getByText(/超出南侧退线 2 m/)).toBeInTheDocument();
       expect(screen.getByText(/超退线 1 块/)).toBeInTheDocument();
 
-      // 点击「一键退台纠偏」，自动携带超距与 massingId 唤起 AgentDrawer 并执行
-      fireEvent.click(screen.getByRole('button', { name: '一键退台纠偏' }));
+      // 点击「一键平移纠偏」，自动携带平移收进与超距参数及 massingId 唤起 AgentDrawer 并执行
+      fireEvent.click(screen.getByRole('button', { name: '一键平移纠偏' }));
       expect(spy).toHaveBeenCalledWith(
         expect.objectContaining({
           autoRun: true,
-          prompt: expect.stringContaining('南侧退台 2m'),
+          prompt: expect.stringContaining('平移收进可建区'),
         }),
       );
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('南侧退台 2m');
       expect(spy.mock.calls[0]?.[0]?.prompt).toContain('id=b1');
       expect(spy.mock.calls[0]?.[0]?.prompt).toContain('massingId=21');
 

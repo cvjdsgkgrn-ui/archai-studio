@@ -315,7 +315,7 @@ export class AgentToolExecutor {
       }
       case 'save_massing_form': {
         const pid = num(args.projectId);
-        this.projects.get(pid);
+        const project = this.projects.get(pid);
         const targetId = args.massingId === undefined ? null : num(args.massingId);
         const current = targetId ? this.massing.get(targetId) : this.massing.list(pid)[0];
         if (!current) {
@@ -337,6 +337,11 @@ export class AgentToolExecutor {
         const hasLayers = args.layers !== undefined && Number.isFinite(Number(args.layers));
         const hasFloorH = args.floorH !== undefined && Number.isFinite(Number(args.floorH));
         const hasBaseElev = args.baseElev !== undefined && Number.isFinite(Number(args.baseElev));
+        const hasOx = args.ox !== undefined && Number.isFinite(Number(args.ox));
+        const hasOy = args.oy !== undefined && Number.isFinite(Number(args.oy));
+        const hasMW = args.mW !== undefined && Number.isFinite(Number(args.mW));
+        const hasMD = args.mD !== undefined && Number.isFinite(Number(args.mD));
+        const fitInside = args.fitInside === true || args.fitInside === 'true';
         const hasSetback = args.setback !== undefined && Number.isFinite(Number(args.setback));
         const hasSetbackN = args.setbackN !== undefined && Number.isFinite(Number(args.setbackN));
         const hasSetbackS = args.setbackS !== undefined && Number.isFinite(Number(args.setbackS));
@@ -344,6 +349,25 @@ export class AgentToolExecutor {
         const hasSetbackW = args.setbackW !== undefined && Number.isFinite(Number(args.setbackW));
         const hasAnySetback = hasSetback || hasSetbackN || hasSetbackS || hasSetbackE || hasSetbackW;
         const clampSetback = (v: unknown) => Math.max(0, Math.min(15, Math.round(Number(v) * 100) / 100));
+        const round2 = (v: number) => Math.round(v * 100) / 100;
+
+        let fitRect: { x: number; y: number; w: number; d: number } | null = null;
+        if (fitInside) {
+          const { buildableRect, normalizeSetbacks, parseSetbacksFromText, siteOfMassing } =
+            await import('@archai/core');
+          const site = siteOfMassing({ rules: current.rules as { site?: Record<string, unknown> } }, null);
+          const siteData = (project.site_data ?? {}) as Record<string, unknown>;
+          const rawSetbacks = siteData.setbacks ?? siteData.setback;
+          const fromData = normalizeSetbacks(rawSetbacks, { width: site.width, depth: site.depth });
+          const fromText = parseSetbacksFromText(`${String(project.site ?? '')}\n${String(project.brief ?? '')}`);
+          const setbacks =
+            fromData && !fromData.invalid
+              ? fromData
+              : fromText
+                ? normalizeSetbacks(fromText, { width: site.width, depth: site.depth })
+                : null;
+          fitRect = buildableRect({ width: site.width, depth: site.depth }, setbacks);
+        }
 
         let matchedCount = 0;
         const nextBlocks = current.blocks.map((b) => {
@@ -376,8 +400,29 @@ export class AgentToolExecutor {
                 }
               : b.roof;
           const nextBaseElev = hasBaseElev
-            ? Math.max(-60, Math.min(60, Math.round(Number(args.baseElev) * 100) / 100))
+            ? Math.max(-60, Math.min(60, round2(Number(args.baseElev))))
             : b.baseElev;
+          let nextW = hasMW ? Math.max(2, Math.min(200, round2(Number(args.mW)))) : b.mW;
+          let nextD = hasMD ? Math.max(2, Math.min(200, round2(Number(args.mD)))) : b.mD;
+          let nextOx = hasOx ? round2(Number(args.ox)) : b.ox;
+          let nextOy = hasOy ? round2(Number(args.oy)) : b.oy;
+
+          if (fitRect && fitRect.w > 0 && fitRect.d > 0) {
+            if (nextW > fitRect.w) nextW = Math.max(2, round2(fitRect.w));
+            if (nextD > fitRect.d) nextD = Math.max(2, round2(fitRect.d));
+            const maxOx = fitRect.x + Math.max(0, fitRect.w - nextW);
+            const maxOy = fitRect.y + Math.max(0, fitRect.d - nextD);
+            nextOx = round2(Math.min(Math.max(nextOx, fitRect.x), maxOx));
+            nextOy = round2(Math.min(Math.max(nextOy, fitRect.y), maxOy));
+          }
+
+          const dx = nextOx - b.ox;
+          const dy = nextOy - b.oy;
+          const nextPolygon =
+            Array.isArray(b.polygon) && b.polygon.length >= 3 && (Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4)
+              ? b.polygon.map((p) => ({ x: round2(p.x + dx), y: round2(p.y + dy) }))
+              : b.polygon;
+
           const nextInsets = hasAnySetback
             ? (() => {
                 const uniform = hasSetback ? clampSetback(args.setback) : null;
@@ -395,6 +440,11 @@ export class AgentToolExecutor {
 
           return {
             ...b,
+            ox: nextOx,
+            oy: nextOy,
+            mW: nextW,
+            mD: nextD,
+            ...(nextPolygon ? { polygon: nextPolygon } : {}),
             layers: nextLayers,
             floorH: nextFloorH,
             heights: nextHeights,
@@ -419,9 +469,14 @@ export class AgentToolExecutor {
           massingId: updated.id,
           updatedBlocks: matchedCount,
           totalFloorArea: updated.total_floor_area,
+          ...(fitRect ? { fittedToBuildable: fitRect } : {}),
           blocks: updated.blocks.map((b) => ({
             id: b.id,
             label: b.label,
+            ox: b.ox,
+            oy: b.oy,
+            mW: b.mW,
+            mD: b.mD,
             layers: b.layers,
             mH: b.mH,
             baseElev: b.baseElev,

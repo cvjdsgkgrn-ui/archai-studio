@@ -595,6 +595,7 @@ export class AgentRunner {
       ? /(?:统一|四周)退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q)
       : /退台\s*(\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
     const formBaseElevMatch = /底标高\s*(-?\d+(?:\.\d+)?)\s*(?:m|米)?/i.exec(q);
+    const formFitInside = /平移收进|收进可建区|回退红线|首层纠偏|fitInside/i.test(q);
     const formIdMatch = /id\s*=\s*([a-zA-Z0-9_-]+)/i.exec(q);
     const wantsFormEdit = Boolean(
       formRotMatch ||
@@ -602,7 +603,8 @@ export class AgentRunner {
         formRoofHMatch ||
         formSetbackMatch ||
         hasDirectionalSetback ||
-        formBaseElevMatch,
+        formBaseElevMatch ||
+        formFitInside,
     );
 
     const massingIdMatch = /massingId\s*=\s*(\d+)/i.exec(q);
@@ -620,6 +622,7 @@ export class AgentRunner {
       if (formSetbackEMatch?.[1]) formArgs.setbackE = Number(formSetbackEMatch[1]);
       if (formSetbackWMatch?.[1]) formArgs.setbackW = Number(formSetbackWMatch[1]);
       if (formBaseElevMatch?.[1]) formArgs.baseElev = Number(formBaseElevMatch[1]);
+      if (formFitInside) formArgs.fitInside = true;
       const fOut = await invoke('save_massing_form', formArgs);
       if (fOut?.ok) {
         const d = fOut.result as {

@@ -303,5 +303,24 @@ describe('P5 Agent API', () => {
     expect(fixSteps[formIdx]?.args.setbackS).toBe(2);
     expect(fixSteps[formIdx]?.args.setbackE).toBe(1.5);
     expect(fixSteps[checkIdx]?.ok).toBe(true);
+
+    // 5. 首层越界一键平移收进可建区（fitInside=true）并复核红线退线
+    const fitRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId,
+      question: `对体块（id=${firstBlockId}，massingId=${massingId}）执行首层纠偏：平移收进可建区，并重新核验红线退线合规`,
+      allowOfflineTools: true,
+    });
+    expect(fitRes.status).toBe(201);
+    const fitSteps = (
+      fitRes.body as { steps: { tool: string; args: Record<string, unknown>; ok: boolean }[] }
+    ).steps;
+    const fitFormIdx = fitSteps.findIndex((s) => s.tool === 'save_massing_form');
+    const fitCheckIdx = fitSteps.findIndex((s) => s.tool === 'check_constraints');
+    expect(fitFormIdx).toBeGreaterThanOrEqual(0);
+    expect(fitCheckIdx).toBeGreaterThan(fitFormIdx);
+    expect(fitSteps[fitFormIdx]?.ok).toBe(true);
+    expect(fitSteps[fitFormIdx]?.args.fitInside).toBe(true);
+    expect(fitSteps[fitFormIdx]?.args.massingId).toBe(massingId);
+    expect(fitSteps[fitCheckIdx]?.ok).toBe(true);
   });
 });
