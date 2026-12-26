@@ -1,27 +1,27 @@
 {
-  "version": "1.2.0",
-  "publishedAt": "2026-12-18T07:10:00Z",
+  "version": "1.2.1",
+  "publishedAt": "2026-12-20T13:30:00Z",
   "pageUrl": "https://archaistudio.cn/",
-  "notes": "v1.2.0：Tauri v2 轻量桌面版（macOS + Windows x64/arm64）、Agent 主工作台与全十阶段 23 工具流式闭环、多轮会话持久化（SQLite v6）、邮箱验证码登录/激活码兑换/游客模式、全局命令面板 (⌘K)、快捷键面板 (?)、方案模板与项目克隆、米黄纸面主题恢复与实时画布密度调节。",
+  "notes": "v1.2.1：统一 1.2.1 版本标识，更新 macOS Apple Silicon、Windows x64 与 Windows ARM64 安装包。保留 Tauri v2 桌面壳、Agent 工作台与十阶段工具链。已知签名、平台验证边界及文件 SHA256 见 https://archaistudio.cn/release-1.2.1.md 。",
   "mac": {
-    "name": "ArchAI Studio-1.2.0-arm64.dmg",
-    "size": 51212014,
-    "sha256": "692f7c676fae2f35009b8ea1f9880704de6b87ee18b62cd883848edc5a3abe24",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.2.0-arm64.dmg",
+    "name": "ArchAI Studio-1.2.1-arm64.dmg",
+    "size": 86085745,
+    "sha256": "be63b564d5e27ec2a7738d4a34ce1f91f02545c8d95a3aef96e727055ada6515",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.2.1-arm64.dmg",
     "arch": "arm64"
   },
   "win": {
-    "name": "ArchAI Studio Setup 1.2.0-x64.exe",
-    "size": 27990259,
-    "sha256": "3d86de7553eefc908c2a93d6be97feb4e448a757b9d576784c613c7a30af35ea",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.0-x64.exe",
+    "name": "ArchAI Studio Setup 1.2.1-x64.exe",
+    "size": 40690970,
+    "sha256": "0bfacb65c7ad8f1904827bbab1b37190e7a7a277e18ee5997515c065ca0fe2f1",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.1-x64.exe",
     "arch": "x64"
   },
   "winArm64": {
-    "name": "ArchAI Studio Setup 1.2.0-arm64.exe",
-    "size": 23795003,
-    "sha256": "af248c24203a495f81d4475ef36e2a77eccce520ba3186c9376d03d443e0afec",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.0-arm64.exe",
+    "name": "ArchAI Studio Setup 1.2.1-arm64.exe",
+    "size": 36051686,
+    "sha256": "961fb9aee646d13007d2dfbe4175518b455ca03d48289458c87289ff048e835c",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.1-arm64.exe",
     "arch": "arm64"
   }
 }

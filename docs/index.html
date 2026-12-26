@@ -41,9 +41,9 @@
   "description": "建筑学课设用的本地方案推导工具。十阶段工作流：场地、任务书、案例、辩论、功能分区、体块、风格、思维链、素材、深化。面积层高体块全部确定性计算。",
   "url": "https://archaistudio.cn/",
   "downloadUrl": "https://archaistudio.cn/",
-  "softwareVersion": "1.2.0",
+  "softwareVersion": "1.2.1",
   "datePublished": "2026-10-29",
-  "dateModified": "2026-12-18",
+  "dateModified": "2026-12-20",
   "offers": {
     "@type": "Offer",
     "price": "0",
@@ -470,7 +470,7 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <div class="wrap">
 
 <div class="hero">
-  <p class="eyebrow">v1.2.0 · Tauri v2 轻量桌面版 · MIT 开源 · 更新于 2026-12-18</p>
+  <p class="eyebrow">v1.2.1 · Tauri v2 轻量桌面版 · MIT 开源 · 更新于 2026-12-20</p>
   <h1>Agent 驱动的建筑方案推导工作台</h1>
   <p class="lede">
     以 <b>Agent 工作台</b>统领 10 阶段设计流水线（场地 → 任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材 → 深化）。
@@ -485,21 +485,21 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   </ul>
 
   <div class="dls">
-    <a class="btn-dl primary" href="downloads/ArchAI%20Studio-1.2.0-arm64.dmg" download>
+    <a class="btn-dl primary" href="downloads/ArchAI%20Studio-1.2.1-arm64.dmg" download>
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      <span>下载 macOS 版 (1.2.0)</span>
+      <span>下载 macOS 版 (1.2.1)</span>
     </a>
-    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.2.0-x64.exe" download>
+    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.2.1-x64.exe" download>
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      <span>Windows x64 版 (1.2.0)</span>
+      <span>Windows x64 版 (1.2.1)</span>
     </a>
-    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.2.0-arm64.exe" download>
+    <a class="btn-dl ghost" href="downloads/ArchAI%20Studio%20Setup%201.2.1-arm64.exe" download>
       <svg class="ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v10m0 0l-3.6-3.6M12 13.5l3.6-3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16v2.5a2 2 0 002 2h11a2 2 0 002-2V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      <span>Windows ARM64 版 (1.2.0)</span>
+      <span>Windows ARM64 版 (1.2.1)</span>
     </a>
   </div>
-  <p class="dl-hint">macOS Apple 芯片 49 MB　·　Windows x64 27 MB　·　Windows ARM64 23 MB（均为 Tauri v2 原生包）</p>
-  <p class="faint" style="font-size:12.5px;margin-top:8px">默认本机游客直接开启创作；需云端额度时可在右上角使用邮箱验证码登录或兑换激活码。</p>
+  <p class="dl-hint">macOS Apple 芯片 82 MB　·　Windows x64 39 MB　·　Windows ARM64 34 MB（均为 Tauri v2 原生包）</p>
+  <p class="faint" style="font-size:12.5px;margin-top:8px">macOS 包为临时签名，未经公证；1.2.1 的已知限制见 <a href="release-1.2.1.md">发布说明</a>。默认本机游客直接开启创作；需云端额度时可在右上角使用邮箱验证码登录或兑换激活码。</p>
 
   <ul class="dl-arch">
     <li><b>Windows x64</b>（绝大多数台式机/笔记本，Intel / AMD）—— 中间按钮。</li>
@@ -665,6 +665,19 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
 <section id="changelog">
   <h2><span class="n">06</span>更新日志</h2>
   <p class="sub">每个版本改了什么、修了什么。按时间倒序。</p>
+
+  <div class="log">
+    <div class="log-head">
+      <span class="log-ver">1.2.1</span>
+      <span class="log-date">2026-12-20</span>
+    </div>
+    <h3 class="log-h3">版本与安装包更新</h3>
+    <ul class="log-list">
+      <li>统一桌面壳、应用配置与随包资源版本号为 <b>1.2.1</b>，保留 1.2.0 的 Agent 工作台与十阶段能力。</li>
+      <li>提供 macOS Apple Silicon、Windows x64 与 Windows ARM64 三份独立安装包，网页下载与下方 SHA256 对应本次发布。</li>
+      <li>详细改动、平台说明与验证边界见 <a href="release-1.2.1.md">1.2.1 更新日志</a>。</li>
+    </ul>
+  </div>
 
   <div class="log">
     <div class="log-head">
@@ -856,15 +869,15 @@ footer a:hover{color:var(--accent); border-color:var(--accent)}
   <h2><span class="n">07</span>校验码</h2>
   <p class="sub">想确认下载完整的话，在终端里比对：</p>
   <pre><code># macOS
-shasum -a 256 ArchAI\ Studio-1.2.0-arm64.dmg
+shasum -a 256 ArchAI\ Studio-1.2.1-arm64.dmg
 
 # Windows（PowerShell，x64 / arm64）
-Get-FileHash 'ArchAI Studio Setup 1.2.0-x64.exe' -Algorithm SHA256
-Get-FileHash 'ArchAI Studio Setup 1.2.0-arm64.exe' -Algorithm SHA256</code></pre>
+Get-FileHash 'ArchAI Studio Setup 1.2.1-x64.exe' -Algorithm SHA256
+Get-FileHash 'ArchAI Studio Setup 1.2.1-arm64.exe' -Algorithm SHA256</code></pre>
   <div class="sha">
-    dmg (macOS arm64 1.2.0) &nbsp;&nbsp;&nbsp;&nbsp;692f7c676fae2f35009b8ea1f9880704de6b87ee18b62cd883848edc5a3abe24<br>
-    exe (Windows x64 1.2.0) &nbsp;&nbsp;&nbsp;&nbsp;3d86de7553eefc908c2a93d6be97feb4e448a757b9d576784c613c7a30af35ea<br>
-    exe (Windows arm64 1.2.0) &nbsp;&nbsp;af248c24203a495f81d4475ef36e2a77eccce520ba3186c9376d03d443e0afec
+    dmg (macOS arm64 1.2.1) &nbsp;&nbsp;&nbsp;&nbsp;be63b564d5e27ec2a7738d4a34ce1f91f02545c8d95a3aef96e727055ada6515<br>
+    exe (Windows x64 1.2.1) &nbsp;&nbsp;&nbsp;&nbsp;0bfacb65c7ad8f1904827bbab1b37190e7a7a277e18ee5997515c065ca0fe2f1<br>
+    exe (Windows arm64 1.2.1) &nbsp;&nbsp;961fb9aee646d13007d2dfbe4175518b455ca03d48289458c87289ff048e835c
   </div>
 </section>
 

@@ -24,6 +24,5 @@ export default {
     // 根目录的 vitest.web.config.ts 与 web 的 vite.config.ts 共用；
     // 包声明在 packages/web，根配置通过 workspace 提升解析。
     '@vitejs/plugin-react',
-    'jsdom',
   ],
 };
