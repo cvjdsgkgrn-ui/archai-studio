@@ -110,6 +110,8 @@ export interface DeepenChecklistPaneProps {
   onMeasuredChange: (key: string, value: number | undefined) => void;
   onApplyMeasuredPatch: (patch: Record<string, number>) => void;
   onSubmitCheck: () => void;
+  onAskAgentFix?: () => void;
+  onJumpToMassing?: () => void;
 }
 
 export function DeepenChecklistPane({
@@ -126,6 +128,8 @@ export function DeepenChecklistPane({
   onMeasuredChange,
   onApplyMeasuredPatch,
   onSubmitCheck,
+  onAskAgentFix,
+  onJumpToMassing,
 }: DeepenChecklistPaneProps) {
   const [pastedJson, setPastedJson] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
@@ -220,13 +224,29 @@ export function DeepenChecklistPane({
             {checkRead ? (
               checkRead.ok ? (
                 <div className="grid gap-2">
-                  <div className="text-[12px] text-muted">
-                    共 <span className="tabular-nums text-ink">{checkRead.summary.total}</span> 条 ·
-                    通过 <span className="tabular-nums text-success">{checkRead.summary.pass}</span>{' '}
-                    · 未通过{' '}
-                    <span className="tabular-nums text-danger">{checkRead.summary.fail}</span> ·
-                    答不上来{' '}
-                    <span className="tabular-nums text-ink">{checkRead.summary.unanswered}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[12px] text-muted">
+                      共 <span className="tabular-nums text-ink">{checkRead.summary.total}</span> 条 ·
+                      通过 <span className="tabular-nums text-success">{checkRead.summary.pass}</span>{' '}
+                      · 未通过{' '}
+                      <span className="tabular-nums text-danger">{checkRead.summary.fail}</span> ·
+                      答不上来{' '}
+                      <span className="tabular-nums text-ink">{checkRead.summary.unanswered}</span>
+                    </div>
+                    {checkRead.summary.fail > 0 && (onAskAgentFix || onJumpToMassing) ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onAskAgentFix ? (
+                          <Button size="sm" variant="primary" onClick={onAskAgentFix}>
+                            一键唤起 Agent 诊断纠偏
+                          </Button>
+                        ) : null}
+                        {onJumpToMassing ? (
+                          <Button size="sm" variant="secondary" onClick={onJumpToMassing}>
+                            回体块工作台调整 →
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                   {checkRead.rows.length > 0 ? (
                     <div className="overflow-x-auto">

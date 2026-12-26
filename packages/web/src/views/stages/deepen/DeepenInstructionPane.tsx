@@ -1,3 +1,4 @@
+import { Button } from '../../../components/Button.js';
 import { Pane } from '../../../components/AdaptiveLayout.js';
 import { ErrorNote } from '../../../components/ErrorNote.js';
 import { tableRows, type DeepenInstruction, type DeepenRead } from './deepen-types.js';
@@ -76,10 +77,20 @@ export function DeepenInstructionPane({
   isLoading,
   read,
   error,
+  hasMassing = true,
+  hasZoning = true,
+  syncingUpstream = false,
+  onQuickGenerateUpstream,
+  onJumpToMassing,
 }: {
   isLoading: boolean;
   read?: DeepenRead;
   error: unknown;
+  hasMassing?: boolean;
+  hasZoning?: boolean;
+  syncingUpstream?: boolean;
+  onQuickGenerateUpstream?: () => void;
+  onJumpToMassing?: () => void;
 }) {
   const instruction = read && read.ok ? read.instruction : undefined;
 
@@ -96,9 +107,32 @@ export function DeepenInstructionPane({
         read.ok ? (
           <InstructionView instruction={instruction} />
         ) : (
-          <div className="grid gap-1">
+          <div className="grid gap-2">
             <div className="text-[11px] text-muted">note</div>
             <div className="text-xs leading-relaxed text-ink">{read.note}</div>
+            {!hasMassing && (onQuickGenerateUpstream || onJumpToMassing) ? (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {onQuickGenerateUpstream ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={onQuickGenerateUpstream}
+                    disabled={syncingUpstream}
+                  >
+                    {syncingUpstream
+                      ? '生成中…'
+                      : hasZoning
+                        ? '按最新分区生成体块并深化'
+                        : '一键补齐分区与体块并深化'}
+                  </Button>
+                ) : null}
+                {onJumpToMassing ? (
+                  <Button size="sm" variant="secondary" onClick={onJumpToMassing}>
+                    前往体块工作台 →
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         )
       ) : null}

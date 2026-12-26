@@ -322,5 +322,18 @@ describe('P5 Agent API', () => {
     expect(fitSteps[fitFormIdx]?.args.fitInside).toBe(true);
     expect(fitSteps[fitFormIdx]?.args.massingId).toBe(massingId);
     expect(fitSteps[fitCheckIdx]?.ok).toBe(true);
+
+    // 6. 深化回校超差诊断指令：离线路由自动提取柱网参数调用 get_deepen
+    const deepenFixRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId,
+      question: `深化回校发现 1 项超差（柱网 6,8，massingId=${massingId}）：测试体块 构件数（期望 1，实测 2，偏差 +1 个）。请结合当前深化指令定位原因`,
+      allowOfflineTools: true,
+    });
+    expect(deepenFixRes.status).toBe(201);
+    const deepenStep = (
+      deepenFixRes.body as { steps: { tool: string; args: Record<string, unknown>; ok: boolean }[] }
+    ).steps.find((s) => s.tool === 'get_deepen');
+    expect(deepenStep?.ok).toBe(true);
+    expect(deepenStep?.args.columnGrid).toBe('6,8');
   });
 });

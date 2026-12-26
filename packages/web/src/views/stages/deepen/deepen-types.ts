@@ -179,3 +179,22 @@ export function measuredPayload(
   });
   return payload;
 }
+
+/** 根据回校超差项拼装可直接执行的 Agent 诊断纠偏指令；全部通过或无数据时返回 null。 */
+export function buildBackcheckFixPrompt(
+  checkRead: CheckRead | undefined,
+  gridKey: string,
+  latestMassingId?: number | null,
+): string | null {
+  if (!checkRead || !checkRead.ok || checkRead.summary.fail <= 0) return null;
+  const failed = checkRead.rows.filter((row) => row.verdict === 'fail');
+  if (failed.length === 0) return null;
+  const detail = failed
+    .slice(0, 6)
+    .map((row) => `${row.label}（期望 ${row.expected}，实测 ${row.actual}，偏差 ${row.delta}）`)
+    .join('；');
+  const suffix = failed.length > 6 ? ` 等 ${failed.length} 项` : '';
+  const gridLabel = gridKey === 'default' ? '8,8' : gridKey;
+  const massingPart = latestMassingId ? `，massingId=${latestMassingId}` : '';
+  return `深化回校发现 ${failed.length} 项超差（柱网 ${gridLabel}${massingPart}）：${detail}${suffix}。请结合当前深化指令定位对应体块与楼层原因，给出可执行的体块形态或柱网纠偏方案，并核验是否影响红线退线。`;
+}

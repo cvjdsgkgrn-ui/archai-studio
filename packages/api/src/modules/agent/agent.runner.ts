@@ -707,7 +707,12 @@ export class AgentRunner {
 
     if (/深化|作业单|回校|柱网|交付/.test(q)) {
       matched = true;
-      const dpOut = await invoke('get_deepen', { projectId: pid });
+      const gridMatch = /柱网\s*(\d+(?:\.\d+)?)\s*[,×xX]\s*(\d+(?:\.\d+)?)/.exec(q);
+      const columnGrid = gridMatch ? `${gridMatch[1]},${gridMatch[2]}` : undefined;
+      const dpOut = await invoke('get_deepen', {
+        projectId: pid,
+        ...(columnGrid ? { columnGrid } : {}),
+      });
       if (dpOut?.ok) {
         const d = dpOut.result as {
           ok?: boolean;

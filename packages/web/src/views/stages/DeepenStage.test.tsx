@@ -187,4 +187,148 @@ describe('DeepenStage', () => {
 
     expect(screen.getByText('JSON 格式有错')).toBeInTheDocument();
   });
+
+  it('回校出现超差项时支持一键唤起 Agent 诊断纠偏，并携带柱网与体块上下文', async () => {
+    const { subscribeAgentOpen } = await import('../../lib/agent-stage-prompts.js');
+    const spy = vi.fn();
+    const unsub = subscribeAgentOpen(spy);
+    try {
+      getMock.mockImplementation((path: string) => {
+        const pathname = path.split('?')[0] ?? path;
+        if (pathname.endsWith('/deepen/check-history')) return Promise.resolve(HISTORY);
+        if (pathname.endsWith('/deepen/checklist')) return Promise.resolve(CHECKLIST);
+        if (pathname.endsWith('/deepen')) return Promise.resolve(DEEPEN);
+        if (pathname.endsWith('/massings')) {
+          return Promise.resolve([{ id: 21, name: '主楼体量 v1', blocks: [] }]);
+        }
+        return Promise.reject(new Error(`没有打桩的 URL：${path}`));
+      });
+      postMock.mockResolvedValueOnce({
+        ok: true,
+        projectId: PROJECT_ID,
+        rows: [
+          {
+            label: '测试体块 构件数',
+            expected: 1,
+            actual: 2,
+            delta: '+1 个',
+            verdict: 'fail',
+          },
+        ],
+        summary: { total: 1, pass: 0, fail: 1, unanswered: 0 },
+        unanswered: [],
+      });
+
+      const user = userEvent.setup();
+      renderStage();
+      await settle();
+
+      const box = screen.getByLabelText('实测 JSON');
+      await user.click(box);
+      await user.paste('{"z1_qty": 2}');
+      await user.click(screen.getByRole('button', { name: '应用到实测列' }));
+      await user.click(screen.getByRole('button', { name: '提交判定' }));
+
+      const fixBtn = await screen.findByRole('button', { name: '一键唤起 Agent 诊断纠偏' });
+      await user.click(fixBtn);
+
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('柱网 8,8'),
+        }),
+      );
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('massingId=21');
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('测试体块 构件数');
+    } finally {
+      unsub();
+    }
+  });
+
+  it('上游过期时展示警告条并支持一键同步上游分区与体块并刷新深化', async () => {
+    getMock.mockImplementation((path: string) => {
+      const pathname = path.split('?')[0] ?? path;
+      if (pathname.endsWith('/deepen/check-history')) return Promise.resolve(HISTORY);
+      if (pathname.endsWith('/deepen/checklist')) return Promise.resolve(CHECKLIST);
+      if (pathname.endsWith('/deepen')) return Promise.resolve(DEEPEN);
+      if (pathname.endsWith('/overview')) {
+        return Promise.resolve({
+          stale: {
+            zoning: { reasons: ['场地已更新'], upstream: ['site'] },
+            massing: { reasons: ['分区已更新'], upstream: ['zoning'] },
+            deepen: { reasons: ['上游体块已更新'], upstream: ['massing'] },
+          },
+        });
+      }
+      if (pathname.endsWith('/zonings')) return Promise.resolve([{ id: 7, name: '旧分区' }]);
+      if (pathname.endsWith('/massings')) return Promise.resolve([{ id: 21, name: '旧体块', blocks: [] }]);
+      if (pathname === `/projects/${PROJECT_ID}`) {
+        return Promise.resolve({ id: PROJECT_ID, brief: '社区文化馆', site: '', site_data: {} });
+      }
+      return Promise.reject(new Error(`没有打桩的 URL：${path}`));
+    });
+    postMock.mockImplementation((path: string) => {
+      if (path.endsWith('/zonings')) return Promise.resolve({ id: 88 });
+      if (path.endsWith('/massings')) return Promise.resolve({ id: 99 });
+      return Promise.resolve({ ok: true });
+    });
+
+    const user = userEvent.setup();
+    renderStage();
+    await settle();
+
+    expect(
+      await screen.findByText('上游设计条件或体块已更新，当前深化与回校可能已过期'),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '一键同步上游并刷新深化' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(
+        `/projects/${PROJECT_ID}/zonings`,
+        expect.objectContaining({ brief: '社区文化馆' }),
+      );
+      expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/massings`, {
+        zoning_id: 88,
+      });
+    });
+  });
+
+  it('无体块空态时提供一键补齐分区与体块并深化按钮', async () => {
+    getMock.mockImplementation((path: string) => {
+      const pathname = path.split('?')[0] ?? path;
+      if (pathname.endsWith('/deepen/check-history')) return Promise.resolve(HISTORY);
+      if (pathname.endsWith('/deepen/checklist')) {
+        return Promise.resolve({ ok: false, projectId: PROJECT_ID, note: '还没有体块' });
+      }
+      if (pathname.endsWith('/deepen')) {
+        return Promise.resolve({ ok: false, projectId: PROJECT_ID, note: '请先生成体块' });
+      }
+      if (pathname.endsWith('/zonings')) return Promise.resolve([]);
+      if (pathname.endsWith('/massings')) return Promise.resolve([]);
+      if (pathname === `/projects/${PROJECT_ID}`) {
+        return Promise.resolve({ id: PROJECT_ID, brief: '图书馆', site: '', site_data: {} });
+      }
+      return Promise.reject(new Error(`没有打桩的 URL：${path}`));
+    });
+    postMock.mockImplementation((path: string) => {
+      if (path.endsWith('/zonings')) return Promise.resolve({ id: 55 });
+      if (path.endsWith('/massings')) return Promise.resolve({ id: 66 });
+      return Promise.resolve({ ok: true });
+    });
+
+    const user = userEvent.setup();
+    renderStage();
+
+    const quickBtn = await screen.findByRole('button', { name: '一键补齐分区与体块并深化' });
+    await user.click(quickBtn);
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(
+        `/projects/${PROJECT_ID}/zonings`,
+        expect.objectContaining({ brief: '图书馆' }),
+      );
+      expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/massings`, {
+        zoning_id: 55,
+      });
+    });
+  });
 });

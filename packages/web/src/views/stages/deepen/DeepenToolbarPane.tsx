@@ -17,6 +17,7 @@ export interface DeepenToolbarPaneProps {
   latestMassing: Massing | null;
   onGridXChange: (value: string) => void;
   onGridYChange: (value: string) => void;
+  onJumpToMassing?: () => void;
 }
 
 export function DeepenToolbarPane({
@@ -29,6 +30,7 @@ export function DeepenToolbarPane({
   latestMassing,
   onGridXChange,
   onGridYChange,
+  onJumpToMassing,
 }: DeepenToolbarPaneProps) {
   const [copyMdState, setCopyMdState] = useState<'idle' | 'ok' | 'err'>('idle');
   const [pkgState, setPkgState] = useState<'idle' | 'loading' | 'ok' | 'err'>('idle');
@@ -186,13 +188,20 @@ export function DeepenToolbarPane({
             </span>
             <span className="num">屋脊最高 {maxRidgeH} m</span>
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => download(fileUrl.massing3dm(latestMassing.id), `massing-${latestMassing.id}.3dm`)}
-          >
-            导出 .3dm（Rhino）
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onJumpToMassing ? (
+              <Button size="sm" variant="secondary" onClick={onJumpToMassing}>
+                回体块调整 →
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => download(fileUrl.massing3dm(latestMassing.id), `massing-${latestMassing.id}.3dm`)}
+            >
+              导出 .3dm（Rhino）
+            </Button>
+          </div>
         </div>
       ) : null}
       {gridValid ? null : (
