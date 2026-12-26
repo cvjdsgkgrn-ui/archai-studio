@@ -324,16 +324,30 @@ export class ImageService {
     return this.get(id);
   }
 
+  /** 解析缓存图在当前机器上的路径，兼容跨平台迁移后的旧 cache_path。 */
+  private resolveCachePath(rawPath: string | null | undefined): string | null {
+    const raw = String(rawPath ?? '').trim();
+    if (!raw) return null;
+    if (existsSync(raw)) return raw;
+    const base = raw.split(/[\\/]/).pop() ?? '';
+    if (!base || base === '.' || base === '..') return null;
+    const cacheRoot = path.resolve(this.paths.cache, 'images');
+    const candidate = path.resolve(cacheRoot, base);
+    if (!candidate.startsWith(`${cacheRoot}${path.sep}`)) return null;
+    return existsSync(candidate) ? candidate : null;
+  }
+
   /**
    * 取可发送的本地文件，必要时先下载。
    *
    * cache_path 只是「曾经缓存过」的标记：缓存目录被手动清空、或换了机器恢复数据库之后，
-   * 路径还在但文件已经不在了。这时按缓存命中直接发送只会 404，得清掉标记重新下载。
+   * 路径还在但文件已经不在了。优先按文件名回退到当前 cache/images 目录；仍不存在时再清标记重下。
    */
   async ensureFile(id: number): Promise<{ file: string; mime: string }> {
     const row = this.row(id);
-    if (row.cache_path && existsSync(row.cache_path)) {
-      return { file: row.cache_path, mime: String(row.mime ?? 'application/octet-stream') };
+    const resolved = this.resolveCachePath(row.cache_path);
+    if (resolved) {
+      return { file: resolved, mime: String(row.mime ?? 'application/octet-stream') };
     }
     if (row.cache_path) {
       this.db.update(images).set({ cache_path: '', status: 'remote' }).where(eq(images.id, id)).run();

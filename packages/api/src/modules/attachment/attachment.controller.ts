@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AttachmentService } from './attachment.service.js';
 import { ATTACHMENT_SVC } from './attachment.tokens.js';
@@ -49,17 +49,17 @@ export class AttachmentController {
     @Res() reply: FastifyReply,
   ): Promise<void> {
     const row = this.svc.raw(id);
-    const info = await stat(String(row.file ?? '')).catch(() => null);
-    if (!info) {
+    const resolvedFile = await this.svc.resolveFilePath(row);
+    if (!resolvedFile) {
       reply.status(404).send({ error: '附件文件已丢失', code: 'error' });
       return;
     }
     const mime = String(row.mime || 'application/octet-stream');
     const inline = SAFE_INLINE.test(mime);
-    const filename = String(row.name ?? path.basename(String(row.file ?? 'file')));
+    const filename = String(row.name ?? path.basename(resolvedFile));
     // 读进内存而不是流式：① 上限已有 30MB，单用户本地应用没有并发压力；
     // ② 流式一旦开始发头，中途读盘失败就没法再改状态码 —— 会变成一个 200 的坏响应。
-    const buf = await readFile(String(row.file)).catch(() => null);
+    const buf = await readFile(resolvedFile).catch(() => null);
     if (!buf) {
       reply.status(404).send({ error: '附件文件已丢失', code: 'error' });
       return;

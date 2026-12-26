@@ -138,13 +138,34 @@ export class AttachmentService {
   }
 
   /**
+   * 解析附件在当前机器上的真实路径。
+   * 兼容项目跨平台迁移（例如 Windows 绝对路径 `F:\...\uploads\xxx` 迁到 macOS）或
+   * 旧目录迁移（`server/data/uploads/...` 迁到 `data/uploads/...`）：
+   * 原路径不存在时，安全回退到当前 `this.paths.uploads/<basename>`。
+   */
+  async resolveFilePath(row: AttachmentRow): Promise<string | null> {
+    const raw = String(row.file ?? '').trim();
+    if (!raw) return null;
+    const direct = await stat(raw).catch(() => null);
+    if (direct?.isFile()) return raw;
+
+    const base = raw.split(/[\\/]/).pop() ?? '';
+    if (!base || base === '.' || base === '..') return null;
+    const uploadsRoot = path.resolve(this.paths.uploads);
+    const candidate = path.resolve(uploadsRoot, base);
+    if (!candidate.startsWith(`${uploadsRoot}${path.sep}`)) return null;
+    const fallback = await stat(candidate).catch(() => null);
+    return fallback?.isFile() ? candidate : null;
+  }
+
+  /**
    * 读取服务端解析器要吃的原始字节；先校验附件属于当前项目，
    * 避免拿别的项目附件 id 来触发解析或探测文件是否存在。
    */
   async readBytes(projectId: number, id: number): Promise<{ row: AttachmentRow; buffer: Buffer }> {
     const row = this.raw(id);
     if (Number(row.project_id) !== projectId) throw notFound('附件不存在');
-    const file = String(row.file ?? '');
+    const file = await this.resolveFilePath(row);
     if (!file) throw notFound('附件文件已丢失');
     const info = await stat(file).catch(() => null);
     if (!info) throw notFound('附件文件已丢失');
@@ -213,7 +234,8 @@ export class AttachmentService {
 
   async remove(id: number): Promise<{ ok: true }> {
     const row = this.raw(id);
-    if (row.file) await unlink(row.file).catch(() => undefined);
+    const file = await this.resolveFilePath(row);
+    if (file) await unlink(file).catch(() => undefined);
     this.db.delete(attachments).where(eq(attachments.id, id)).run();
     return { ok: true };
   }
@@ -226,8 +248,9 @@ export class AttachmentService {
   async readText(id: number): Promise<string> {
     const row = this.raw(id);
     const ext = extOf(String(row.name ?? ''));
-    const file = String(row.file ?? '');
+    const file = await this.resolveFilePath(row);
     if (row.kind === 'pdf' || ext === '.pdf') {
+      if (!file) throw notFound('附件文件已丢失');
       const info = await stat(file).catch(() => null);
       if (!info) throw notFound('附件文件已丢失');
       if (info.size > 20 * 1024 * 1024) throw new HttpError(413, 'PDF 超过 20 MB，请先拆分或下载后查看');
@@ -239,6 +262,7 @@ export class AttachmentService {
     }
     // docx 是 zip + XML，零依赖就能抽 <w:t>，不需要第三方库。
     if (row.kind === 'docx' || ext === '.docx') {
+      if (!file) throw notFound('附件文件已丢失');
       const info = await stat(file).catch(() => null);
       if (!info) throw notFound('附件文件已丢失');
       if (info.size > 20 * 1024 * 1024) throw new HttpError(413, 'docx 超过 20 MB，请先拆分');
@@ -258,6 +282,7 @@ export class AttachmentService {
     if (row.kind !== 'text' && !TEXT_EXT.has(ext)) {
       throw badRequest('只有文本类附件（txt / md / csv / json）或文字型 PDF 可以读取内容');
     }
+    if (!file) throw notFound('附件文件已丢失');
     const info = await stat(file).catch(() => null);
     if (!info) throw notFound('附件文件已丢失');
     if (info.size > 2 * 1024 * 1024) throw new HttpError(413, '文本附件超过 2 MB，请下载后查看');

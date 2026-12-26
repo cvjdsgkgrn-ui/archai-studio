@@ -65,17 +65,17 @@ export class ProjectController {
   }
 
   @Get(':id/overview')
-  @ApiOperation({ summary: '概览：计数 + 最新产物 + 阶段完成度' })
+  @ApiOperation({ summary: '概览：计数 + 最新产物 + 阶段完成度 + 过期状态' })
   overview(@Param('id', ParseIntPipe) id: number) {
     const project = this.repo.get(id);
     const counts = this.repo.counts(id);
+    const stale = this.repo.staleStages(id, counts);
     return {
       project,
       counts,
-      // latest 需要 zoning/massing/debate/style 仓储，P4 下一批接。
-      // 这里先返回 null 而不是省略键：前端读的是固定形状，少一个键会 TypeError。
-      latest: { zoning: null, massing: null, debate: null, style: null },
-      stages: this.repo.stageDone(project, counts),
+      latest: this.repo.latestArtifacts(id),
+      stages: this.repo.stageDone(project, counts, stale),
+      stale,
     };
   }
 }

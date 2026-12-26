@@ -5,8 +5,19 @@
 // 改这些等于改 API 契约，前端的 toast 文案和分支都依赖它。
 import { desc, eq, sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { projects, chainEntries, sites, cases, zonings } from '../../db/schema.js';
+import {
+  assets,
+  cases,
+  chainEntries,
+  debates,
+  massings,
+  projects,
+  sites,
+  styles,
+  zonings,
+} from '../../db/schema.js';
 import { HttpError, badRequest, notFound } from '../../common/http-error.js';
+import { parseJsonColumn } from '../../common/parse-json.js';
 import * as schema from '../../db/schema.js';
 import type { SiteAssetService } from '../site/site-asset.service.js';
 import type { StageStatus } from '@archai/core';
@@ -30,6 +41,11 @@ export interface Project extends Omit<ProjectRow, 'site_data'> {
   site_data: Record<string, unknown>;
 }
 
+export interface StageStaleInfo {
+  reasons: string[];
+  upstream: string[];
+}
+
 function asText(value: unknown): string | null {
   return typeof value === 'string' ? value : value === undefined || value === null ? '' : null;
 }
@@ -40,6 +56,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+/** 把 ISO-8601 或 SQLite datetime('now') 统一解析成毫秒时间戳；解析失败返回 null。 */
+function parseIsoMs(raw: string | null | undefined): number | null {
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim();
+  if (!text) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(text)
+    ? `${text.replace(' ', 'T')}Z`
+    : text;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /** 读库时把 site_data 从 TEXT 解成对象；解不开就当空对象，不抛错。 */
@@ -166,8 +194,10 @@ export class ProjectRepository {
       .where(eq(projects.id, id))
       .run();
 
-    // 任务书发生实质变化时，在思维链留下一条痕迹（相同内容不重复记）。
-    if (patch.brief !== undefined && brief !== current.brief) {
+    // 任务书或基地文字条件发生实质变化时，在思维链留下一条痕迹（相同内容不重复记），同时作为第 2 阶段更新时间锚点。
+    const briefChanged = patch.brief !== undefined && brief !== current.brief;
+    const siteTextChanged = patch.site !== undefined && site !== current.site;
+    if (briefChanged || siteTextChanged) {
       const maxSeq = this.db
         .select({ v: sql<number>`COALESCE(MAX(${chainEntries.seq}), 0)` })
         .from(chainEntries)
@@ -179,8 +209,10 @@ export class ProjectRepository {
           project_id: id,
           seq: Number(maxSeq?.v ?? 0) + 1,
           kind: 'brief',
-          title: '任务书更新',
-          body: `任务书更新为：${brief.slice(0, 500) || '（空）'}`,
+          title: briefChanged ? '任务书更新' : '基地条件更新',
+          body: briefChanged
+            ? `任务书更新为：${brief.slice(0, 500) || '（空）'}`
+            : `基地条件更新为：${site.slice(0, 500) || '（空）'}`,
           created_at: ts,
         })
         .run();
@@ -198,26 +230,114 @@ export class ProjectRepository {
   }
 
   /**
+   * 跨阶段过期状态检测：基于上下游产物的真实更新时间判断下游是否待同步。
+   * 只标记已有产物的阶段，不把尚未生成的 pending 阶段误标成过期。
+   */
+  staleStages(id: number, counts: Record<string, unknown>): Record<string, StageStaleInfo> {
+    const zoningDone = Number(counts.zonings_filled) > 0;
+    const massingDone = Number(counts.massings_filled) > 0;
+    if (!zoningDone && !massingDone) return {};
+
+    const row = this.db
+      .select({
+        site_at: sql<string | null>`(SELECT MAX(COALESCE(updated_at, created_at)) FROM sites WHERE project_id = ${id} AND TRIM(boundary) NOT IN ('', '[]'))`,
+        brief_at: sql<string | null>`(SELECT MAX(created_at) FROM chain_entries WHERE project_id = ${id} AND kind = 'brief')`,
+        zoning_at: sql<string | null>`(SELECT MAX(COALESCE(updated_at, created_at)) FROM zonings WHERE project_id = ${id} AND TRIM(zones) NOT IN ('', '[]'))`,
+        massing_at: sql<string | null>`(SELECT MAX(COALESCE(updated_at, created_at)) FROM massings WHERE project_id = ${id} AND TRIM(blocks) NOT IN ('', '[]'))`,
+      })
+      .from(sql`(SELECT 1)`)
+      .get();
+
+    let backcheckAt: string | null = null;
+    try {
+      const bc = this.db
+        .select({
+          at: sql<string | null>`(SELECT MAX(created_at) FROM backcheck_runs WHERE project_id = ${id})`,
+        })
+        .from(sql`(SELECT 1)`)
+        .get();
+      backcheckAt = bc?.at ?? null;
+    } catch {
+      /* 历史库若尚未建回校表则忽略 */
+    }
+
+    const siteMs = parseIsoMs(row?.site_at);
+    const briefMs = parseIsoMs(row?.brief_at);
+    const zoningMs = parseIsoMs(row?.zoning_at);
+    const massingMs = parseIsoMs(row?.massing_at);
+    const backcheckMs = parseIsoMs(backcheckAt);
+
+    const stale: Record<string, StageStaleInfo> = {};
+
+    if (zoningDone && zoningMs !== null) {
+      const reasons: string[] = [];
+      const upstream: string[] = [];
+      if (siteMs !== null && siteMs > zoningMs) {
+        reasons.push('场地红线已更新');
+        upstream.push('site');
+      }
+      if (briefMs !== null && briefMs > zoningMs) {
+        reasons.push('任务书已更新');
+        upstream.push('brief');
+      }
+      if (reasons.length) stale.zoning = { reasons, upstream };
+    }
+
+    if (massingDone && massingMs !== null) {
+      const reasons: string[] = [];
+      const upstream: string[] = [];
+      if (zoningMs !== null && zoningMs > massingMs) {
+        reasons.push('功能分区已更新');
+        upstream.push('zoning');
+      }
+      if (siteMs !== null && siteMs > massingMs) {
+        reasons.push('场地红线已更新');
+        upstream.push('site');
+      }
+      if (briefMs !== null && briefMs > massingMs) {
+        reasons.push('任务书已更新');
+        upstream.push('brief');
+      }
+      if (reasons.length) stale.massing = { reasons, upstream };
+    }
+
+    if (massingDone) {
+      if (stale.massing) {
+        stale.deepen = { reasons: ['上游体块待同步'], upstream: ['massing'] };
+      } else if (backcheckMs !== null && massingMs !== null && massingMs > backcheckMs) {
+        stale.deepen = { reasons: ['体块已更新，需重新回校'], upstream: ['massing'] };
+      }
+    }
+
+    return stale;
+  }
+
+  /**
    * 每阶段的「完成」口径：改这里等于改全站显示，前端只读 stages 的状态值。
    * 与 stages.ts 里的 done 描述一一对应，改动时两边一起改。
-   * 返回 StageStatus 而不是布尔：'needs-human' 已在值域里留好，
-   * 但触发规则尚未定义，当前不会有任何阶段返回它。
+   * 当上游场地/任务书/分区/体块发生更新且下游尚未同步时，下游状态降级为 'needs-human'。
    */
-  stageDone(project: Project, counts: Record<string, unknown>): Record<string, StageStatus> {
-    const done = (ok: boolean): StageStatus => (ok ? 'done' : 'pending');
+  stageDone(
+    project: Project,
+    counts: Record<string, unknown>,
+    staleOverride?: Record<string, StageStaleInfo>,
+  ): Record<string, StageStatus> {
+    const stale = staleOverride ?? this.staleStages(Number(project.id), counts);
+    const statusOf = (key: string, ok: boolean): StageStatus =>
+      !ok ? 'pending' : stale[key] ? 'needs-human' : 'done';
     const massingDone = Number(counts.massings_filled) > 0;
     return {
-      site: done(Number(counts.sites_with_boundary) > 0),
-      brief: done(Boolean(String(project.brief ?? '').trim())),
-      cases: done(Number(counts.cases) > 0),
-      debate: done(Number(counts.debates_resolved) > 0),
-      zoning: done(Number(counts.zonings_filled) > 0),
-      massing: done(massingDone),
-      style: done(Number(counts.styles_filled) > 0),
-      chain: done(Number(counts.chain) > 0),
-      assets: done(Number(counts.assets) > 0),
-      // 有体块就能生成深化指令，所以深化随体块完成而完成。
-      deepen: done(massingDone),
+      site: statusOf('site', Number(counts.sites_with_boundary) > 0),
+      brief: statusOf('brief', Boolean(String(project.brief ?? '').trim())),
+      cases: statusOf('cases', Number(counts.cases) > 0),
+      debate: statusOf('debate', Number(counts.debates_resolved) > 0),
+      zoning: statusOf('zoning', Number(counts.zonings_filled) > 0),
+      massing: statusOf('massing', massingDone),
+      style: statusOf('style', Number(counts.styles_filled) > 0),
+      chain: statusOf('chain', Number(counts.chain) > 0),
+      assets: statusOf('assets', Number(counts.assets) > 0),
+      // 有体块就能生成深化指令，所以深化随体块完成而完成；上游过期或需重回校时为 needs-human。
+      deepen: statusOf('deepen', massingDone),
     };
   }
 
@@ -248,11 +368,119 @@ export class ProjectRepository {
     return out;
   }
 
+  /** 概览最新产物摘要：返回当前项目最新的分区、体块、辩论与风格记录（未生成时为 null）。 */
+  latestArtifacts(id: number): {
+    zoning: Record<string, unknown> | null;
+    massing: Record<string, unknown> | null;
+    debate: Record<string, unknown> | null;
+    style: Record<string, unknown> | null;
+  } {
+    const zRow = this.db
+      .select()
+      .from(zonings)
+      .where(eq(zonings.project_id, id))
+      .orderBy(desc(zonings.id))
+      .limit(1)
+      .get();
+    const zoning = zRow
+      ? (() => {
+          const zones = parseJsonColumn<unknown[]>(zRow.zones, []);
+          const list = Array.isArray(zones) ? zones : [];
+          return {
+            id: Number(zRow.id),
+            project_id: Number(zRow.project_id),
+            name: String(zRow.name ?? ''),
+            analysis: String(zRow.analysis ?? ''),
+            zones: list,
+            zone_count: list.length,
+            strategy: String(zRow.strategy ?? 'rule'),
+            site_w: Number(zRow.site_w ?? 0),
+            site_d: Number(zRow.site_d ?? 0),
+            site_area: Number(zRow.site_area ?? 0),
+            revision: Number(zRow.revision ?? 1),
+            created_at: String(zRow.created_at ?? ''),
+            updated_at: String(zRow.updated_at ?? ''),
+          };
+        })()
+      : null;
+
+    const mRow = this.db
+      .select()
+      .from(massings)
+      .where(eq(massings.project_id, id))
+      .orderBy(desc(massings.id))
+      .limit(1)
+      .get();
+    const massing = mRow
+      ? (() => {
+          const blocks = parseJsonColumn<unknown[]>(mRow.blocks, []);
+          const rules = parseJsonColumn<Record<string, unknown>>(mRow.rules, {});
+          const levels = parseJsonColumn<unknown[]>(mRow.levels, []);
+          const summary = isPlainObject(rules.summary) ? rules.summary : undefined;
+          return {
+            id: Number(mRow.id),
+            project_id: Number(mRow.project_id),
+            zoning_id: mRow.zoning_id ?? null,
+            name: String(mRow.name ?? ''),
+            blocks: Array.isArray(blocks) ? blocks : [],
+            rules,
+            levels: Array.isArray(levels) ? levels : [],
+            total_floor_area: Number(summary?.gfa ?? 0),
+            revision: Number(mRow.revision ?? 1),
+            created_at: String(mRow.created_at ?? ''),
+            updated_at: String(mRow.updated_at ?? ''),
+          };
+        })()
+      : null;
+
+    const dRow = this.db
+      .select()
+      .from(debates)
+      .where(eq(debates.project_id, id))
+      .orderBy(desc(debates.id))
+      .limit(1)
+      .get();
+    const debate = dRow
+      ? {
+          id: Number(dRow.id),
+          project_id: Number(dRow.project_id),
+          case_ids: parseJsonColumn<number[]>(dRow.case_ids, []),
+          direction: String(dRow.direction ?? ''),
+          rounds: parseJsonColumn<unknown[]>(dRow.draft, []),
+          resolution: String(dRow.resolution ?? ''),
+          confidence: Number(dRow.confidence ?? 0),
+          model: String(dRow.model ?? 'offline'),
+          created_at: String(dRow.created_at ?? ''),
+        }
+      : null;
+
+    const sRow = this.db
+      .select()
+      .from(styles)
+      .where(eq(styles.project_id, id))
+      .orderBy(desc(styles.id))
+      .limit(1)
+      .get();
+    const style = sRow
+      ? {
+          id: Number(sRow.id),
+          project_id: Number(sRow.project_id),
+          dims: parseJsonColumn<unknown[]>(sRow.dims, []),
+          leading: parseJsonColumn<string[]>(sRow.leading, []),
+          suggestion: String(sRow.suggestion ?? ''),
+          mode: String(sRow.mode ?? 'rule'),
+          created_at: String(sRow.created_at ?? ''),
+        }
+      : null;
+
+    return { zoning, massing, debate, style };
+  }
+
   touch(id: number): void {
     this.db.update(projects).set({ updated_at: nowIso() }).where(eq(projects.id, id)).run();
   }
 
-  /** 克隆项目：复制基础信息、第 1 阶段场地边界、案例及分区方案，便于开多方案对比。 */
+  /** 克隆项目：完整复制场地、案例、辩论、分区、体块（含外键重映射）、风格与素材，便于开多方案对比。 */
   duplicate(id: number, customName?: string): Project {
     const src = this.get(id);
     const ts = nowIso();
@@ -298,9 +526,11 @@ export class ProjectRepository {
           .run();
       }
 
+      const caseIdMap = new Map<number, number>();
       const srcCases = tx.select().from(cases).where(eq(cases.project_id, id)).all();
       for (const c of srcCases) {
-        tx.insert(cases)
+        const createdCase = tx
+          .insert(cases)
           .values({
             project_id: nextId,
             url: c.url ?? '',
@@ -316,12 +546,36 @@ export class ProjectRepository {
             sort: c.sort ?? 0,
             created_at: ts,
           })
+          .returning({ id: cases.id })
+          .get();
+        if (createdCase) caseIdMap.set(Number(c.id), Number(createdCase.id));
+      }
+
+      const srcDebates = tx.select().from(debates).where(eq(debates.project_id, id)).all();
+      for (const d of srcDebates) {
+        const oldIds = parseJsonColumn<number[]>(d.case_ids, []);
+        const remappedIds = Array.isArray(oldIds)
+          ? oldIds.map((cid) => caseIdMap.get(Number(cid))).filter((n): n is number => n !== undefined)
+          : [];
+        tx.insert(debates)
+          .values({
+            project_id: nextId,
+            case_ids: JSON.stringify(remappedIds),
+            direction: d.direction ?? '',
+            draft: d.draft ?? '[]',
+            resolution: d.resolution ?? '',
+            confidence: d.confidence ?? 0,
+            model: d.model ?? 'offline',
+            created_at: ts,
+          })
           .run();
       }
 
+      const zoningIdMap = new Map<number, number>();
       const srcZonings = tx.select().from(zonings).where(eq(zonings.project_id, id)).all();
       for (const z of srcZonings) {
-        tx.insert(zonings)
+        const createdZoning = tx
+          .insert(zonings)
           .values({
             project_id: nextId,
             name: z.name ?? '',
@@ -337,6 +591,56 @@ export class ProjectRepository {
             created_at: ts,
             updated_at: ts,
           })
+          .returning({ id: zonings.id })
+          .get();
+        if (createdZoning) zoningIdMap.set(Number(z.id), Number(createdZoning.id));
+      }
+
+      const srcMassings = tx.select().from(massings).where(eq(massings.project_id, id)).all();
+      for (const m of srcMassings) {
+        const remappedZoningId = m.zoning_id ? (zoningIdMap.get(Number(m.zoning_id)) ?? null) : null;
+        tx.insert(massings)
+          .values({
+            project_id: nextId,
+            zoning_id: remappedZoningId,
+            name: m.name ?? '',
+            blocks: m.blocks ?? '[]',
+            rules: m.rules ?? '{}',
+            levels: m.levels ?? '[]',
+            revision: 1,
+            created_at: ts,
+            updated_at: ts,
+          })
+          .run();
+      }
+
+      const srcStyles = tx.select().from(styles).where(eq(styles.project_id, id)).all();
+      for (const s of srcStyles) {
+        tx.insert(styles)
+          .values({
+            project_id: nextId,
+            dims: s.dims ?? '[]',
+            leading: s.leading ?? '[]',
+            suggestion: s.suggestion ?? '',
+            mode: s.mode ?? 'rule',
+            created_at: ts,
+          })
+          .run();
+      }
+
+      const srcAssets = tx.select().from(assets).where(eq(assets.project_id, id)).all();
+      for (const a of srcAssets) {
+        tx.insert(assets)
+          .values({
+            project_id: nextId,
+            name: a.name,
+            kind: a.kind ?? 'image',
+            path: a.path ?? '',
+            url: a.url ?? '',
+            note: a.note ?? '',
+            tags: a.tags ?? '[]',
+            created_at: ts,
+          })
           .run();
       }
 
@@ -346,7 +650,7 @@ export class ProjectRepository {
           seq: 1,
           kind: 'note',
           title: '克隆项目',
-          body: `从「${src.name}」克隆创建，用于并行方案对比。`,
+          body: `从「${src.name}」克隆创建（含 ${srcCases.length} 案例、${srcDebates.length} 辩论、${srcZonings.length} 分区、${srcMassings.length} 体块、${srcStyles.length} 风格、${srcAssets.length} 素材），用于并行方案对比。`,
           created_at: ts,
         })
         .run();
