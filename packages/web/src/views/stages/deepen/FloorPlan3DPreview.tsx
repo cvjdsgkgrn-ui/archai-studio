@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   downloadTextFile,
-  serializeGroupedObj,
+  serializeGroupedObjWithMtl,
   triggerBlobDownload,
 } from '../../../lib/floor-plan-export.js';
 import {
@@ -16,6 +16,7 @@ import {
   WALL_KIND_META,
   computeCutElevation,
   computePlanBounds,
+  sanitizeWallHoles,
   wallLengthM,
   type ColumnShape,
   type FloorLevelInfo,
@@ -40,6 +41,7 @@ export interface FloorPlan3DPreviewProps {
   levels: FloorLevelInfo[];
   currentFloor: number;
   viewerRef?: MutableRefObject<FloorPlan3DHandle | null>;
+  onReady?: () => void;
 }
 
 type CameraPreset = 'axo' | 'top' | 'eye';
@@ -126,13 +128,8 @@ function buildWallWithOpenings(
   shape.lineTo(0, height);
   shape.closePath();
 
-  const validOpenings: { s: number; e: number; y0: number; y1: number; op: PlanOpening }[] = [];
-  for (const op of wallOpenings) {
-    const s = Math.max(0.05, op.offsetM - op.widthM / 2);
-    const e = Math.min(len - 0.05, op.offsetM + op.widthM / 2);
-    const y0 = Math.max(0, Math.min(height - 0.15, op.sillHeightM));
-    const y1 = Math.max(y0 + 0.15, Math.min(height - 0.04, op.sillHeightM + op.heightM));
-    if (e - s < 0.15) continue;
+  const validOpenings = sanitizeWallHoles(len, height, wallOpenings);
+  for (const { s, e, y0, y1 } of validOpenings) {
     const hole = new THREE.Path();
     hole.moveTo(s, y0);
     hole.lineTo(e, y0);
@@ -140,7 +137,6 @@ function buildWallWithOpenings(
     hole.lineTo(s, y1);
     hole.closePath();
     shape.holes.push(hole);
-    validOpenings.push({ s, e, y0, y1, op });
   }
 
   const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
@@ -362,6 +358,7 @@ export function FloorPlan3DPreview({
   levels,
   currentFloor,
   viewerRef,
+  onReady,
 }: FloorPlan3DPreviewProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [unsupported, setUnsupported] = useState(false);
@@ -394,9 +391,11 @@ export function FloorPlan3DPreview({
       exportObj: (filename: string) => {
         const rt = runtimeRef.current;
         if (!rt) throw new Error('3D 视口尚未就绪');
-        const text = serializeGroupedObj(rt.exportRoot);
-        downloadTextFile(text, filename, 'text/plain;charset=utf-8');
-        return { bytes: new Blob([text]).size, filename };
+        const mtlFilename = filename.replace(/\.obj$/i, '.mtl');
+        const { obj, mtl } = serializeGroupedObjWithMtl(rt.exportRoot, mtlFilename);
+        downloadTextFile(obj, filename, 'text/plain;charset=utf-8');
+        downloadTextFile(mtl, mtlFilename, 'text/plain;charset=utf-8');
+        return { bytes: new Blob([obj, mtl]).size, filename };
       },
       capturePng: async (filename: string) => {
         const rt = runtimeRef.current;
@@ -411,10 +410,11 @@ export function FloorPlan3DPreview({
         triggerBlobDownload(blob, filename);
       },
     };
+    onReady?.();
     return () => {
       viewerRef.current = null;
     };
-  }, [viewerRef]);
+  }, [viewerRef, onReady]);
 
   // 1) 初始化 Three.js 视口
   useEffect(() => {

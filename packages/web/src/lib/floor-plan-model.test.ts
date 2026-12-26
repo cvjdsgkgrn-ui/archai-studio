@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   GB_DEFAULT_CUT_OFFSET_M,
   buildInitialFloorPlanModel,
+  clampOpeningToWall,
   computeCutElevation,
   deriveFloorLevels,
   evaluateOpeningCutStatus,
@@ -11,6 +12,7 @@ import {
   formatVerticalAxisLabel,
   generateAxesAndColumns,
   projectPointOntoWall,
+  sanitizeWallHoles,
   splitWallByCutOpenings,
   type PlanOpening,
   type PlanStair,
@@ -161,5 +163,63 @@ describe('floor-plan-model', () => {
     const proj = projectPointOntoWall(4.2, 0.3, wall);
     expect(proj.dist).toBeCloseTo(0.3, 2);
     expect(proj.offsetM).toBeCloseTo(4.2, 2);
+  });
+
+  it('clampOpeningToWall 与 sanitizeWallHoles 自动约束越界门窗并隔离重叠洞口，防止 3D ExtrudeGeometry 退化', () => {
+    const shortWall: PlanWall = {
+      id: 'w_short',
+      floor: 1,
+      x1: 0,
+      y1: 0,
+      x2: 4,
+      y2: 0,
+      thicknessMm: 240,
+      height: 2.6,
+      kind: 'bearing',
+    };
+    const oversized: PlanOpening = {
+      id: 'op_big',
+      wallId: 'w_short',
+      kind: 'window',
+      offsetM: 0.1,
+      widthM: 6,
+      heightM: 3.5,
+      sillHeightM: 0.9,
+      swingDir: 1,
+    };
+    const clamped = clampOpeningToWall(oversized, shortWall);
+    expect(clamped.widthM).toBeLessThanOrEqual(3.85);
+    expect(clamped.offsetM - clamped.widthM / 2).toBeGreaterThanOrEqual(0.05);
+    expect(clamped.offsetM + clamped.widthM / 2).toBeLessThanOrEqual(3.95);
+    expect(clamped.sillHeightM + clamped.heightM).toBeLessThanOrEqual(shortWall.height);
+
+    // 两个重叠洞口经过 sanitizeWallHoles 后必须保持 >= 0.06m 墙垛间距且不越界
+    const overlapping: PlanOpening[] = [
+      {
+        id: 'op1',
+        wallId: 'w_short',
+        kind: 'door',
+        offsetM: 1.5,
+        widthM: 1.4,
+        heightM: 2.1,
+        sillHeightM: 0,
+        swingDir: 1,
+      },
+      {
+        id: 'op2',
+        wallId: 'w_short',
+        kind: 'window',
+        offsetM: 2.0,
+        widthM: 1.4,
+        heightM: 1.4,
+        sillHeightM: 0.9,
+        swingDir: 1,
+      },
+    ];
+    const holes = sanitizeWallHoles(4, 2.6, overlapping);
+    expect(holes).toHaveLength(2);
+    expect(holes[0]!.s).toBeGreaterThanOrEqual(0.05);
+    expect(holes[1]!.s - holes[0]!.e).toBeGreaterThanOrEqual(0.059);
+    expect(holes[1]!.e).toBeLessThanOrEqual(3.95);
   });
 });

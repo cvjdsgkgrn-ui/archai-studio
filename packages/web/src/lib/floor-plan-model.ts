@@ -322,6 +322,63 @@ export function splitWallByCutOpenings(
   return segments;
 }
 
+/** 将门窗洞口的宽度、偏移、窗台高与洞高约束在宿主墙体有效范围内，防止越界。 */
+export function clampOpeningToWall(opening: PlanOpening, wall: PlanWall): PlanOpening {
+  const len = Math.max(0.6, wallLengthM(wall));
+  const maxW = Math.max(0.4, Math.round((len - 0.16) * 100) / 100);
+  const widthM = Math.max(0.4, Math.min(maxW, Math.round(opening.widthM * 100) / 100));
+  const half = widthM / 2;
+  const offsetM =
+    Math.round(Math.max(half + 0.08, Math.min(len - half - 0.08, opening.offsetM)) * 100) / 100;
+  const maxSill = Math.max(0, Math.round((wall.height - 0.35) * 100) / 100);
+  const sillHeightM = Math.max(0, Math.min(maxSill, Math.round(opening.sillHeightM * 100) / 100));
+  const maxH = Math.max(0.3, Math.round((wall.height - sillHeightM - 0.05) * 100) / 100);
+  const heightM = Math.max(0.3, Math.min(maxH, Math.round(opening.heightM * 100) / 100));
+  return { ...opening, widthM, offsetM, sillHeightM, heightM };
+}
+
+/**
+ * 为 3D 墙体 `ExtrudeGeometry` 清洗门窗开洞区间：
+ * 1. 钳制在墙长与墙高内部（保留最小墙肋 0.05m）；
+ * 2. 按起点排序并对重叠洞口自动留出 0.06m 最小窗间墙，避免相邻洞口相交导致三角化失败。
+ */
+export function sanitizeWallHoles(
+  wallLen: number,
+  wallHeight: number,
+  openings: PlanOpening[],
+): { s: number; e: number; y0: number; y1: number; op: PlanOpening }[] {
+  if (wallLen < 0.3 || wallHeight < 0.3) return [];
+  const raw: { s: number; e: number; y0: number; y1: number; op: PlanOpening }[] = [];
+  for (const op of openings) {
+    const s = Math.max(0.05, op.offsetM - op.widthM / 2);
+    const e = Math.min(wallLen - 0.05, op.offsetM + op.widthM / 2);
+    const y0 = Math.max(0, Math.min(wallHeight - 0.15, op.sillHeightM));
+    const y1 = Math.max(y0 + 0.15, Math.min(wallHeight - 0.04, op.sillHeightM + op.heightM));
+    if (e - s < 0.15 || y1 - y0 < 0.15) continue;
+    raw.push({ s, e, y0, y1, op });
+  }
+  raw.sort((a, b) => a.s - b.s);
+
+  const MIN_GAP = 0.06;
+  const result: typeof raw = [];
+  for (const item of raw) {
+    const prev = result[result.length - 1];
+    if (!prev) {
+      result.push({ ...item });
+      continue;
+    }
+    const minStart = prev.e + MIN_GAP;
+    if (item.s < minStart) {
+      if (item.e - minStart >= 0.15) {
+        result.push({ ...item, s: minStart });
+      }
+    } else {
+      result.push({ ...item });
+    }
+  }
+  return result;
+}
+
 /** 判断楼梯间在当前楼层的 GB/T 50104 表达模式 */
 export function evaluateStairFloorMode(
   stair: PlanStair,

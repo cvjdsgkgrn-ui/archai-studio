@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pane } from '../../../components/AdaptiveLayout.js';
 import { Button } from '../../../components/Button.js';
 import { Input } from '../../../components/Field.js';
@@ -15,6 +15,7 @@ import {
   STAIR_KIND_META,
   WALL_KIND_META,
   buildInitialFloorPlanModel,
+  clampOpeningToWall,
   computeCutElevation,
   computePlanBounds,
   deriveFloorLevels,
@@ -49,7 +50,7 @@ export interface FloorPlanStudioProps {
   gridX: number;
   gridY: number;
   saving?: boolean;
-  onSaveFloorPlan?: (model: FloorPlanModel) => void;
+  onSaveFloorPlan?: (model: FloorPlanModel) => void | Promise<void>;
 }
 
 type ToolMode = 'select' | 'wall' | 'opening' | 'column' | 'stair';
@@ -299,8 +300,11 @@ export function FloorPlanStudio({
   const [dirty, setDirty] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
 
   const viewer3DRef = useRef<FloorPlan3DHandle | null>(null);
+  const historyRef = useRef<FloorPlanModel[]>([]);
+  const pendingExportRef = useRef<'glb' | 'obj' | '3d-png' | 'svg' | '2d-png' | null>(null);
 
   // 解决异步水合风险：当 project.site_data.floorPlan 或 latestMassing 异步到达且用户未修改时自动水合
   const hydratedKeyRef = useRef(
@@ -311,6 +315,8 @@ export function FloorPlanStudio({
     if (nextKey === hydratedKeyRef.current) return;
     if (dirty) return;
     setModel(buildInitialFloorPlanModel(project, latestMassing, gridX, gridY));
+    historyRef.current = [];
+    setCanUndo(false);
     hydratedKeyRef.current = nextKey;
   }, [project, latestMassing, gridX, gridY, dirty]);
 
@@ -344,6 +350,7 @@ export function FloorPlanStudio({
     startX: number;
     startY: number;
     orig: PlanWall | PlanColumn | PlanStair;
+    snapshotPushed: boolean;
   } | null>(null);
 
   const bounds = useMemo(() => computePlanBounds(latestMassing, model), [latestMassing, model]);
@@ -356,8 +363,32 @@ export function FloorPlanStudio({
   const cutZ = computeCutElevation(currentLevel, model.cutOffsetM);
   const cutRatio = Math.min(1, Math.max(0.1, model.cutOffsetM / Math.max(0.5, currentLevel.floorHeight)));
 
-  const updateModel = (updater: (prev: FloorPlanModel) => FloorPlanModel) => {
-    setModel((prev) => updater(prev));
+  const pushUndoSnapshot = (snapshot: FloorPlanModel) => {
+    const stack = historyRef.current;
+    if (stack[stack.length - 1] === snapshot) return;
+    historyRef.current = [...stack.slice(-19), snapshot];
+    setCanUndo(true);
+  };
+
+  const updateModel = (
+    updater: (prev: FloorPlanModel) => FloorPlanModel,
+    opts?: { recordHistory?: boolean },
+  ) => {
+    setModel((prev) => {
+      if (opts?.recordHistory !== false) pushUndoSnapshot(prev);
+      return updater(prev);
+    });
+    setDirty(true);
+  };
+
+  const handleUndo = () => {
+    const stack = historyRef.current;
+    if (stack.length === 0) return;
+    const prev = stack[stack.length - 1]!;
+    historyRef.current = stack.slice(0, -1);
+    setCanUndo(historyRef.current.length > 0);
+    setModel(prev);
+    setSelection(null);
     setDirty(true);
   };
 
@@ -408,21 +439,19 @@ export function FloorPlanStudio({
     if (!bestWall || !bestProj || bestProj.dist > 2.5) return;
 
     const meta = OPENING_KIND_META[placeOpeningKind];
-    const widthM = Math.min(meta.defaultWidthM, Math.max(0.6, bestProj.wallLen - 0.3));
-    const offsetM = Math.max(
-      widthM / 2 + 0.1,
-      Math.min(bestProj.wallLen - widthM / 2 - 0.1, bestProj.offsetM),
+    const opening = clampOpeningToWall(
+      {
+        id: `op_${Date.now().toString(36)}_${(model.openings ?? []).length + 1}`,
+        wallId: bestWall.id,
+        kind: placeOpeningKind,
+        offsetM: bestProj.offsetM,
+        widthM: meta.defaultWidthM,
+        heightM: meta.defaultHeightM,
+        sillHeightM: meta.defaultSillM,
+        swingDir: 1,
+      },
+      bestWall,
     );
-    const opening: PlanOpening = {
-      id: `op_${Date.now().toString(36)}_${(model.openings ?? []).length + 1}`,
-      wallId: bestWall.id,
-      kind: placeOpeningKind,
-      offsetM: Math.round(offsetM * 100) / 100,
-      widthM: Math.round(widthM * 100) / 100,
-      heightM: Math.min(meta.defaultHeightM, Math.max(0.5, bestWall.height - meta.defaultSillM - 0.1)),
-      sillHeightM: meta.defaultSillM,
-      swingDir: 1,
-    };
     updateModel((prev) => ({ ...prev, openings: [...(prev.openings ?? []), opening] }));
     setSelection({ type: 'opening', id: opening.id });
   };
@@ -495,44 +524,61 @@ export function FloorPlanStudio({
     if (!drag) return;
     const dx = pt.x - drag.startX;
     const dy = pt.y - drag.startY;
+    if (dx === 0 && dy === 0) return;
+
+    const shouldRecord = !drag.snapshotPushed;
+    if (shouldRecord) drag.snapshotPushed = true;
 
     if (drag.type === 'wall') {
       const orig = drag.orig as PlanWall;
-      updateModel((prev) => ({
-        ...prev,
-        walls: prev.walls.map((w) =>
-          w.id === drag.id
-            ? {
-                ...w,
-                x1: snapCoord(orig.x1 + dx, 0.5),
-                y1: snapCoord(orig.y1 + dy, 0.5),
-                x2: snapCoord(orig.x2 + dx, 0.5),
-                y2: snapCoord(orig.y2 + dy, 0.5),
-              }
-            : w,
-        ),
-      }));
+      updateModel(
+        (prev) => ({
+          ...prev,
+          walls: prev.walls.map((w) =>
+            w.id === drag.id
+              ? {
+                  ...w,
+                  x1: snapCoord(orig.x1 + dx, 0.5),
+                  y1: snapCoord(orig.y1 + dy, 0.5),
+                  x2: snapCoord(orig.x2 + dx, 0.5),
+                  y2: snapCoord(orig.y2 + dy, 0.5),
+                }
+              : w,
+          ),
+        }),
+        { recordHistory: shouldRecord },
+      );
     } else if (drag.type === 'column') {
       const orig = drag.orig as PlanColumn;
-      updateModel((prev) => ({
-        ...prev,
-        columns: prev.columns.map((c) =>
-          c.id === drag.id
-            ? { ...c, x: snapCoord(orig.x + dx, 0.5), y: snapCoord(orig.y + dy, 0.5) }
-            : c,
-        ),
-      }));
+      updateModel(
+        (prev) => ({
+          ...prev,
+          columns: prev.columns.map((c) =>
+            c.id === drag.id
+              ? { ...c, x: snapCoord(orig.x + dx, 0.5), y: snapCoord(orig.y + dy, 0.5) }
+              : c,
+          ),
+        }),
+        { recordHistory: shouldRecord },
+      );
     } else if (drag.type === 'stair') {
       const orig = drag.orig as PlanStair;
-      updateModel((prev) => ({
-        ...prev,
-        stairs: prev.stairs.map((s) =>
-          s.id === drag.id
-            ? { ...s, x: snapCoord(orig.x + dx, 0.5), y: snapCoord(orig.y + dy, 0.5) }
-            : s,
-        ),
-      }));
+      updateModel(
+        (prev) => ({
+          ...prev,
+          stairs: prev.stairs.map((s) =>
+            s.id === drag.id
+              ? { ...s, x: snapCoord(orig.x + dx, 0.5), y: snapCoord(orig.y + dy, 0.5) }
+              : s,
+          ),
+        }),
+        { recordHistory: shouldRecord },
+      );
     }
+  };
+
+  const resetPointerInteraction = () => {
+    dragRef.current = null;
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -543,7 +589,7 @@ export function FloorPlanStudio({
         setWallDraft(null);
       }
     }
-    dragRef.current = null;
+    resetPointerInteraction();
   };
 
   const handleSyncAxesFromGrid = () => {
@@ -560,31 +606,13 @@ export function FloorPlanStudio({
 
   const exportStem = `project-${project?.id ?? 'plan'}-${currentLevel.label}-cut-${cutZ.toFixed(2)}m`;
 
-  const handleExportSvg = () => {
-    const el = svgRef.current;
-    if (!el) {
-      setViewMode('split');
-      setExportNotice('已展开 2D 平面视口，请再次点击导出分层 .SVG');
-      return;
-    }
+  const runExportSvg = useCallback((el: SVGSVGElement) => {
     const serialized = new XMLSerializer().serializeToString(el);
     downloadTextFile(serialized, `${exportStem}-layered.svg`, 'image/svg+xml;charset=utf-8');
     setExportNotice('已导出分层 .SVG（可直接导入 Illustrator / Figma 按图层编辑）');
-  };
+  }, [exportStem]);
 
-  const handleExportDxf = () => {
-    const dxf = buildGroupedFloorPlanDxf(latestMassing, model, levels, currentFloor);
-    downloadTextFile(dxf, `${exportStem}-cad-layers.dxf`, 'application/dxf;charset=utf-8');
-    setExportNotice('已导出分图层 AutoCAD .DXF（含 A-GRID / A-WALL-CUT / A-DOOR / A-WIND / A-COLS / A-STAIR）');
-  };
-
-  const handleExport2DPng = async () => {
-    const el = svgRef.current;
-    if (!el) {
-      setViewMode('split');
-      setExportNotice('已展开 2D 平面视口，请再次点击导出 2D 高清图');
-      return;
-    }
+  const runExport2DPng = useCallback(async (el: SVGSVGElement) => {
     setExporting(true);
     try {
       await exportSvgElementToPng(
@@ -598,15 +626,9 @@ export function FloorPlanStudio({
     } finally {
       setExporting(false);
     }
-  };
+  }, [currentLevel.label, cutZ, exportStem, model.columns.length, model.openings, model.walls.length]);
 
-  const handleExportGlb = async () => {
-    const handle = viewer3DRef.current;
-    if (!handle) {
-      setViewMode('split');
-      setExportNotice('已展开 3D 视口，就绪后请再次点击导出分组 .GLB');
-      return;
-    }
+  const runExportGlb = useCallback(async (handle: FloorPlan3DHandle) => {
     setExporting(true);
     try {
       await handle.exportGlb(`${exportStem}-grouped.glb`);
@@ -616,30 +638,18 @@ export function FloorPlanStudio({
     } finally {
       setExporting(false);
     }
-  };
+  }, [exportStem]);
 
-  const handleExportObj = () => {
-    const handle = viewer3DRef.current;
-    if (!handle) {
-      setViewMode('split');
-      setExportNotice('已展开 3D 视口，就绪后请再次点击导出分组 .OBJ');
-      return;
-    }
+  const runExportObj = useCallback((handle: FloorPlan3DHandle) => {
     try {
       handle.exportObj(`${exportStem}-grouped.obj`);
-      setExportNotice('已导出分组 3D .OBJ（Rhino / Blender / SketchUp 打开即自动分层）');
+      setExportNotice('已导出分组 3D .OBJ + .MTL 材质库（Rhino / Blender / SketchUp 打开即带分组与材质）');
     } catch (e) {
       setExportNotice(e instanceof Error ? e.message : '3D .OBJ 导出失败');
     }
-  };
+  }, [exportStem]);
 
-  const handleExport3DPng = async () => {
-    const handle = viewer3DRef.current;
-    if (!handle) {
-      setViewMode('split');
-      setExportNotice('已展开 3D 视口，就绪后请再次点击导出 3D 渲染图');
-      return;
-    }
+  const runExport3DPng = useCallback(async (handle: FloorPlan3DHandle) => {
     setExporting(true);
     try {
       await handle.capturePng(`${exportStem}-3d-render.png`);
@@ -648,6 +658,107 @@ export function FloorPlanStudio({
       setExportNotice(e instanceof Error ? e.message : '3D 渲染图导出失败');
     } finally {
       setExporting(false);
+    }
+  }, [exportStem]);
+
+  const handleExportSvg = () => {
+    const el = svgRef.current;
+    if (!el) {
+      pendingExportRef.current = 'svg';
+      setViewMode('split');
+      setExportNotice('正在展开 2D 平面视口并自动导出分层 .SVG…');
+      return;
+    }
+    runExportSvg(el);
+  };
+
+  const handleExportDxf = () => {
+    const dxf = buildGroupedFloorPlanDxf(latestMassing, model, levels, currentFloor);
+    downloadTextFile(dxf, `${exportStem}-cad-layers.dxf`, 'application/dxf;charset=utf-8');
+    setExportNotice('已导出分图层 AutoCAD .DXF（含 A-GRID / A-WALL-CUT / A-DOOR 门弧 / A-WIND / A-COLS / A-STAIR）');
+  };
+
+  const handleExport2DPng = async () => {
+    const el = svgRef.current;
+    if (!el) {
+      pendingExportRef.current = '2d-png';
+      setViewMode('split');
+      setExportNotice('正在展开 2D 平面视口并自动导出 2D 高清图…');
+      return;
+    }
+    await runExport2DPng(el);
+  };
+
+  const handleExportGlb = async () => {
+    const handle = viewer3DRef.current;
+    if (!handle) {
+      pendingExportRef.current = 'glb';
+      setViewMode('split');
+      setExportNotice('正在展开 3D 视口并自动导出分组 .GLB…');
+      return;
+    }
+    await runExportGlb(handle);
+  };
+
+  const handleExportObj = () => {
+    const handle = viewer3DRef.current;
+    if (!handle) {
+      pendingExportRef.current = 'obj';
+      setViewMode('split');
+      setExportNotice('正在展开 3D 视口并自动导出分组 .OBJ + .MTL…');
+      return;
+    }
+    runExportObj(handle);
+  };
+
+  const handleExport3DPng = async () => {
+    const handle = viewer3DRef.current;
+    if (!handle) {
+      pendingExportRef.current = '3d-png';
+      setViewMode('split');
+      setExportNotice('正在展开 3D 视口并自动导出 3D 渲染图…');
+      return;
+    }
+    await runExport3DPng(handle);
+  };
+
+  const handle3DReady = useCallback(() => {
+    const handle = viewer3DRef.current;
+    const pending = pendingExportRef.current;
+    if (!handle || !pending) return;
+    if (pending === 'glb') {
+      pendingExportRef.current = null;
+      void runExportGlb(handle);
+    } else if (pending === 'obj') {
+      pendingExportRef.current = null;
+      runExportObj(handle);
+    } else if (pending === '3d-png') {
+      pendingExportRef.current = null;
+      void runExport3DPng(handle);
+    }
+  }, [runExport3DPng, runExportGlb, runExportObj]);
+
+  useEffect(() => {
+    if (viewMode === '3d') return;
+    const el = svgRef.current;
+    const pending = pendingExportRef.current;
+    if (!el || !pending) return;
+    if (pending === 'svg') {
+      pendingExportRef.current = null;
+      runExportSvg(el);
+    } else if (pending === '2d-png') {
+      pendingExportRef.current = null;
+      void runExport2DPng(el);
+    }
+  }, [viewMode, runExportSvg, runExport2DPng]);
+
+  const handleSave = async () => {
+    if (!onSaveFloorPlan) return;
+    try {
+      await onSaveFloorPlan(model);
+      setDirty(false);
+    } catch (e) {
+      setExportNotice(e instanceof Error ? `保存失败：${e.message}` : '保存失败，请重试');
     }
   };
 
@@ -697,6 +808,9 @@ export function FloorPlanStudio({
               </button>
             ))}
           </div>
+          <Button size="sm" variant="secondary" disabled={!canUndo} onClick={handleUndo}>
+            撤销
+          </Button>
           <Button size="sm" variant="secondary" onClick={handleSyncAxesFromGrid}>
             按轴网重置柱网（{gridX}×{gridY}m）
           </Button>
@@ -705,10 +819,7 @@ export function FloorPlanStudio({
               size="sm"
               variant="primary"
               disabled={saving || !dirty}
-              onClick={() => {
-                onSaveFloorPlan(model);
-                setDirty(false);
-              }}
+              onClick={() => void handleSave()}
             >
               {saving ? '保存中…' : dirty ? '保存平面构件' : '已保存'}
             </Button>
@@ -929,6 +1040,8 @@ export function FloorPlanStudio({
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={resetPointerInteraction}
+              onPointerLeave={resetPointerInteraction}
               className={`h-[440px] w-full select-none touch-none ${
                 tool === 'select' ? 'cursor-default' : 'cursor-crosshair'
               }`}
@@ -1082,6 +1195,7 @@ export function FloorPlanStudio({
                           startX: pt.x,
                           startY: pt.y,
                           orig: stair,
+                          snapshotPushed: false,
                         };
                         setSelection({ type: 'stair', id: stair.id });
                       }}
@@ -1175,6 +1289,7 @@ export function FloorPlanStudio({
                           startX: pt.x,
                           startY: pt.y,
                           orig: wall,
+                          snapshotPushed: false,
                         };
                         setSelection({ type: 'wall', id: wall.id });
                       }}
@@ -1301,6 +1416,7 @@ export function FloorPlanStudio({
                           startX: pt.x,
                           startY: pt.y,
                           orig: col,
+                          snapshotPushed: false,
                         };
                         setSelection({ type: 'column', id: col.id });
                       }}
@@ -1341,6 +1457,7 @@ export function FloorPlanStudio({
               levels={levels}
               currentFloor={currentFloor}
               viewerRef={viewer3DRef}
+              onReady={handle3DReady}
             />
           </Suspense>
         ) : null}
@@ -1413,13 +1530,22 @@ export function FloorPlanStudio({
               step={0.1}
               value={selectedWall.height}
               onChange={(e) => {
-                const height = Math.max(0.3, Number(e.target.value) || 0.3);
-                updateModel((prev) => ({
-                  ...prev,
-                  walls: prev.walls.map((w) =>
-                    w.id === selectedWall.id ? { ...w, height: Math.round(height * 100) / 100 } : w,
-                  ),
-                }));
+                const height = Math.round(Math.max(0.3, Number(e.target.value) || 0.3) * 100) / 100;
+                updateModel((prev) => {
+                  const nextWalls = prev.walls.map((w) =>
+                    w.id === selectedWall.id ? { ...w, height } : w,
+                  );
+                  const updatedWall = nextWalls.find((w) => w.id === selectedWall.id);
+                  return {
+                    ...prev,
+                    walls: nextWalls,
+                    openings: updatedWall
+                      ? (prev.openings ?? []).map((o) =>
+                          o.wallId === updatedWall.id ? clampOpeningToWall(o, updatedWall) : o,
+                        )
+                      : prev.openings,
+                  };
+                });
               }}
               className="num h-7 w-16"
             />
@@ -1476,19 +1602,20 @@ export function FloorPlanStudio({
             onChange={(e) => {
               const kind = e.target.value as OpeningKind;
               const meta = OPENING_KIND_META[kind];
+              const hostWall = wallById.get(selectedOpening.wallId);
               updateModel((prev) => ({
                 ...prev,
-                openings: (prev.openings ?? []).map((o) =>
-                  o.id === selectedOpening.id
-                    ? {
-                        ...o,
-                        kind,
-                        widthM: meta.defaultWidthM,
-                        heightM: meta.defaultHeightM,
-                        sillHeightM: meta.defaultSillM,
-                      }
-                    : o,
-                ),
+                openings: (prev.openings ?? []).map((o) => {
+                  if (o.id !== selectedOpening.id) return o;
+                  const next: PlanOpening = {
+                    ...o,
+                    kind,
+                    widthM: meta.defaultWidthM,
+                    heightM: meta.defaultHeightM,
+                    sillHeightM: meta.defaultSillM,
+                  };
+                  return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                }),
               }));
             }}
             className="h-7 rounded border border-line bg-surface px-2 text-xs text-ink"
@@ -1510,11 +1637,14 @@ export function FloorPlanStudio({
               value={selectedOpening.widthM}
               onChange={(e) => {
                 const widthM = Math.max(0.5, Number(e.target.value) || 0.9);
+                const hostWall = wallById.get(selectedOpening.wallId);
                 updateModel((prev) => ({
                   ...prev,
-                  openings: (prev.openings ?? []).map((o) =>
-                    o.id === selectedOpening.id ? { ...o, widthM } : o,
-                  ),
+                  openings: (prev.openings ?? []).map((o) => {
+                    if (o.id !== selectedOpening.id) return o;
+                    const next: PlanOpening = { ...o, widthM };
+                    return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                  }),
                 }));
               }}
               className="num h-7 w-16"
@@ -1532,11 +1662,14 @@ export function FloorPlanStudio({
               value={selectedOpening.heightM}
               onChange={(e) => {
                 const heightM = Math.max(0.4, Number(e.target.value) || 2.1);
+                const hostWall = wallById.get(selectedOpening.wallId);
                 updateModel((prev) => ({
                   ...prev,
-                  openings: (prev.openings ?? []).map((o) =>
-                    o.id === selectedOpening.id ? { ...o, heightM } : o,
-                  ),
+                  openings: (prev.openings ?? []).map((o) => {
+                    if (o.id !== selectedOpening.id) return o;
+                    const next: PlanOpening = { ...o, heightM };
+                    return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                  }),
                 }));
               }}
               className="num h-7 w-16"
@@ -1554,11 +1687,14 @@ export function FloorPlanStudio({
               value={selectedOpening.sillHeightM}
               onChange={(e) => {
                 const sillHeightM = Math.max(0, Number(e.target.value) || 0);
+                const hostWall = wallById.get(selectedOpening.wallId);
                 updateModel((prev) => ({
                   ...prev,
-                  openings: (prev.openings ?? []).map((o) =>
-                    o.id === selectedOpening.id ? { ...o, sillHeightM } : o,
-                  ),
+                  openings: (prev.openings ?? []).map((o) => {
+                    if (o.id !== selectedOpening.id) return o;
+                    const next: PlanOpening = { ...o, sillHeightM };
+                    return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                  }),
                 }));
               }}
               className="num h-7 w-16"

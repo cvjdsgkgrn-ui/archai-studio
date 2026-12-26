@@ -400,4 +400,31 @@ describe('DeepenStage', () => {
       );
     });
   });
+
+  it('平面工作台支持撤销最近修改，且保存接口失败时不误标已保存', async () => {
+    patchMock.mockRejectedValueOnce(new Error('模拟保存失败'));
+    const user = userEvent.setup();
+    renderStage();
+    await settle();
+
+    // 初始撤销按钮禁用
+    const undoBtn = screen.getByRole('button', { name: '撤销' });
+    expect(undoBtn).toBeDisabled();
+
+    // 切换到 +1.5m 后可撤销回 +1.20m
+    await user.click(screen.getByRole('button', { name: '+1.5m' }));
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
+    expect(undoBtn).toBeEnabled();
+
+    await user.click(undoBtn);
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.20 m）/)).toBeInTheDocument();
+
+    // 再次修改并触发失败保存：必须保持「保存平面构件」可点，且展示失败提示
+    await user.click(screen.getByRole('button', { name: '+1.8m' }));
+    const saveBtn = screen.getByRole('button', { name: '保存平面构件' });
+    await user.click(saveBtn);
+
+    expect(await screen.findByText(/保存失败：模拟保存失败/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存平面构件' })).toBeEnabled();
+  });
 });

@@ -215,27 +215,24 @@ export function DeepenStage({ projectId }: { projectId: number }) {
           ) : null}
           {createZoning.error ? <ErrorNote error={createZoning.error} /> : null}
           {createMassing.error ? <ErrorNote error={createMassing.error} /> : null}
+          {updateProject.error ? <ErrorNote error={updateProject.error} /> : null}
           <FloorPlanStudio
             project={project.data}
             latestMassing={latestMassing}
             gridX={grid?.x ?? 8}
             gridY={grid?.y ?? 8}
             saving={updateProject.isPending}
-            onSaveFloorPlan={(floorPlan) => {
-              updateProject.mutate(
-                {
-                  id: projectId,
-                  patch: {
-                    site_data: {
-                      ...(project.data?.site_data ?? {}),
-                      floorPlan,
-                    },
+            onSaveFloorPlan={async (floorPlan) => {
+              await updateProject.mutateAsync({
+                id: projectId,
+                patch: {
+                  site_data: {
+                    ...(project.data?.site_data ?? {}),
+                    floorPlan,
                   },
                 },
-                {
-                  onSuccess: () => notify({ tone: 'ok', title: '已保存平面剖切与参数化构件' }),
-                },
-              );
+              });
+              notify({ tone: 'ok', title: '已保存平面剖切与参数化构件' });
             }}
           />
           <DeepenInstructionPane

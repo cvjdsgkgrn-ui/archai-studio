@@ -1,7 +1,7 @@
 // 第 7 阶段分组模型与分图层图纸导出引擎：
-// - 分组 3D OBJ（按 00_Slabs / 01_Walls / 02_Openings / 03_Columns / 04_Stairs 输出 g / o 分组，导入 Rhino/Blender/SketchUp 自动分层）
-// - 分图层 AutoCAD DXF（R12 / AC1009，内置 A-GRID / A-MASS / A-WALL-CUT / A-WALL-LOW / A-DOOR / A-WIND / A-COLS / A-STAIR / A-ANNO 标准图层）
-// - 2D 平面高清 PNG（白底 2× 高清光栅化导出）
+// - 分组 3D OBJ + 伴生 MTL 材质库（按 00_Slabs / 01_Walls / 02_Openings / 03_Columns / 04_Stairs 输出 g / o / usemtl，导入 Rhino/Blender/SketchUp 自动分层带材质）
+// - 分图层 AutoCAD DXF（R12 / AC1009，内置 A-GRID / A-MASS / A-WALL-CUT / A-WALL-LOW / A-DOOR / A-WIND / A-COLS / A-STAIR / A-ANNO 标准图层，含真实门圆弧 ARC、L/T 异形柱与旋转角）
+// - 2D 平面高清 PNG（白底 2400×1600 高清光栅化导出）
 import type * as THREE from 'three';
 import {
   OPENING_KIND_META,
@@ -30,7 +30,7 @@ export const DXF_LAYER_SPECS = [
   { name: 'A-MASS', color: 8 }, // 灰：体块轮廓
   { name: 'A-WALL-CUT', color: 7 }, // 白/黑：被剖切墙体
   { name: 'A-WALL-LOW', color: 9 }, // 浅灰：矮墙/未剖到投影
-  { name: 'A-DOOR', color: 30 }, // 橙：门开启扇与弧线
+  { name: 'A-DOOR', color: 30 }, // 橙：门开启扇与圆弧
   { name: 'A-WIND', color: 4 }, // 青：窗三线与高窗
   { name: 'A-COLS', color: 5 }, // 蓝：结构柱与斜柱/侧拉柱
   { name: 'A-STAIR', color: 3 }, // 绿：楼梯间与踏步
@@ -52,23 +52,48 @@ export function downloadTextFile(content: string, filename: string, mime: string
   triggerBlobDownload(new Blob([content], { type: mime }), filename);
 }
 
-/** 清理 OBJ 分组名，确保 Rhino / Blender / SketchUp / C4D 正确识别分组。 */
+/** 清理 OBJ 分组名与材质名，确保 Rhino / Blender / SketchUp / C4D 正确识别。 */
 function sanitizeObjName(name: string): string {
   const clean = name.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_');
   return clean || 'Unnamed';
 }
 
+interface MaterialDef {
+  name: string;
+  r: number;
+  g: number;
+  b: number;
+  opacity: number;
+}
+
+function extractMeshMaterial(mesh: THREE.Mesh, fallbackGroup: string): MaterialDef {
+  const raw = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  const std = raw as THREE.MeshStandardMaterial | undefined;
+  const r = std?.color?.r ?? 0.65;
+  const g = std?.color?.g ?? 0.68;
+  const b = std?.color?.b ?? 0.72;
+  const opacity = std?.transparent ? Math.max(0.15, Math.min(1, std.opacity ?? 0.5)) : 1;
+  const name = `Mat_${sanitizeObjName(fallbackGroup)}`;
+  return { name, r, g, b, opacity };
+}
+
 /**
- * 将带层级命名的 Three.js 场景树序列化为分组 OBJ 文本。
- * 每个叶子 Mesh 会继承祖先 Group 路径作为 `g <LayerGroup>`，自身名称作为 `o <ObjectName>`。
+ * 将带层级命名的 Three.js 场景树序列化为分组 OBJ + 伴生 MTL 材质库（零运行时 three 依赖）。
+ * 每个叶子 Mesh 继承祖先 Group 路径作为 `g <LayerGroup>`，自身名称作为 `o <ObjectName>`，
+ * 并通过 `usemtl` 绑定分层材质颜色与透明度。
  */
-export function serializeGroupedObj(root: THREE.Object3D): string {
+export function serializeGroupedObjWithMtl(
+  root: THREE.Object3D,
+  mtlFilename = 'model.mtl',
+): { obj: string; mtl: string } {
   root.updateMatrixWorld(true);
   const lines: string[] = [
     '# ArchAI Studio — Grouped Architectural 3D Model (Meters, Y-Up)',
     '# Groups: 00_Slabs / 01_Walls / 02_Openings / 03_Columns / 04_Stairs',
+    `mtllib ${mtlFilename}`,
   ];
 
+  const materials = new Map<string, MaterialDef>();
   let vertexOffset = 1;
 
   const walk = (node: THREE.Object3D, groupPath: string[]) => {
@@ -83,8 +108,12 @@ export function serializeGroupedObj(root: THREE.Object3D): string {
         const layerGroup =
           nextPath.length > 1 ? nextPath.slice(0, -1).join('__') : nextPath[0] || 'Default';
         const objName = sanitizeObjName(node.name || `Mesh_${vertexOffset}`);
+        const matDef = extractMeshMaterial(mesh, layerGroup);
+        if (!materials.has(matDef.name)) materials.set(matDef.name, matDef);
+
         lines.push(`g ${layerGroup}`);
         lines.push(`o ${objName}`);
+        lines.push(`usemtl ${matDef.name}`);
 
         const e = node.matrixWorld.elements;
         for (let i = 0; i < pos.count; i++) {
@@ -123,7 +152,31 @@ export function serializeGroupedObj(root: THREE.Object3D): string {
   };
 
   walk(root, []);
-  return `${lines.join('\n')}\n`;
+
+  const mtlLines: string[] = [
+    '# ArchAI Studio — Architectural Layer Materials',
+  ];
+  for (const m of materials.values()) {
+    mtlLines.push(
+      `newmtl ${m.name}`,
+      `Ka ${(m.r * 0.2).toFixed(4)} ${(m.g * 0.2).toFixed(4)} ${(m.b * 0.2).toFixed(4)}`,
+      `Kd ${m.r.toFixed(4)} ${m.g.toFixed(4)} ${m.b.toFixed(4)}`,
+      'Ks 0.0800 0.0800 0.0800',
+      `d ${m.opacity.toFixed(3)}`,
+      'illum 2',
+      '',
+    );
+  }
+
+  return {
+    obj: `${lines.join('\n')}\n`,
+    mtl: `${mtlLines.join('\n')}\n`,
+  };
+}
+
+/** 仅返回分组 OBJ 文本（兼容纯 OBJ 序列化调用）。 */
+export function serializeGroupedObj(root: THREE.Object3D): string {
+  return serializeGroupedObjWithMtl(root).obj;
 }
 
 // ── 分图层 AutoCAD DXF（R12 / AC1009）生成器 ──
@@ -152,13 +205,45 @@ function dxfCircle(layer: string, cx: number, cy: number, r: number): string {
   ].join('\n');
 }
 
-function dxfRect(layer: string, x: number, y: number, w: number, d: number): string[] {
+/** AutoCAD R12 标准逆时针圆弧 ARC（startDeg/endDeg 为 CAD 坐标系下角度 0~360°）。 */
+function dxfArc(
+  layer: string,
+  cx: number,
+  cy: number,
+  r: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const norm = (deg: number) => ((deg % 360) + 360) % 360;
   return [
-    dxfLine(layer, x, y, x + w, y),
-    dxfLine(layer, x + w, y, x + w, y + d),
-    dxfLine(layer, x + w, y + d, x, y + d),
-    dxfLine(layer, x, y + d, x, y),
-  ];
+    '0', 'ARC',
+    '8', layer,
+    '10', cx.toFixed(4),
+    '20', (-cy).toFixed(4),
+    '30', '0.0',
+    '40', Math.max(0.05, r).toFixed(4),
+    '50', norm(startDeg).toFixed(2),
+    '51', norm(endDeg).toFixed(2),
+  ].join('\n');
+}
+
+function dxfPolygon(layer: string, pts: [number, number][]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    out.push(dxfLine(layer, a[0], a[1], b[0], b[1]));
+  }
+  return out;
+}
+
+function dxfRect(layer: string, x: number, y: number, w: number, d: number): string[] {
+  return dxfPolygon(layer, [
+    [x, y],
+    [x + w, y],
+    [x + w, y + d],
+    [x, y + d],
+  ]);
 }
 
 function dxfText(layer: string, x: number, y: number, height: number, text: string): string {
@@ -171,6 +256,37 @@ function dxfText(layer: string, x: number, y: number, height: number, text: stri
     '40', height.toFixed(3),
     '1', text,
   ].join('\n');
+}
+
+function rot2D(cx: number, cy: number, lx: number, ly: number, rotDeg: number): [number, number] {
+  if (!rotDeg) return [cx + lx, cy + ly];
+  const rad = (rotDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return [cx + lx * cos - ly * sin, cy + lx * sin + ly * cos];
+}
+
+/** 计算从中心指向目标点在 CAD 坐标系（Y 翻转后）下的角度（度） */
+function cadAngleDeg(cx: number, cy: number, px: number, py: number): number {
+  return (Math.atan2(-(py - cy), px - cx) * 180) / Math.PI;
+}
+
+/** 在 CAD 中绘制 90° 门开启圆弧（自动保证走 90° 劣弧而非 270° 优弧） */
+function dxfQuarterDoorArc(
+  layer: string,
+  hingeX: number,
+  hingeY: number,
+  tipX: number,
+  tipY: number,
+  closedX: number,
+  closedY: number,
+  r: number,
+): string {
+  const a1 = ((cadAngleDeg(hingeX, hingeY, tipX, tipY) % 360) + 360) % 360;
+  const a2 = ((cadAngleDeg(hingeX, hingeY, closedX, closedY) % 360) + 360) % 360;
+  const ccwDiff = ((a2 - a1) + 360) % 360;
+  if (ccwDiff <= 180) return dxfArc(layer, hingeX, hingeY, r, a1, a2);
+  return dxfArc(layer, hingeX, hingeY, r, a2, a1);
 }
 
 /** 生成分图层可直接在 AutoCAD / 天正 / Rhino 中编辑的建筑平面图 DXF（单位：米）。 */
@@ -257,7 +373,7 @@ export function buildGroupedFloorPlanDxf(
     );
   }
 
-  // 4) A-DOOR & A-WIND：门窗图例
+  // 4) A-DOOR & A-WIND：门窗规范图例（标准 90° ARC 圆弧门 / 双开门 / 推拉门 / 三线窗 / 高窗）
   for (const op of openings) {
     const wall = wallById.get(op.wallId);
     if (!wall) continue;
@@ -274,30 +390,96 @@ export function buildGroupedFloorPlanDxf(
     const sy = wall.y1 + uy * (op.offsetM - half);
     const ex = wall.x1 + ux * (op.offsetM + half);
     const ey = wall.y1 + uy * (op.offsetM + half);
+    const mx = (sx + ex) / 2;
+    const my = (sy + ey) / 2;
     const meta = OPENING_KIND_META[op.kind];
 
-    if (meta.category === 'window') {
+    if (status === 'above-cut') {
+      const halfT = Math.max(0.06, wall.thicknessMm / 2000);
+      entities.push(
+        ...dxfPolygon('A-WIND', [
+          [sx + nx * halfT, sy + ny * halfT],
+          [ex + nx * halfT, ey + ny * halfT],
+          [ex - nx * halfT, ey - ny * halfT],
+          [sx - nx * halfT, sy - ny * halfT],
+        ]),
+      );
+      entities.push(dxfText('A-ANNO', mx, my - 0.25, 0.38, 'HIGH-W'));
+    } else if (meta.category === 'window') {
       entities.push(dxfLine('A-WIND', sx, sy, ex, ey));
       entities.push(dxfLine('A-WIND', sx + nx * 0.06, sy + ny * 0.06, ex + nx * 0.06, ey + ny * 0.06));
       entities.push(dxfLine('A-WIND', sx - nx * 0.06, sy - ny * 0.06, ex - nx * 0.06, ey - ny * 0.06));
-    } else {
-      // 门扇线段
+    } else if (op.kind === 'sliding-door') {
+      entities.push(
+        dxfLine('A-DOOR', sx + nx * 0.04, sy + ny * 0.04, mx + ux * 0.08 + nx * 0.04, my + uy * 0.08 + ny * 0.04),
+      );
+      entities.push(
+        dxfLine('A-DOOR', mx - ux * 0.08 - nx * 0.04, my - uy * 0.08 - ny * 0.04, ex - nx * 0.04, ey - ny * 0.04),
+      );
+    } else if (op.kind === 'double-door') {
       const dir = op.swingDir;
-      entities.push(dxfLine('A-DOOR', sx, sy, sx + nx * dir * op.widthM, sy + ny * dir * op.widthM));
-      // 门洞弦线（示意开启范围）
-      entities.push(dxfLine('A-DOOR', sx + nx * dir * op.widthM, sy + ny * dir * op.widthM, ex, ey));
+      const tipLX = sx + nx * dir * half;
+      const tipLY = sy + ny * dir * half;
+      const tipRX = ex + nx * dir * half;
+      const tipRY = ey + ny * dir * half;
+      entities.push(dxfLine('A-DOOR', sx, sy, tipLX, tipLY));
+      entities.push(dxfQuarterDoorArc('A-DOOR', sx, sy, tipLX, tipLY, mx, my, half));
+      entities.push(dxfLine('A-DOOR', ex, ey, tipRX, tipRY));
+      entities.push(dxfQuarterDoorArc('A-DOOR', ex, ey, tipRX, tipRY, mx, my, half));
+    } else {
+      const dir = op.swingDir;
+      const tipX = sx + nx * dir * op.widthM;
+      const tipY = sy + ny * dir * op.widthM;
+      entities.push(dxfLine('A-DOOR', sx, sy, tipX, tipY));
+      entities.push(dxfQuarterDoorArc('A-DOOR', sx, sy, tipX, tipY, ex, ey, op.widthM));
     }
   }
 
-  // 5) A-COLS：结构柱
+  // 5) A-COLS：结构柱（完整支持圆柱、L形/T形异形柱、斜柱、侧拉柱与旋转角）
   for (const col of model.columns) {
     if (currentFloor < col.startFloor || currentFloor > col.endFloor) continue;
     const w = Math.max(0.3, col.widthMm / 1000);
     const d = Math.max(0.3, col.depthMm / 1000);
     if (col.shape === 'round') {
       entities.push(dxfCircle('A-COLS', col.x, col.y, Math.max(w, d) / 2));
+    } else if (col.shape === 'l-shape') {
+      const arm = Math.max(0.18, w * 0.42);
+      const localPts: [number, number][] = [
+        [-w / 2, -d / 2],
+        [w / 2, -d / 2],
+        [w / 2, -d / 2 + arm],
+        [-w / 2 + arm, -d / 2 + arm],
+        [-w / 2 + arm, d / 2],
+        [-w / 2, d / 2],
+      ];
+      entities.push(
+        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(col.x, col.y, lx, ly, col.rotDeg))),
+      );
+    } else if (col.shape === 't-shape') {
+      const arm = Math.max(0.18, w * 0.36);
+      const localPts: [number, number][] = [
+        [-w / 2, -d / 2],
+        [w / 2, -d / 2],
+        [w / 2, -d / 2 + arm],
+        [arm / 2, -d / 2 + arm],
+        [arm / 2, d / 2],
+        [-arm / 2, d / 2],
+        [-arm / 2, -d / 2 + arm],
+        [-w / 2, -d / 2 + arm],
+      ];
+      entities.push(
+        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(col.x, col.y, lx, ly, col.rotDeg))),
+      );
     } else {
-      entities.push(...dxfRect('A-COLS', col.x - w / 2, col.y - d / 2, w, d));
+      const localPts: [number, number][] = [
+        [-w / 2, -d / 2],
+        [w / 2, -d / 2],
+        [w / 2, d / 2],
+        [-w / 2, d / 2],
+      ];
+      entities.push(
+        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(col.x, col.y, lx, ly, col.rotDeg))),
+      );
       if (col.shape === 'slanted' || col.shape === 'tie') {
         const dx = Number(col.slantDx ?? 0.9);
         const dy = Number(col.slantDy ?? 0.4);
@@ -306,17 +488,29 @@ export function buildGroupedFloorPlanDxf(
     }
   }
 
-  // 6) A-STAIR：楼梯间
+  // 6) A-STAIR：楼梯间（支持旋转角）
   for (const stair of model.stairs) {
     const mode = evaluateStairFloorMode(stair, currentFloor);
     if (mode === 'hidden') continue;
-    const x0 = stair.x - stair.width / 2;
-    const y0 = stair.y - stair.depth / 2;
-    entities.push(...dxfRect('A-STAIR', x0, y0, stair.width, stair.depth));
-    entities.push(dxfLine('A-STAIR', stair.x, y0 + 1.1, stair.x, y0 + stair.depth - 1.1));
+    const hw = stair.width / 2;
+    const hd = stair.depth / 2;
+    const box: [number, number][] = [
+      [-hw, -hd],
+      [hw, -hd],
+      [hw, hd],
+      [-hw, hd],
+    ];
+    entities.push(
+      ...dxfPolygon('A-STAIR', box.map(([lx, ly]) => rot2D(stair.x, stair.y, lx, ly, stair.rotDeg))),
+    );
+    const [m1x, m1y] = rot2D(stair.x, stair.y, 0, -hd + 1.1, stair.rotDeg);
+    const [m2x, m2y] = rot2D(stair.x, stair.y, 0, hd - 1.1, stair.rotDeg);
+    entities.push(dxfLine('A-STAIR', m1x, m1y, m2x, m2y));
     for (let i = 0; i < 8; i++) {
-      const ty = y0 + 1.2 + ((stair.depth - 2.4) / 8) * i;
-      entities.push(dxfLine('A-STAIR', x0, ty, x0 + stair.width, ty));
+      const ly = -hd + 1.2 + ((stair.depth - 2.4) / 8) * i;
+      const [p1x, p1y] = rot2D(stair.x, stair.y, -hw, ly, stair.rotDeg);
+      const [p2x, p2y] = rot2D(stair.x, stair.y, hw, ly, stair.rotDeg);
+      entities.push(dxfLine('A-STAIR', p1x, p1y, p2x, p2y));
     }
   }
 

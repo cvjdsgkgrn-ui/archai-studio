@@ -4,6 +4,7 @@ import {
   DXF_LAYER_SPECS,
   buildGroupedFloorPlanDxf,
   serializeGroupedObj,
+  serializeGroupedObjWithMtl,
 } from './floor-plan-export.js';
 import { deriveFloorLevels, type FloorPlanModel } from './floor-plan-model.js';
 import type { Massing } from './types.js';
@@ -112,13 +113,50 @@ describe('floor-plan-export', () => {
     }
     expect(dxf).toContain('A-WALL-CUT');
     expect(dxf).toContain('A-DOOR');
+    expect(dxf).toContain('\nARC\n');
     expect(dxf).toContain('A-COLS');
     expect(dxf).toContain('A-STAIR');
     expect(dxf).toContain('1F FLOOR PLAN');
     expect(dxf.trimEnd().endsWith('EOF')).toBe(true);
   });
 
-  it('生成的分组 3D OBJ 保留完整层级分组（g / o）且顶点与三角面有效', () => {
+  it('DXF 支持高窗标注与 L 形柱真实轮廓多边形', () => {
+    const levels = deriveFloorLevels(sampleMassing);
+    const richModel: FloorPlanModel = {
+      ...sampleModel,
+      openings: [
+        ...sampleModel.openings,
+        {
+          id: 'op_high',
+          wallId: 'w1',
+          kind: 'window',
+          offsetM: 8,
+          widthM: 1.5,
+          heightM: 0.8,
+          sillHeightM: 2.2,
+          swingDir: 1,
+        },
+      ],
+      columns: [
+        {
+          id: 'c_l',
+          x: 4,
+          y: 4,
+          shape: 'l-shape',
+          widthMm: 800,
+          depthMm: 800,
+          rotDeg: 90,
+          startFloor: 1,
+          endFloor: 2,
+        },
+      ],
+    };
+    const dxf = buildGroupedFloorPlanDxf(sampleMassing, richModel, levels, 1);
+    expect(dxf).toContain('HIGH-W');
+    expect(dxf).toContain('A-COLS');
+  });
+
+  it('生成的分组 3D OBJ + MTL 保留完整层级分组（g / o）、材质库引用与颜色透明度', () => {
     const root = new THREE.Group();
     root.name = 'FloorPlan_Model';
 
@@ -126,25 +164,36 @@ describe('floor-plan-export', () => {
     wallsGroup.name = '01_Walls';
     const bearingGroup = new THREE.Group();
     bearingGroup.name = 'Bearing';
-    const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.24));
+    const wallMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(4, 3, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }),
+    );
     wallMesh.name = 'Wall_1F_01';
     bearingGroup.add(wallMesh);
     wallsGroup.add(bearingGroup);
 
-    const colsGroup = new THREE.Group();
-    colsGroup.name = '03_Columns';
-    const colMesh = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.2, 0.6));
-    colMesh.name = 'Col_Slanted_01';
-    colsGroup.add(colMesh);
+    const glassGroup = new THREE.Group();
+    glassGroup.name = '02_Openings';
+    const glassMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 1.4, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 }),
+    );
+    glassMesh.name = 'Window_01';
+    glassGroup.add(glassMesh);
 
-    root.add(wallsGroup, colsGroup);
+    root.add(wallsGroup, glassGroup);
 
-    const obj = serializeGroupedObj(root);
-    expect(obj).toContain('g 01_Walls__Bearing');
-    expect(obj).toContain('o Wall_1F_01');
-    expect(obj).toContain('g 03_Columns');
-    expect(obj).toContain('o Col_Slanted_01');
+    const objOnly = serializeGroupedObj(root);
+    expect(objOnly).toContain('g 01_Walls__Bearing');
+    expect(objOnly).toContain('o Wall_1F_01');
+
+    const { obj, mtl } = serializeGroupedObjWithMtl(root, 'plan.mtl');
+    expect(obj).toContain('mtllib plan.mtl');
+    expect(obj).toContain('usemtl ');
     expect(obj).toMatch(/^v /m);
     expect(obj).toMatch(/^f \d+ \d+ \d+/m);
+    expect(mtl).toContain('newmtl ');
+    expect(mtl).toContain('Kd ');
+    expect(mtl).toContain('d 0.450');
   });
 });
