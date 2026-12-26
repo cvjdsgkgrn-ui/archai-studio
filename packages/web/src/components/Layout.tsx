@@ -38,8 +38,12 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
           </div>
         ) : null}
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-        {route.name === 'project' ? (
-          <AgentDrawer key={`agent-${projectId ?? 'none'}`} projectId={projectId} stage={route.stage} />
+        {route.name !== 'agent' ? (
+          <AgentDrawer
+            key={`agent-${projectId ?? 'global'}`}
+            projectId={projectId}
+            stage={route.name === 'project' ? route.stage : undefined}
+          />
         ) : null}
         <MemoDrawer key={projectId ?? 'none'} projectId={projectId} />
       </div>

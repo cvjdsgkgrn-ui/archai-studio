@@ -93,6 +93,13 @@
   --mass-edge: #5f7899;
   --mass-setback: #8a6a2f;
   --mass-select: #2563eb;
+
+  /* M3 Adaptive 布局标尺（唯一真源，见 docs/design-language/03-adaptive-layout.md） */
+  --layout-nav-w: 240px;
+  --layout-inspector-w: 300px;
+  --layout-single-max: 960px;
+  --layout-wide-max: 1360px;
+  --layout-gutter: 16px;
 }
 
 @layer base {

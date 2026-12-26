@@ -110,6 +110,7 @@ export async function streamAgent(
     projectId: number | null;
     sessionId?: number | null;
     question: string;
+    attachmentIds?: number[];
     allowWrite?: boolean;
     allowOfflineTools?: boolean;
     stage?: string;
@@ -185,6 +186,7 @@ export const fileUrl = {
     `${BASE}/massings/${id}/section?${dir ? `dir=${dir}&` : ''}theme=linework`,
   massingDxf: (id: number) => `${BASE}/massings/${id}/dxf`,
   massingIfc: (id: number) => `${BASE}/massings/${id}/ifc`,
+  massing3dm: (id: number) => `${BASE}/massings/${id}/3dm`,
   massingFacadeObj: (id: number, style?: string) =>
     `${BASE}/massings/${id}/facade.obj${style ? `?style=${style}` : ''}`,
   image: (id: number) => `${BASE}/images/${id}/file`,

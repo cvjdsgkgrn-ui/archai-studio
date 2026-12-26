@@ -12,9 +12,10 @@ vi.mock('../lib/queries.js', () => ({
   useSettings: () => ({ data: { ui: { showGrid: true, density: 'comfortable', theme: 'light' } } }),
 }));
 
-// 这两个子组件各自还依赖 useHealth / useProject 等查询，本用例只关心骨架拼装，打桩成占位。
+// 这些子组件各自还依赖查询上下文，本用例只关心骨架拼装，打桩成占位。
 vi.mock('./AppRail.js', () => ({ AppRail: () => null }));
 vi.mock('./TopBar.js', () => ({ TopBar: () => null }));
+vi.mock('./AgentDrawer.js', () => ({ AgentDrawer: () => null }));
 
 afterEach(() => {
   metaState.error = null;

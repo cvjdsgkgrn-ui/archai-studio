@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { toggleAgentDrawer } from '../lib/agent-stage-prompts.js';
 import { navigate, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
 import { useAuthSession, useLogoutAuth } from '../lib/queries.js';
@@ -40,8 +41,7 @@ function SettingsIcon() {
   );
 }
 
-const ITEMS: { name: Route['name']; label: string; icon: () => React.ReactElement }[] = [
-  { name: 'agent', label: 'Agent', icon: AgentIcon },
+const NAV_ITEMS: { name: 'projects' | 'settings'; label: string; icon: () => React.ReactElement }[] = [
   { name: 'projects', label: '项目', icon: ProjectsIcon },
   { name: 'settings', label: '设置', icon: SettingsIcon },
 ];
@@ -49,8 +49,8 @@ const ITEMS: { name: Route['name']; label: string; icon: () => React.ReactElemen
 /**
  * 左侧主导航轨。
  *
- * 只放「跨项目的全局入口」：项目、Agent、设置。
- * 项目内部的十个阶段属于上下文导航，放在阶段侧栏里，不塞进这条轨道。
+ * 主导航只保留「项目」与「设置」，让建筑工作台成为唯一主界面；
+ * Agent 作为独立的右侧浮动弹窗，通过独立按钮（⌘J）随时呼出/收起，不切换页面。
  */
 export function AppRail({ route }: { route: Route }) {
   const activeName = route.name === 'project' ? 'projects' : route.name;
@@ -71,7 +71,7 @@ export function AppRail({ route }: { route: Route }) {
         <BrandMark />
       </button>
 
-      {ITEMS.map((item) => {
+      {NAV_ITEMS.map((item) => {
         const active = activeName === item.name;
         const Icon = item.icon;
         return (
@@ -82,13 +82,7 @@ export function AppRail({ route }: { route: Route }) {
             aria-current={active ? 'page' : undefined}
             title={item.label}
             onClick={() =>
-              navigate(
-                item.name === 'agent'
-                  ? { name: 'agent', projectId: null }
-                  : item.name === 'settings'
-                    ? { name: 'settings' }
-                    : { name: 'projects' },
-              )
+              navigate(item.name === 'settings' ? { name: 'settings' } : { name: 'projects' })
             }
             className={`group relative flex w-11 flex-col items-center justify-center gap-0.5 rounded-[10px] py-2 transition-all duration-150 sm:w-[54px] ${
               active
@@ -111,6 +105,20 @@ export function AppRail({ route }: { route: Route }) {
       })}
 
       <div className="flex-1" />
+
+      {/* Agent 独立弹窗呼出按钮，与页面导航彻底分离 */}
+      <button
+        type="button"
+        aria-label="Agent"
+        title="打开 / 收起 Agent 侧边弹窗（⌘J）"
+        onClick={toggleAgentDrawer}
+        className="group mb-1 flex w-11 flex-col items-center justify-center gap-0.5 rounded-[10px] border border-line bg-surface py-2 text-accent shadow-sm transition-all duration-150 hover:border-accent hover:bg-accent-soft/70 sm:w-[54px]"
+      >
+        <AgentIcon />
+        <span className="hidden text-[9.5px] font-medium leading-none tracking-tight sm:block">
+          Agent
+        </span>
+      </button>
       <AccountButton />
     </aside>
   );

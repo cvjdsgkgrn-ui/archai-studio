@@ -1,16 +1,59 @@
-// 体块三维查看器：真场景 + 轨道相机，先做「能看、能选」，不做拖拽。
+// 体块三维工作台视口：真场景 + 轨道相机 + 直接推拉/顶点塑形 + 实时日照阴影 + 剖切面 + 渲染模式。
 //
 // 为什么单独一个组件：three.js 只在这个阶段加载，首屏不背 150 KB。
-// 几何全部来自后端 blocks，这里只负责画，不重算高度与面积。
-// 每层实际轮廓（逐层退台 insets + 平面偏移 ox/oy）只在 core 里算一处：
-// 这里直接复用，才能和剖面 / 逐层 OBJ 是同一套几何，不在视图层重写一遍。
-import { footprintOf } from '@archai/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+// 渲染器与相机生命周期只绑 siteW/siteD，体块增删改只重建动态几何组，编辑时不丢视角。
+import {
+  buildFacade,
+  footprintOf,
+  type FacadeStyle,
+  type MassingBlock as CoreMassingBlock,
+} from '@archai/core';
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  blockTotalHeight,
+  ensureBlockPolygon,
+  insertPolygonVertex,
+  moveBlock,
+  movePolygonVertex,
+  pushPullBlockHeight,
+  resizeBlockEdge,
+  type ResizeEdge,
+  type SnapStep,
+} from '../lib/massing-edit.js';
+import {
+  computeClipPlaneSpec,
+  computeSunPosition,
+  formatSolarHour,
+  SOLAR_TERMS,
+  type ClipAxis,
+  type RenderStyle,
+  type SolarTerm,
+} from '../lib/massing-env.js';
+import {
+  buildPolygonRoofTriangles,
+  buildRoofTriangles,
+  facadeQuadsToPositions,
+  normalizeRotDeg,
+} from '../lib/massing-form.js';
+import { exportObjectAsGltf } from '../lib/massing-export.js';
 import type { MassingBlock } from '../lib/types.js';
 
+export type MassingEditMode = 'transform' | 'vertex';
+
+export interface MassingViewerHandle {
+  exportModel: (format: 'glb' | 'gltf', filename: string) => Promise<{ bytes: number; filename: string }>;
+  capturePng: () => Promise<Blob>;
+}
+
 type ViewPreset = 'axo' | 'top' | 'south';
+type GizmoKind =
+  | 'move'
+  | 'push-pull'
+  | `resize:${ResizeEdge}`
+  | `vertex:${number}`
+  | `insert-vertex:${number}`;
 
 /** 数字键到视角的映射：1 轴测 / 2 顶视 / 3 南立面。 */
 const KEY_TO_PRESET: Record<string, ViewPreset> = {
@@ -19,21 +62,10 @@ const KEY_TO_PRESET: Record<string, ViewPreset> = {
   '3': 'south',
 };
 
-/**
- * 读主题 token，给 3D 场景用。
- *
- * three 不吃 CSS 变量，必须在建场景时把值取成字符串再喂给 Color；
- * 拿不到（SSR、样式还没挂、token 改过名）就退回 light 的观感值，不至于画成黑底。
- */
 const cssVar = (name: string, fallback: string): string => {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return v || fallback;
 };
-
-function blockHeight(b: MassingBlock): number {
-  const sum = (b.heights ?? []).slice(0, b.layers).reduce((s, h) => s + (Number(h) || 0), 0);
-  return sum > 0 ? sum : Math.max(b.mH, b.layers * b.floorH);
-}
 
 function blockVolume(b: MassingBlock): number {
   let vol = 0;
@@ -46,7 +78,10 @@ function blockVolume(b: MassingBlock): number {
 }
 
 /** 由米制 2D 多边形（X 东、Y→世界 Z）沿 Y 轴向上挤出单层实体。 */
-function extrudePolygonFloor(polygon: readonly { x: number; y: number }[], fh: number): THREE.ExtrudeGeometry {
+function extrudePolygonFloor(
+  polygon: readonly { x: number; y: number }[],
+  fh: number,
+): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
   polygon.forEach((p, idx) => {
     if (idx === 0) shape.moveTo(p.x, -p.y);
@@ -54,22 +89,16 @@ function extrudePolygonFloor(polygon: readonly { x: number; y: number }[], fh: n
   });
   shape.closePath();
   const geo = new THREE.ExtrudeGeometry(shape, { depth: fh, bevelEnabled: false });
-  // ExtrudeGeometry 沿 +Z 挤出，绕 X 旋 -90° 后 +Z 变为 +Y（向上），(x, -y) 映射到世界 (x, z)。
   geo.rotateX(-Math.PI / 2);
   return geo;
 }
 
-/**
- * 每层一条水平轮廓线，体块才看得出楼层，而不是一块实心色。
- *
- * 轮廓按「该层实际轮廓」画：支持矩形与多边形体块，退台层内缩、悬挑层外扩，和剖面 / 逐层 OBJ 一致。
- */
+/** 每层一条水平轮廓线，体块才看得出楼层，而不是一块实心色。 */
 function floorLines(b: MassingBlock, height: number): THREE.BufferGeometry {
   const positions: number[] = [];
   let y = -height / 2;
   const heights =
     b.heights?.length === b.layers ? b.heights : Array.from({ length: b.layers }, () => b.floorH);
-  // mesh 锚点：场地坐标减去它，就是 mesh 的局部坐标。
   const anchorX = b.ox + b.mW / 2;
   const anchorZ = b.oy + b.mD / 2;
   for (let i = 0; i <= b.layers; i += 1) {
@@ -95,6 +124,60 @@ function floorLines(b: MassingBlock, height: number): THREE.BufferGeometry {
   return geo;
 }
 
+function disposeGroups(groups: THREE.Group[]) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+
+  for (const group of groups) {
+    while (group.children.length > 0) {
+      const child = group.children[0]!;
+      group.remove(child);
+      child.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) geometries.add(mesh.geometry);
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) {
+          mat.forEach((m) => materials.add(m));
+        } else if (mat) {
+          materials.add(mat);
+        }
+      });
+    }
+  }
+
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
+}
+
+interface SceneRuntime {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  renderer: THREE.WebGLRenderer;
+  controls: OrbitControls;
+  sunLight: THREE.DirectionalLight;
+  hemiLight: THREE.HemisphereLight;
+  groundMaterial: THREE.MeshStandardMaterial;
+  groundMesh: THREE.Mesh;
+  blockGroup: THREE.Group;
+  gizmoGroup: THREE.Group;
+  siteOverlayGroup: THREE.Group;
+  clipGroup: THREE.Group;
+  blockMeshes: THREE.Mesh[];
+  gizmoMeshes: THREE.Mesh[];
+  applyView: (kind: ViewPreset) => void;
+  syncStaticTheme: (style: RenderStyle) => void;
+}
+
+interface DragState {
+  kind: GizmoKind;
+  blockId: string;
+  startBlock: MassingBlock;
+  latestBlock: MassingBlock;
+  plane: THREE.Plane;
+  startHit: THREE.Vector3;
+  shiftKey: boolean;
+}
+
 export function MassingViewer({
   blocks,
   siteW,
@@ -102,34 +185,136 @@ export function MassingViewer({
   siteBoundary = undefined,
   siteHoles = undefined,
   fallbackSrc,
+  selectedId: controlledSelectedId,
+  onSelect,
+  editable = false,
+  editMode = 'transform',
+  snap = 0.5,
+  renderStyle = 'solid',
+  sunEnabled = false,
+  latitude = 32,
+  solarTerm = 'equinox',
+  solarHour = 14,
+  clipAxis = 'none',
+  clipRatio = 0.6,
+  facadeEnabled = false,
+  facadeStyle = 'fin',
+  facadeSpacing = 1.55,
+  facadeDepth = 1.2,
+  viewerRef,
+  onPreviewBlock,
+  onCommitBlock,
 }: {
   blocks: MassingBlock[];
   siteW: number;
   siteD: number;
-  /** 可选的场地边界折线（米制，y 向上 = 世界 Z 轴）。不给就只画矩形场地。 */
   siteBoundary?: { x: number; y: number }[];
-  /** 可选的场地洞轮廓：每个洞一圈点（米制，y 向上 = 世界 Z 轴）。 */
   siteHoles?: { x: number; y: number }[][];
   fallbackSrc: string;
+  selectedId?: string | null;
+  onSelect?: (id: string | null) => void;
+  editable?: boolean;
+  editMode?: MassingEditMode;
+  snap?: SnapStep;
+  renderStyle?: RenderStyle;
+  sunEnabled?: boolean;
+  latitude?: number;
+  solarTerm?: SolarTerm;
+  solarHour?: number;
+  clipAxis?: ClipAxis;
+  clipRatio?: number;
+  facadeEnabled?: boolean;
+  facadeStyle?: FacadeStyle;
+  facadeSpacing?: number;
+  facadeDepth?: number;
+  viewerRef?: MutableRefObject<MassingViewerHandle | null>;
+  onPreviewBlock?: (nextBlock: MassingBlock) => void;
+  onCommitBlock?: (nextBlock: MassingBlock, previousBlock: MassingBlock) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const [unsupported, setUnsupported] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [preset, setPreset] = useState<ViewPreset>('axo');
-  const cameraRef = useRef<((kind: ViewPreset) => void) | null>(null);
+  const runtimeRef = useRef<SceneRuntime | null>(null);
 
-  // 按钮、快捷键、重置共用同一条路径：先改高亮态，再驱动相机。
+  useEffect(() => {
+    if (!viewerRef) return;
+    viewerRef.current = {
+      exportModel: async (format, filename) => {
+        const runtime = runtimeRef.current;
+        if (!runtime) throw new Error('三维视口尚未就绪');
+        return exportObjectAsGltf(runtime.blockGroup, filename, format === 'glb');
+      },
+      capturePng: async () => {
+        const runtime = runtimeRef.current;
+        if (!runtime) throw new Error('三维视口尚未就绪');
+        runtime.renderer.render(runtime.scene, runtime.camera);
+        return new Promise<Blob>((resolve, reject) => {
+          runtime.renderer.domElement.toBlob((blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error('视口截图生成失败'));
+          }, 'image/png');
+        });
+      },
+    };
+    return () => {
+      viewerRef.current = null;
+    };
+  }, [viewerRef]);
+  const [unsupported, setUnsupported] = useState(false);
+  const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
+  const [preset, setPreset] = useState<ViewPreset>('axo');
+  const [dragHint, setDragHint] = useState<string | null>(null);
+  const [themeTick, setThemeTick] = useState(0);
+
+  const selectedId = controlledSelectedId !== undefined ? controlledSelectedId : internalSelectedId;
+  const setSelected = useCallback(
+    (next: string | null) => {
+      if (controlledSelectedId === undefined) setInternalSelectedId(next);
+      onSelect?.(next);
+    },
+    [controlledSelectedId, onSelect],
+  );
+
+  const sunState = useMemo(
+    () => computeSunPosition(latitude, solarTerm, solarHour, Math.max(siteW, siteD) * 1.45),
+    [latitude, solarTerm, solarHour, siteW, siteD],
+  );
+
+  // 最新 props 通过 ref 喂给原生指针事件，避免每次拖动重绑 WebGL 事件。
+  const propsRef = useRef({
+    blocks,
+    siteW,
+    siteD,
+    editable,
+    editMode,
+    snap,
+    renderStyle,
+    selectedId,
+    setSelected,
+    onPreviewBlock,
+    onCommitBlock,
+  });
+  propsRef.current = {
+    blocks,
+    siteW,
+    siteD,
+    editable,
+    editMode,
+    snap,
+    renderStyle,
+    selectedId,
+    setSelected,
+    onPreviewBlock,
+    onCommitBlock,
+  };
+
   const applyPreset = useCallback((kind: ViewPreset) => {
     setPreset(kind);
-    cameraRef.current?.(kind);
+    runtimeRef.current?.applyView(kind);
   }, []);
 
-  // 1/2/3 切视角。只挂一次 window 监听，卸载时摘掉。
+  // 1/2/3 切视角。
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // 组合键留给浏览器/系统，不抢。
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      // 焦点在输入控件里时数字是文本，不是快捷键。
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const kind = KEY_TO_PRESET[e.key];
@@ -140,40 +325,57 @@ export function MassingViewer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [applyPreset]);
 
+  // 1) 场景与渲染器生命周期：仅依赖基地宽深，体块编辑与环境调节时保持相机与轨道状态不重置。
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
 
     let renderer: THREE.WebGLRenderer;
     try {
-      // 先自己探测上下文：无 GPU 的远程桌面里直接让 three 创建会往控制台打两条错误。
       const probe = document.createElement('canvas');
       const gl = probe.getContext('webgl2') ?? probe.getContext('webgl');
       if (!gl) throw new Error('WebGL unavailable');
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });
     } catch {
       setUnsupported(true);
       return;
     }
 
-    const maxH = Math.max(6, ...blocks.map(blockHeight));
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(cssVar('--color-canvas', '#f0ece1'));
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 2000);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.localClippingEnabled = true;
     host.appendChild(renderer.domElement);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa6b8, 1.9));
-    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
-    sun.position.set(siteW * 0.6, maxH * 3 + 20, siteD * 0.5);
-    scene.add(sun);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.6);
-    fill.position.set(-siteW, maxH * 1.5, -siteD);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x9aa6b8, 1.9);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    sunLight.position.set(siteW * 0.6, 60, siteD * 0.5);
+    sunLight.target.position.set(siteW / 2, 0, siteD / 2);
+    const frustum = Math.max(siteW, siteD) * 0.9;
+    sunLight.shadow.camera.left = -frustum;
+    sunLight.shadow.camera.right = frustum;
+    sunLight.shadow.camera.top = frustum;
+    sunLight.shadow.camera.bottom = -frustum;
+    sunLight.shadow.camera.near = 1;
+    sunLight.shadow.camera.far = Math.max(siteW, siteD) * 4.5;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.bias = -0.0005;
+    sunLight.castShadow = false;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    const fill = new THREE.DirectionalLight(0xffffff, 0.55);
+    fill.position.set(-siteW, 30, -siteD);
     scene.add(fill);
 
     const groundMaterial = new THREE.MeshStandardMaterial({
@@ -181,10 +383,11 @@ export function MassingViewer({
       roughness: 1,
       metalness: 0,
     });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(siteW, siteD), groundMaterial);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(siteW / 2, 0, siteD / 2);
-    scene.add(ground);
+    const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(siteW, siteD), groundMaterial);
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.position.set(siteW / 2, 0, siteD / 2);
+    groundMesh.receiveShadow = true;
+    scene.add(groundMesh);
 
     const grid: number[] = [];
     const step = siteW >= 60 ? 10 : 5;
@@ -213,124 +416,14 @@ export function MassingViewer({
     );
     scene.add(boundary);
 
-    const setbackMaterials: THREE.LineDashedMaterial[] = [];
-    // 可选的场地边界：真正的地块轮廓往往不是矩形，用虚线叠在矩形场地上区分两者。
-    if (siteBoundary && siteBoundary.length >= 3) {
-      const pts = new Float32Array(siteBoundary.length * 3);
-      siteBoundary.forEach((p, i) => {
-        pts[i * 3] = p.x;
-        pts[i * 3 + 1] = 0.04;
-        pts[i * 3 + 2] = p.y;
-      });
-      const bGeo = new THREE.BufferGeometry();
-      bGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-      const setbackMat = new THREE.LineDashedMaterial({
-        color: new THREE.Color(cssVar('--mass-setback', '#8a6a2f')),
-        dashSize: 0.8,
-        gapSize: 0.5,
-        linewidth: 1,
-      });
-      setbackMaterials.push(setbackMat);
-      const lineLoop = new THREE.LineLoop(bGeo, setbackMat);
-      // 虚线必须算过一次累计距离（写进 geometry 的 lineDistance 属性），否则整条渲染成实线。
-      // 注意 computeLineDistances 在 Line/LineLoop 上，不在 BufferGeometry 上。
-      lineLoop.computeLineDistances();
-      scene.add(lineLoop);
-    }
-    // 可选的场地洞轮廓：挖空/不可建区域，用同款虚线叠在边界之上，抬到 0.045 避开 Z-fighting。
-    if (siteHoles) {
-      for (const hole of siteHoles) {
-        if (!hole || hole.length < 3) continue;
-        const hPts = new Float32Array(hole.length * 3);
-        hole.forEach((p, i) => {
-          hPts[i * 3] = p.x;
-          hPts[i * 3 + 1] = 0.045;
-          hPts[i * 3 + 2] = p.y;
-        });
-        const hGeo = new THREE.BufferGeometry();
-        hGeo.setAttribute('position', new THREE.BufferAttribute(hPts, 3));
-        const holeMat = new THREE.LineDashedMaterial({
-          color: new THREE.Color(cssVar('--mass-setback', '#8a6a2f')),
-          dashSize: 0.5,
-          gapSize: 0.35,
-          linewidth: 1,
-        });
-        setbackMaterials.push(holeMat);
-        const holeLoop = new THREE.LineLoop(hGeo, holeMat);
-        holeLoop.computeLineDistances();
-        scene.add(holeLoop);
-      }
-    }
-
+    const siteOverlayGroup = new THREE.Group();
     const blockGroup = new THREE.Group();
+    const gizmoGroup = new THREE.Group();
+    const clipGroup = new THREE.Group();
+    scene.add(siteOverlayGroup);
     scene.add(blockGroup);
-    const meshes: THREE.Mesh[] = [];
-    const byId = new Map<string, THREE.Object3D>();
-    const volumeMaterials: THREE.MeshStandardMaterial[] = [];
-    const supportMaterials: THREE.MeshStandardMaterial[] = [];
-    const edgeMaterials: THREE.LineBasicMaterial[] = [];
-    const floorMaterials: THREE.LineBasicMaterial[] = [];
-
-    for (const b of blocks) {
-      const h = blockHeight(b);
-      // 每块一个容器（本身不位移），装着逐层的实体小盒 + 整块的楼层线。
-      const group = new THREE.Group();
-      const volumeMaterial = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(
-          b.kind === 'support' ? cssVar('--mass-support', '#c4b2df') : cssVar('--mass-volume', '#a3b9dc'),
-        ),
-        roughness: 0.86,
-        metalness: 0,
-      });
-      if (b.kind === 'support') supportMaterials.push(volumeMaterial);
-      else volumeMaterials.push(volumeMaterial);
-
-      const edgeMaterial = new THREE.LineBasicMaterial({
-        color: new THREE.Color(cssVar('--mass-edge', '#5f7899')),
-        transparent: true,
-        opacity: 0.55,
-      });
-      edgeMaterials.push(edgeMaterial);
-
-      // 逐层退台：矩形体块用 BoxGeometry，多边形体块用 ExtrudeGeometry 沿真实轮廓挤出。
-      let layerBase = b.baseElev;
-      for (let i = 0; i < b.layers; i += 1) {
-        const fp = footprintOf(b, i);
-        const fh = b.heights?.[i] ?? b.floorH;
-        const hasPoly = Boolean(fp.polygon && fp.polygon.length >= 3);
-        const geo: THREE.BufferGeometry = hasPoly
-          ? extrudePolygonFloor(fp.polygon!, fh)
-          : new THREE.BoxGeometry(fp.w, fh, fp.d);
-        const mesh = new THREE.Mesh(geo, volumeMaterial);
-        if (hasPoly) {
-          mesh.position.set(0, layerBase, 0);
-        } else {
-          mesh.position.set(fp.ox + fp.w / 2, layerBase + fh / 2, fp.oy + fp.d / 2);
-        }
-        // 每层都带 blockId：射线打到这块的任意一层都算选中它，拾取口径不变。
-        mesh.userData.blockId = b.id;
-        mesh.userData.baseY = b.baseElev;
-        // 棱线也跟着该层轮廓走（不再有整块一圈外框），退台的台阶边才画得出来。
-        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMaterial));
-        group.add(mesh);
-        meshes.push(mesh);
-        layerBase += fh;
-      }
-
-      // 楼层线仍是整块一条几何（局部坐标以块锚点为原点），挂到同一个锚点上继续用。
-      const floorMaterial = new THREE.LineBasicMaterial({
-        color: new THREE.Color(cssVar('--mass-edge', '#8196b3')),
-        transparent: true,
-        opacity: 0.4,
-      });
-      floorMaterials.push(floorMaterial);
-      const floors = new THREE.LineSegments(floorLines(b, h), floorMaterial);
-      floors.position.set(b.ox + b.mW / 2, b.baseElev + h / 2, b.oy + b.mD / 2);
-      group.add(floors);
-
-      blockGroup.add(group);
-      byId.set(b.id, group);
-    }
+    scene.add(gizmoGroup);
+    scene.add(clipGroup);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -338,9 +431,9 @@ export function MassingViewer({
     controls.minDistance = 4;
     controls.maxDistance = Math.max(siteW, siteD) * 6;
     controls.maxPolarAngle = Math.PI * 0.495;
-    controls.target.set(siteW / 2, maxH / 2, siteD / 2);
 
-    const setView = (kind: ViewPreset) => {
+    const applyView = (kind: ViewPreset) => {
+      const maxH = Math.max(6, ...propsRef.current.blocks.map(blockTotalHeight));
       const target = new THREE.Vector3(siteW / 2, maxH / 2, siteD / 2);
       const radius = Math.hypot(siteW / 2, siteD / 2, maxH / 2);
       const fov = (camera.fov * Math.PI) / 180;
@@ -359,80 +452,225 @@ export function MassingViewer({
       controls.target.copy(target);
       controls.update();
     };
-    cameraRef.current = setView;
-    setView('axo');
 
-    // 选中轮廓：每次换选中重建一组，几何很小，不需要缓存。
-    // 逐层各包一圈略大于该层 footprint 的线框，选中框才是台阶形，和退台实体对得上。
-    let selection: THREE.Group | null = null;
-    const outlineMaterial = new THREE.LineBasicMaterial({
-      color: new THREE.Color(cssVar('--mass-select', '#2563eb')),
-      transparent: true,
-      opacity: 0.95,
-    });
-    const clearSelection = () => {
-      if (!selection) return;
-      blockGroup.remove(selection);
-      selection.traverse((obj) => {
-        const line = obj as THREE.LineSegments;
-        line.geometry?.dispose();
-      });
-      selection = null;
-    };
-    const applySelection = (id: string | null) => {
-      clearSelection();
-      if (!id) return;
-      const b = blocks.find((x) => x.id === id);
-      if (!b) return;
-      const box = new THREE.Group();
-      let layerBase = b.baseElev;
-      for (let i = 0; i < b.layers; i += 1) {
-        const fp = footprintOf(b, i);
-        const fh = b.heights?.[i] ?? b.floorH;
-        if (fp.polygon && fp.polygon.length >= 3) {
-          const src = extrudePolygonFloor(fp.polygon, fh + 0.03);
-          const geo = new THREE.EdgesGeometry(src);
-          src.dispose();
-          const wrap = new THREE.LineSegments(geo, outlineMaterial);
-          wrap.position.set(0, layerBase - 0.015, 0);
-          box.add(wrap);
-        } else {
-          const src = new THREE.BoxGeometry(fp.w + 0.03, fh + 0.03, fp.d + 0.03);
-          const geo = new THREE.EdgesGeometry(src);
-          src.dispose();
-          const wrap = new THREE.LineSegments(geo, outlineMaterial);
-          wrap.position.set(fp.ox + fp.w / 2, layerBase + fh / 2, fp.oy + fp.d / 2);
-          box.add(wrap);
-        }
-        layerBase += fh;
+    const syncStaticTheme = (style: RenderStyle) => {
+      if (style === 'sketch') {
+        scene.background = new THREE.Color('#f7f4ec');
+        groundMaterial.color.set('#f2eee4');
+        gridMaterial.color.set('#d4cfc2');
+      } else {
+        scene.background = new THREE.Color(cssVar('--color-canvas', '#f0ece1'));
+        groundMaterial.color.set(cssVar('--color-surface-2', '#f5f2e9'));
+        gridMaterial.color.set(cssVar('--color-grid', '#d5dce7'));
       }
-      blockGroup.add(box);
-      selection = box;
+      boundaryMaterial.color.set(cssVar('--color-danger', '#e11d48'));
     };
+
+    const runtime: SceneRuntime = {
+      scene,
+      camera,
+      renderer,
+      controls,
+      sunLight,
+      hemiLight,
+      groundMaterial,
+      groundMesh,
+      blockGroup,
+      gizmoGroup,
+      siteOverlayGroup,
+      clipGroup,
+      blockMeshes: [],
+      gizmoMeshes: [],
+      applyView,
+      syncStaticTheme,
+    };
+    runtimeRef.current = runtime;
+    applyView('axo');
 
     const ray = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
+    const hitPoint = new THREE.Vector3();
     let downX = 0;
     let downY = 0;
-    const handleDown = (e: PointerEvent) => {
-      downX = e.clientX;
-      downY = e.clientY;
-    };
-    const handleUp = (e: PointerEvent) => {
-      if (Math.abs(e.clientX - downX) > 5 || Math.abs(e.clientY - downY) > 5) return;
+    let suppressNextClick = false;
+    let drag: DragState | null = null;
+
+    const setPointerFromEvent = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
         -((e.clientY - rect.top) / rect.height) * 2 + 1,
       );
       ray.setFromCamera(pointer, camera);
-      const hit = ray.intersectObjects(meshes, false)[0];
-      const id = (hit?.object.userData.blockId as string | undefined) ?? null;
-      applySelection(id);
-      setSelectedId(id);
     };
+
+    const handleDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      downX = e.clientX;
+      downY = e.clientY;
+
+      const cur = propsRef.current;
+      if (!cur.editable || runtime.gizmoMeshes.length === 0) return;
+
+      setPointerFromEvent(e);
+      const gizmoHit = ray.intersectObjects(runtime.gizmoMeshes, false)[0];
+      if (!gizmoHit) return;
+
+      const kind = gizmoHit.object.userData.gizmoKind as GizmoKind | undefined;
+      const blockId = gizmoHit.object.userData.blockId as string | undefined;
+      if (!kind || !blockId) return;
+      const startBlock = cur.blocks.find((b) => b.id === blockId);
+      if (!startBlock) return;
+
+      // 点中边中点圆盘：立即插入一个新顶点并提交 Undo 快照，不进入拖拽状态。
+      if (kind.startsWith('insert-vertex:')) {
+        const edgeIdx = Number(kind.slice('insert-vertex:'.length));
+        const next = insertPolygonVertex(startBlock, edgeIdx);
+        e.stopPropagation();
+        suppressNextClick = true;
+        if (next !== startBlock) {
+          cur.onCommitBlock?.(next, startBlock);
+        }
+        return;
+      }
+
+      const plane = new THREE.Plane();
+      if (kind === 'push-pull') {
+        const camDir = new THREE.Vector3();
+        camera.getWorldDirection(camDir);
+        camDir.y = 0;
+        if (camDir.lengthSq() < 1e-4) camDir.set(0, 0, 1);
+        camDir.normalize();
+        plane.setFromNormalAndCoplanarPoint(camDir, gizmoHit.point);
+      } else {
+        plane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), gizmoHit.point);
+      }
+
+      const startHit = new THREE.Vector3();
+      if (!ray.ray.intersectPlane(plane, startHit)) return;
+
+      e.stopPropagation();
+      controls.enabled = false;
+      renderer.domElement.setPointerCapture?.(e.pointerId);
+      drag = {
+        kind,
+        blockId,
+        startBlock,
+        latestBlock: startBlock,
+        plane,
+        startHit,
+        shiftKey: e.shiftKey,
+      };
+      renderer.domElement.style.cursor = kind === 'push-pull' ? 'ns-resize' : 'grabbing';
+    };
+
+    const handleMove = (e: PointerEvent) => {
+      setPointerFromEvent(e);
+
+      if (!drag) {
+        if (propsRef.current.editable && runtime.gizmoMeshes.length > 0) {
+          const hover = ray.intersectObjects(runtime.gizmoMeshes, false)[0];
+          const kind = hover?.object.userData.gizmoKind as GizmoKind | undefined;
+          renderer.domElement.style.cursor = !kind
+            ? 'default'
+            : kind === 'push-pull'
+              ? 'ns-resize'
+              : kind === 'move'
+                ? 'move'
+                : kind.startsWith('insert-vertex:')
+                  ? 'copy'
+                  : kind.startsWith('vertex:')
+                    ? 'grab'
+                    : kind === 'resize:east' || kind === 'resize:west'
+                      ? 'ew-resize'
+                      : 'ns-resize';
+        } else {
+          renderer.domElement.style.cursor = 'default';
+        }
+        return;
+      }
+
+      if (!ray.ray.intersectPlane(drag.plane, hitPoint)) return;
+      const cur = propsRef.current;
+      const dx = hitPoint.x - drag.startHit.x;
+      const dy = hitPoint.y - drag.startHit.y;
+      const dz = hitPoint.z - drag.startHit.z;
+
+      let next = drag.startBlock;
+      if (drag.kind === 'move') {
+        next = moveBlock(drag.startBlock, dx, dz, cur.siteW, cur.siteD, cur.snap);
+        setDragHint(`移动：基点 (${next.ox}, ${next.oy}) m`);
+      } else if (drag.kind === 'push-pull') {
+        const mode = e.shiftKey || drag.shiftKey ? 'floorH' : 'layers';
+        next = pushPullBlockHeight(drag.startBlock, dy, mode);
+        setDragHint(
+          mode === 'floorH'
+            ? `调层高：${next.floorH} m × ${next.layers} 层（总高 ${blockTotalHeight(next)} m）`
+            : `推拉高度：${next.layers} 层 · 总高 ${blockTotalHeight(next)} m`,
+        );
+      } else if (drag.kind.startsWith('resize:')) {
+        const edge = drag.kind.slice('resize:'.length) as ResizeEdge;
+        const rotRad = (normalizeRotDeg(drag.startBlock.rotDeg) * Math.PI) / 180;
+        const localDx = dx * Math.cos(rotRad) - dz * Math.sin(rotRad);
+        const localDz = dx * Math.sin(rotRad) + dz * Math.cos(rotRad);
+        const delta = edge === 'east' || edge === 'west' ? localDx : localDz;
+        next = resizeBlockEdge(drag.startBlock, edge, delta, cur.siteW, cur.siteD, cur.snap);
+        setDragHint(`缩放尺寸：${next.mW} × ${next.mD} m`);
+      } else if (drag.kind.startsWith('vertex:')) {
+        const vIdx = Number(drag.kind.slice('vertex:'.length));
+        const rotRad = (normalizeRotDeg(drag.startBlock.rotDeg) * Math.PI) / 180;
+        const anchorX = drag.startBlock.ox + drag.startBlock.mW / 2;
+        const anchorZ = drag.startBlock.oy + drag.startBlock.mD / 2;
+        const wx = hitPoint.x - anchorX;
+        const wz = hitPoint.z - anchorZ;
+        const lx = wx * Math.cos(rotRad) - wz * Math.sin(rotRad) + anchorX;
+        const lz = wx * Math.sin(rotRad) + wz * Math.cos(rotRad) + anchorZ;
+        next = movePolygonVertex(
+          drag.startBlock,
+          vIdx,
+          lx,
+          lz,
+          cur.siteW,
+          cur.siteD,
+          cur.snap,
+        );
+        const pt = next.polygon?.[vIdx];
+        if (pt) setDragHint(`移动顶点 #${vIdx + 1}：(${pt.x}, ${pt.y}) m`);
+      }
+
+      if (next !== drag.latestBlock) {
+        drag.latestBlock = next;
+        cur.onPreviewBlock?.(next);
+      }
+    };
+
+    const handleUp = (e: PointerEvent) => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      if (drag) {
+        const finished = drag;
+        drag = null;
+        controls.enabled = true;
+        renderer.domElement.style.cursor = 'default';
+        setDragHint(null);
+        if (finished.latestBlock !== finished.startBlock) {
+          propsRef.current.onCommitBlock?.(finished.latestBlock, finished.startBlock);
+        }
+        return;
+      }
+
+      if (Math.abs(e.clientX - downX) > 5 || Math.abs(e.clientY - downY) > 5) return;
+      setPointerFromEvent(e);
+      const hit = ray.intersectObjects(runtime.blockMeshes, false)[0];
+      const id = (hit?.object.userData.blockId as string | undefined) ?? null;
+      propsRef.current.setSelected(id);
+    };
+
     renderer.domElement.addEventListener('pointerdown', handleDown);
-    renderer.domElement.addEventListener('pointerup', handleUp);
+    renderer.domElement.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
 
     const resize = () => {
       const w = host.clientWidth;
@@ -447,23 +685,10 @@ export function MassingViewer({
     resize();
 
     let alive = true;
-    const syncTheme = () => {
-      scene.background = new THREE.Color(cssVar('--color-canvas', '#f0ece1'));
-      groundMaterial.color.set(cssVar('--color-surface-2', '#f5f2e9'));
-      gridMaterial.color.set(cssVar('--color-grid', '#d5dce7'));
-      boundaryMaterial.color.set(cssVar('--color-danger', '#e11d48'));
-      outlineMaterial.color.set(cssVar('--mass-select', '#2563eb'));
-      const setbackHex = cssVar('--mass-setback', '#8a6a2f');
-      setbackMaterials.forEach((m) => m.color.set(setbackHex));
-      const volHex = cssVar('--mass-volume', '#a3b9dc');
-      volumeMaterials.forEach((m) => m.color.set(volHex));
-      const supHex = cssVar('--mass-support', '#c4b2df');
-      supportMaterials.forEach((m) => m.color.set(supHex));
-      const edgeHex = cssVar('--mass-edge', '#5f7899');
-      edgeMaterials.forEach((m) => m.color.set(edgeHex));
-      floorMaterials.forEach((m) => m.color.set(edgeHex));
-    };
-    const themeObserver = new MutationObserver(() => syncTheme());
+    const themeObserver = new MutationObserver(() => {
+      syncStaticTheme(propsRef.current.renderStyle);
+      setThemeTick((t) => t + 1);
+    });
     themeObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['data-theme'],
@@ -481,9 +706,10 @@ export function MassingViewer({
       ro.disconnect();
       renderer.setAnimationLoop(null);
       renderer.domElement.removeEventListener('pointerdown', handleDown);
-      renderer.domElement.removeEventListener('pointerup', handleUp);
+      renderer.domElement.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
       controls.dispose();
-      // 场地边界虚线也在这个 scene 里，geometry / LineDashedMaterial 一并回收。
+      disposeGroups([siteOverlayGroup, blockGroup, gizmoGroup, clipGroup]);
       scene.traverse((obj) => {
         const anyObj = obj as THREE.Mesh;
         anyObj.geometry?.dispose?.();
@@ -493,24 +719,572 @@ export function MassingViewer({
       });
       renderer.dispose();
       renderer.domElement.remove();
-      cameraRef.current = null;
+      runtimeRef.current = null;
     };
-  }, [blocks, siteW, siteD, siteBoundary, siteHoles]);
+  }, [siteW, siteD]);
 
-  // 选中态在 React 侧也保留一份，用来渲染 HUD；场景轮廓通过事件直接重建。
+  // 2) 太阳光照与阴影实时同步：不重建体块几何。
+  useEffect(() => {
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+
+    runtime.syncStaticTheme(renderStyle);
+
+    if (sunEnabled) {
+      runtime.sunLight.position.set(siteW / 2 + sunState.x, sunState.y, siteD / 2 + sunState.z);
+      runtime.sunLight.castShadow = true;
+      runtime.sunLight.intensity = sunState.isDaylight ? 2.6 : 0.8;
+      runtime.sunLight.color.set(sunState.elevationDeg < 18 ? '#ffe2c2' : '#fffdf8');
+      runtime.hemiLight.intensity = sunState.isDaylight ? 1.15 : 0.7;
+    } else {
+      runtime.sunLight.position.set(siteW * 0.6, 60, siteD * 0.5);
+      runtime.sunLight.castShadow = false;
+      runtime.sunLight.intensity = 2.0;
+      runtime.sunLight.color.set('#ffffff');
+      runtime.hemiLight.intensity = 1.9;
+    }
+  }, [sunEnabled, sunState, renderStyle, siteW, siteD, themeTick]);
+
+  // 3) 动态几何同步：体块、渲染模式、剖切面、选中轮廓与 3D 手柄按需重建，不重置相机。
+  useEffect(() => {
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+
+    disposeGroups([
+      runtime.siteOverlayGroup,
+      runtime.blockGroup,
+      runtime.gizmoGroup,
+      runtime.clipGroup,
+    ]);
+    runtime.blockMeshes = [];
+    runtime.gizmoMeshes = [];
+
+    const maxSceneH =
+      Math.max(
+        8,
+        ...blocks.map(
+          (b) => b.baseElev + blockTotalHeight(b) + (b.roof && b.roof.type !== 'flat' ? b.roof.height : 0),
+        ),
+      ) + 2;
+    const clipSpec = computeClipPlaneSpec(clipAxis, clipRatio, siteW, siteD, maxSceneH);
+    const clippingPlanes = clipSpec
+      ? [new THREE.Plane(new THREE.Vector3(...clipSpec.normal), clipSpec.constant)]
+      : [];
+
+    const useStencilCap = Boolean(clipSpec) && renderStyle !== 'wireframe';
+
+    if (clipSpec) {
+      const pw = clipAxis === 'x' ? siteD : siteW;
+      const ph = clipAxis === 'y' ? siteD : maxSceneH;
+
+      const placeOnClipPlane = (obj: THREE.Object3D) => {
+        if (clipAxis === 'x') {
+          obj.rotation.y = Math.PI / 2;
+          obj.position.set(clipSpec.valueMeters, maxSceneH / 2, siteD / 2);
+        } else if (clipAxis === 'y') {
+          obj.rotation.x = -Math.PI / 2;
+          obj.position.set(siteW / 2, clipSpec.valueMeters, siteD / 2);
+        } else {
+          obj.position.set(siteW / 2, maxSceneH / 2, clipSpec.valueMeters);
+        }
+      };
+
+      // Stencil 实心剖面封口平面（renderOrder = 2，在体块 stencil 计数之后绘制并自动清零）
+      if (useStencilCap) {
+        const capMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(renderStyle === 'sketch' ? '#1f2937' : '#334155'),
+          stencilWrite: true,
+          stencilRef: 0,
+          stencilFunc: THREE.NotEqualStencilFunc,
+          stencilFail: THREE.ReplaceStencilOp,
+          stencilZFail: THREE.ReplaceStencilOp,
+          stencilZPass: THREE.ReplaceStencilOp,
+        });
+        const capMesh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), capMat);
+        placeOnClipPlane(capMesh);
+        capMesh.renderOrder = 2;
+        runtime.clipGroup.add(capMesh);
+      }
+
+      // 剖切面半透明范围辅助框（renderOrder = 3，叠加在封口之上）
+      const planeMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#0284c7'),
+        transparent: true,
+        opacity: 0.08,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const frameMat = new THREE.LineBasicMaterial({
+        color: new THREE.Color('#0284c7'),
+        transparent: true,
+        opacity: 0.7,
+      });
+      const pGeo = new THREE.PlaneGeometry(pw, ph);
+      const pMesh = new THREE.Mesh(pGeo, planeMat);
+      const pEdges = new THREE.LineSegments(new THREE.EdgesGeometry(pGeo), frameMat);
+      placeOnClipPlane(pMesh);
+      pMesh.renderOrder = 3;
+      pMesh.add(pEdges);
+      runtime.clipGroup.add(pMesh);
+    }
+
+    const stencilBackMat = useStencilCap
+      ? new THREE.MeshBasicMaterial({
+          side: THREE.BackSide,
+          depthWrite: false,
+          depthTest: false,
+          colorWrite: false,
+          stencilWrite: true,
+          stencilFunc: THREE.AlwaysStencilFunc,
+          stencilFail: THREE.IncrementWrapStencilOp,
+          stencilZFail: THREE.IncrementWrapStencilOp,
+          stencilZPass: THREE.IncrementWrapStencilOp,
+          clippingPlanes,
+        })
+      : null;
+    const stencilFrontMat = useStencilCap
+      ? new THREE.MeshBasicMaterial({
+          side: THREE.FrontSide,
+          depthWrite: false,
+          depthTest: false,
+          colorWrite: false,
+          stencilWrite: true,
+          stencilFunc: THREE.AlwaysStencilFunc,
+          stencilFail: THREE.DecrementWrapStencilOp,
+          stencilZFail: THREE.DecrementWrapStencilOp,
+          stencilZPass: THREE.DecrementWrapStencilOp,
+          clippingPlanes,
+        })
+      : null;
+
+    const setbackHex = cssVar('--mass-setback', '#8a6a2f');
+    if (siteBoundary && siteBoundary.length >= 3) {
+      const pts = new Float32Array(siteBoundary.length * 3);
+      siteBoundary.forEach((p, i) => {
+        pts[i * 3] = p.x;
+        pts[i * 3 + 1] = 0.04;
+        pts[i * 3 + 2] = p.y;
+      });
+      const bGeo = new THREE.BufferGeometry();
+      bGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+      const setbackMat = new THREE.LineDashedMaterial({
+        color: new THREE.Color(setbackHex),
+        dashSize: 0.8,
+        gapSize: 0.5,
+      });
+      const lineLoop = new THREE.LineLoop(bGeo, setbackMat);
+      lineLoop.computeLineDistances();
+      runtime.siteOverlayGroup.add(lineLoop);
+    }
+
+    if (siteHoles) {
+      for (const hole of siteHoles) {
+        if (!hole || hole.length < 3) continue;
+        const hPts = new Float32Array(hole.length * 3);
+        hole.forEach((p, i) => {
+          hPts[i * 3] = p.x;
+          hPts[i * 3 + 1] = 0.045;
+          hPts[i * 3 + 2] = p.y;
+        });
+        const hGeo = new THREE.BufferGeometry();
+        hGeo.setAttribute('position', new THREE.BufferAttribute(hPts, 3));
+        const holeMat = new THREE.LineDashedMaterial({
+          color: new THREE.Color(setbackHex),
+          dashSize: 0.5,
+          gapSize: 0.35,
+        });
+        const holeLoop = new THREE.LineLoop(hGeo, holeMat);
+        holeLoop.computeLineDistances();
+        runtime.siteOverlayGroup.add(holeLoop);
+      }
+    }
+
+    const volHex = cssVar('--mass-volume', '#a3b9dc');
+    const supHex = cssVar('--mass-support', '#c4b2df');
+    const edgeHex = cssVar('--mass-edge', '#5f7899');
+    const selectHex = cssVar('--mass-select', '#2563eb');
+
+    for (const b of blocks) {
+      const h = blockTotalHeight(b);
+      const anchorX = b.ox + b.mW / 2;
+      const anchorZ = b.oy + b.mD / 2;
+      const rotRad = (normalizeRotDeg(b.rotDeg) * Math.PI) / 180;
+      const group = new THREE.Group();
+      group.position.set(anchorX, 0, anchorZ);
+      group.rotation.y = rotRad;
+      const clipPivot = stencilBackMat && stencilFrontMat ? new THREE.Group() : null;
+      if (clipPivot) {
+        clipPivot.position.set(anchorX, 0, anchorZ);
+        clipPivot.rotation.y = rotRad;
+      }
+
+      const volumeMaterial =
+        renderStyle === 'wireframe'
+          ? new THREE.MeshStandardMaterial({
+              color: new THREE.Color(b.kind === 'support' ? supHex : volHex),
+              transparent: true,
+              opacity: 0.14,
+              roughness: 1,
+              metalness: 0,
+              depthWrite: false,
+              clippingPlanes,
+              side: clippingPlanes.length ? THREE.DoubleSide : THREE.FrontSide,
+            })
+          : renderStyle === 'sketch'
+            ? new THREE.MeshStandardMaterial({
+                color: new THREE.Color(b.kind === 'support' ? '#f3efe6' : '#fbfaf6'),
+                roughness: 0.96,
+                metalness: 0,
+                clippingPlanes,
+                side: THREE.FrontSide,
+              })
+            : new THREE.MeshStandardMaterial({
+                color: new THREE.Color(b.kind === 'support' ? supHex : volHex),
+                roughness: 0.86,
+                metalness: 0,
+                clippingPlanes,
+                side: THREE.FrontSide,
+              });
+
+      const edgeMaterial = new THREE.LineBasicMaterial({
+        color: new THREE.Color(renderStyle === 'sketch' ? '#1f2937' : edgeHex),
+        transparent: true,
+        opacity: renderStyle === 'sketch' ? 0.88 : renderStyle === 'wireframe' ? 0.9 : 0.55,
+        clippingPlanes,
+      });
+
+      let layerBase = b.baseElev;
+      for (let i = 0; i < b.layers; i += 1) {
+        const fp = footprintOf(b, i);
+        const fh = b.heights?.[i] ?? b.floorH;
+        const hasPoly = Boolean(fp.polygon && fp.polygon.length >= 3);
+        const geo: THREE.BufferGeometry = hasPoly
+          ? extrudePolygonFloor(fp.polygon!, fh)
+          : new THREE.BoxGeometry(fp.w, fh, fp.d);
+        const mesh = new THREE.Mesh(geo, volumeMaterial);
+        mesh.castShadow = renderStyle !== 'wireframe';
+        mesh.receiveShadow = renderStyle !== 'wireframe';
+        if (hasPoly) {
+          mesh.position.set(-anchorX, layerBase, -anchorZ);
+        } else {
+          mesh.position.set(fp.ox + fp.w / 2 - anchorX, layerBase + fh / 2, fp.oy + fp.d / 2 - anchorZ);
+        }
+        mesh.userData.blockId = b.id;
+        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMaterial));
+        group.add(mesh);
+        runtime.blockMeshes.push(mesh);
+
+        // Stencil 写入 Pass：共享几何体并复用相同的旋转枢轴，由 disposeGroups 统一去重释放
+        if (clipPivot && stencilBackMat && stencilFrontMat) {
+          const backMesh = new THREE.Mesh(geo, stencilBackMat);
+          backMesh.position.copy(mesh.position);
+          backMesh.renderOrder = 1;
+          clipPivot.add(backMesh);
+
+          const frontMesh = new THREE.Mesh(geo, stencilFrontMat);
+          frontMesh.position.copy(mesh.position);
+          frontMesh.renderOrder = 1;
+          clipPivot.add(frontMesh);
+        }
+
+        layerBase += fh;
+      }
+
+      // 屋顶几何（异形多边形贴合轮廓，矩形走单坡/双坡/四坡）
+      if (b.roof && b.roof.type !== 'flat' && b.roof.height > 0.05) {
+        const topFp = footprintOf(b, Math.max(0, b.layers - 1));
+        const roofPositions =
+          topFp.polygon && topFp.polygon.length >= 3
+            ? buildPolygonRoofTriangles(
+                topFp.polygon.map((p) => ({ x: p.x - anchorX, y: p.y - anchorZ })),
+                b.baseElev + h,
+                b.roof,
+              )
+            : buildRoofTriangles(
+                b.ox - anchorX,
+                b.oy - anchorZ,
+                b.mW,
+                b.mD,
+                b.baseElev + h,
+                b.roof,
+              );
+        if (roofPositions.length > 0) {
+          const roofGeo = new THREE.BufferGeometry();
+          roofGeo.setAttribute('position', new THREE.BufferAttribute(roofPositions, 3));
+          roofGeo.computeVertexNormals();
+          const roofMat =
+            renderStyle === 'wireframe'
+              ? volumeMaterial
+              : new THREE.MeshStandardMaterial({
+                  color: new THREE.Color(
+                    renderStyle === 'sketch' ? '#e7e2d5' : b.kind === 'support' ? supHex : '#7e93b3',
+                  ),
+                  roughness: renderStyle === 'sketch' ? 0.96 : 0.78,
+                  metalness: 0.02,
+                  clippingPlanes,
+                  side: THREE.FrontSide,
+                });
+          const roofMesh = new THREE.Mesh(roofGeo, roofMat);
+          roofMesh.castShadow = renderStyle !== 'wireframe';
+          roofMesh.receiveShadow = renderStyle !== 'wireframe';
+          roofMesh.userData.blockId = b.id;
+          roofMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(roofGeo, 15), edgeMaterial));
+          group.add(roofMesh);
+          runtime.blockMeshes.push(roofMesh);
+
+          if (clipPivot && stencilBackMat && stencilFrontMat) {
+            const backRoof = new THREE.Mesh(roofGeo, stencilBackMat);
+            backRoof.renderOrder = 1;
+            clipPivot.add(backRoof);
+
+            const frontRoof = new THREE.Mesh(roofGeo, stencilFrontMat);
+            frontRoof.renderOrder = 1;
+            clipPivot.add(frontRoof);
+          }
+        }
+      }
+
+      // 表皮 3D 实时预览（复用 @archai/core/facade.ts）
+      if (facadeEnabled) {
+        const facadeRes = buildFacade(b as unknown as CoreMassingBlock, {
+          style: facadeStyle,
+          sp: facadeSpacing,
+          dmax: facadeDepth,
+          eaveOut: facadeDepth,
+        });
+        if (facadeRes.faces.length > 0) {
+          const facadePos = facadeQuadsToPositions(facadeRes.faces);
+          const facadeGeo = new THREE.BufferGeometry();
+          facadeGeo.setAttribute('position', new THREE.BufferAttribute(facadePos, 3));
+          facadeGeo.computeVertexNormals();
+          const facadeMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(renderStyle === 'sketch' ? '#6b7280' : '#475569'),
+            roughness: 0.65,
+            metalness: 0.08,
+            transparent: true,
+            opacity: renderStyle === 'wireframe' ? 0.55 : 0.88,
+            clippingPlanes,
+            side: THREE.DoubleSide,
+          });
+          const facadeMesh = new THREE.Mesh(facadeGeo, facadeMat);
+          facadeMesh.position.set(-anchorX, 0, -anchorZ);
+          facadeMesh.castShadow = renderStyle !== 'wireframe';
+          facadeMesh.receiveShadow = renderStyle !== 'wireframe';
+          group.add(facadeMesh);
+        }
+      }
+
+      const floorMaterial = new THREE.LineBasicMaterial({
+        color: new THREE.Color(renderStyle === 'sketch' ? '#4b5563' : edgeHex),
+        transparent: true,
+        opacity: renderStyle === 'wireframe' ? 0.65 : 0.4,
+        clippingPlanes,
+      });
+      const floors = new THREE.LineSegments(floorLines(b, h), floorMaterial);
+      floors.position.set(0, b.baseElev + h / 2, 0);
+      group.add(floors);
+      runtime.blockGroup.add(group);
+      if (clipPivot) runtime.clipGroup.add(clipPivot);
+    }
+
+    // 选中轮廓 + 可编辑 3D 推拉/移动/缩放/顶点手柄
+    const selectedBlock = selectedId ? blocks.find((x) => x.id === selectedId) : null;
+    if (selectedBlock) {
+      const outlineMaterial = new THREE.LineBasicMaterial({
+        color: new THREE.Color(selectHex),
+        transparent: true,
+        opacity: 0.95,
+        clippingPlanes,
+      });
+      const selAnchorX = selectedBlock.ox + selectedBlock.mW / 2;
+      const selAnchorZ = selectedBlock.oy + selectedBlock.mD / 2;
+      const selPivot = new THREE.Group();
+      selPivot.position.set(selAnchorX, 0, selAnchorZ);
+      selPivot.rotation.y = (normalizeRotDeg(selectedBlock.rotDeg) * Math.PI) / 180;
+      let layerBase = selectedBlock.baseElev;
+      for (let i = 0; i < selectedBlock.layers; i += 1) {
+        const fp = footprintOf(selectedBlock, i);
+        const fh = selectedBlock.heights?.[i] ?? selectedBlock.floorH;
+        if (fp.polygon && fp.polygon.length >= 3) {
+          const src = extrudePolygonFloor(fp.polygon, fh + 0.04);
+          const geo = new THREE.EdgesGeometry(src);
+          src.dispose();
+          const wrap = new THREE.LineSegments(geo, outlineMaterial);
+          wrap.position.set(-selAnchorX, layerBase - 0.02, -selAnchorZ);
+          selPivot.add(wrap);
+        } else {
+          const src = new THREE.BoxGeometry(fp.w + 0.04, fh + 0.04, fp.d + 0.04);
+          const geo = new THREE.EdgesGeometry(src);
+          src.dispose();
+          const wrap = new THREE.LineSegments(geo, outlineMaterial);
+          wrap.position.set(
+            fp.ox + fp.w / 2 - selAnchorX,
+            layerBase + fh / 2,
+            fp.oy + fp.d / 2 - selAnchorZ,
+          );
+          selPivot.add(wrap);
+        }
+        layerBase += fh;
+      }
+      runtime.gizmoGroup.add(selPivot);
+
+      if (editable) {
+        const totalH = blockTotalHeight(selectedBlock);
+        const roofOffset =
+          selectedBlock.roof && selectedBlock.roof.type !== 'flat' ? selectedBlock.roof.height : 0;
+        const cx = selectedBlock.ox + selectedBlock.mW / 2;
+        const cz = selectedBlock.oy + selectedBlock.mD / 2;
+        const topY = selectedBlock.baseElev + totalH;
+        const handleTopY = topY + roofOffset;
+        const midY = selectedBlock.baseElev + Math.max(0.8, totalH / 2);
+        const handleScale = Math.max(0.45, Math.min(1.1, Math.min(siteW, siteD) / 45));
+
+        if (editMode === 'vertex') {
+          const poly = ensureBlockPolygon(selectedBlock).polygon!;
+          const vertexMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color('#0891b2'),
+            roughness: 0.3,
+          });
+          const insertMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color('#38bdf8'),
+            roughness: 0.4,
+            transparent: true,
+            opacity: 0.85,
+          });
+          const pinMat = new THREE.LineBasicMaterial({
+            color: new THREE.Color('#0891b2'),
+            transparent: true,
+            opacity: 0.65,
+          });
+
+          poly.forEach((p, idx) => {
+            const pinY = topY + handleScale * 0.42;
+            const pinGeo = new THREE.BufferGeometry().setFromPoints([
+              new THREE.Vector3(p.x - selAnchorX, selectedBlock.baseElev, p.y - selAnchorZ),
+              new THREE.Vector3(p.x - selAnchorX, pinY, p.y - selAnchorZ),
+            ]);
+            selPivot.add(new THREE.Line(pinGeo, pinMat));
+
+            const knob = new THREE.Mesh(new THREE.SphereGeometry(handleScale * 0.5, 16, 16), vertexMat);
+            knob.position.set(p.x - selAnchorX, pinY, p.y - selAnchorZ);
+            knob.userData = {
+              gizmoKind: `vertex:${idx}` as GizmoKind,
+              blockId: selectedBlock.id,
+            };
+            selPivot.add(knob);
+            runtime.gizmoMeshes.push(knob);
+
+            if (poly.length < 16) {
+              const nextP = poly[(idx + 1) % poly.length]!;
+              const mx = (p.x + nextP.x) / 2 - selAnchorX;
+              const mz = (p.y + nextP.y) / 2 - selAnchorZ;
+              const midDisc = new THREE.Mesh(
+                new THREE.CylinderGeometry(handleScale * 0.34, handleScale * 0.34, handleScale * 0.16, 16),
+                insertMat,
+              );
+              midDisc.position.set(mx, topY + handleScale * 0.2, mz);
+              midDisc.userData = {
+                gizmoKind: `insert-vertex:${idx}` as GizmoKind,
+                blockId: selectedBlock.id,
+              };
+              selPivot.add(midDisc);
+              runtime.gizmoMeshes.push(midDisc);
+            }
+          });
+        } else {
+          // 1) 顶部推拉高度手柄（垂直箭头，避让坡屋顶高度）
+          const pullMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(selectHex),
+            roughness: 0.35,
+          });
+          const stem = new THREE.Mesh(
+            new THREE.CylinderGeometry(handleScale * 0.16, handleScale * 0.16, handleScale * 1.4, 12),
+            pullMat,
+          );
+          stem.position.set(cx, handleTopY + handleScale * 0.85, cz);
+          stem.userData = { gizmoKind: 'push-pull' as GizmoKind, blockId: selectedBlock.id };
+          runtime.gizmoGroup.add(stem);
+          runtime.gizmoMeshes.push(stem);
+
+          const cone = new THREE.Mesh(
+            new THREE.ConeGeometry(handleScale * 0.55, handleScale * 1.1, 16),
+            pullMat,
+          );
+          cone.position.set(cx, handleTopY + handleScale * 1.9, cz);
+          cone.userData = { gizmoKind: 'push-pull' as GizmoKind, blockId: selectedBlock.id };
+          runtime.gizmoGroup.add(cone);
+          runtime.gizmoMeshes.push(cone);
+
+          // 2) 顶面中心 XZ 平面移动圆盘
+          const moveMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(cssVar('--color-warning', '#d97706')),
+            roughness: 0.4,
+          });
+          const moveDisc = new THREE.Mesh(
+            new THREE.CylinderGeometry(handleScale * 0.85, handleScale * 0.85, handleScale * 0.22, 20),
+            moveMat,
+          );
+          moveDisc.position.set(cx, handleTopY + handleScale * 0.15, cz);
+          moveDisc.userData = { gizmoKind: 'move' as GizmoKind, blockId: selectedBlock.id };
+          runtime.gizmoGroup.add(moveDisc);
+          runtime.gizmoMeshes.push(moveDisc);
+
+          // 3) 四边缩放球柄（挂在 selPivot 上，随体块旋转对齐）
+          const edgeMat = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(cssVar('--color-success', '#059669')),
+            roughness: 0.35,
+          });
+          const edgeSpecs: { edge: ResizeEdge; x: number; z: number }[] = [
+            { edge: 'east', x: selectedBlock.mW / 2 + handleScale * 0.45, z: 0 },
+            { edge: 'west', x: -selectedBlock.mW / 2 - handleScale * 0.45, z: 0 },
+            { edge: 'south', x: 0, z: selectedBlock.mD / 2 + handleScale * 0.45 },
+            { edge: 'north', x: 0, z: -selectedBlock.mD / 2 - handleScale * 0.45 },
+          ];
+          for (const item of edgeSpecs) {
+            const knob = new THREE.Mesh(new THREE.SphereGeometry(handleScale * 0.48, 14, 14), edgeMat);
+            knob.position.set(item.x, midY, item.z);
+            knob.userData = {
+              gizmoKind: `resize:${item.edge}` as GizmoKind,
+              blockId: selectedBlock.id,
+            };
+            selPivot.add(knob);
+            runtime.gizmoMeshes.push(knob);
+          }
+        }
+      }
+    }
+  }, [
+    blocks,
+    selectedId,
+    siteBoundary,
+    siteHoles,
+    editable,
+    editMode,
+    renderStyle,
+    clipAxis,
+    clipRatio,
+    facadeEnabled,
+    facadeStyle,
+    facadeSpacing,
+    facadeDepth,
+    siteW,
+    siteD,
+    themeTick,
+  ]);
+
   const selected = blocks.find((b) => b.id === selectedId) ?? null;
 
   return (
-    <div className="relative">
+    <div className="relative flex h-full min-h-[460px] flex-col lg:min-h-[540px]">
       <div
         ref={hostRef}
-        className="h-[440px] w-full overflow-hidden rounded-lg border border-line bg-surface-2"
+        className="min-h-[460px] w-full flex-1 overflow-hidden rounded-lg border border-line bg-surface-2 lg:min-h-[540px]"
       >
         {unsupported ? (
           <img
             src={fallbackSrc}
             alt="体块轴测图"
-            className="h-full w-full object-contain bg-white"
+            className="h-full w-full bg-white object-contain"
           />
         ) : null}
       </div>
@@ -546,6 +1320,27 @@ export function MassingViewer({
             </button>
           </div>
 
+          {dragHint ? (
+            <div className="pointer-events-none absolute left-2 top-2 rounded-lg border border-accent/40 bg-surface/95 px-2.5 py-1 text-[11px] font-medium text-ink shadow-card backdrop-blur">
+              {dragHint}
+            </div>
+          ) : editable && selected ? (
+            <div className="pointer-events-none absolute left-2 top-2 rounded-lg border border-line bg-surface/90 px-2.5 py-1 text-[10.5px] text-muted shadow-card backdrop-blur">
+              {editMode === 'vertex'
+                ? '拖动青球改轮廓顶点 · 点浅蓝圆盘在边中点加点'
+                : '蓝箭推拉层数（按住 Shift 调层高）· 橙盘平移 · 绿球调宽深'}
+            </div>
+          ) : null}
+
+          {sunEnabled ? (
+            <div className="pointer-events-none absolute bottom-2 right-2 rounded-lg border border-line bg-surface/90 px-2.5 py-1 text-[10.5px] text-muted shadow-card backdrop-blur">
+              <span className="font-medium text-ink">{SOLAR_TERMS[solarTerm].label}</span>{' '}
+              <span className="num">{formatSolarHour(solarHour)}</span> · 高度角{' '}
+              <span className="num">{sunState.elevationDeg}°</span> · 方位角{' '}
+              <span className="num">{sunState.azimuthDeg}°</span>
+            </div>
+          ) : null}
+
           {selected ? (
             <div className="pointer-events-none absolute bottom-2 left-2 rounded-lg border border-line bg-surface/92 px-2.5 py-1.5 shadow-card backdrop-blur">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
@@ -558,7 +1353,7 @@ export function MassingViewer({
               </div>
               <div className="num mt-0.5 text-[10.5px] text-muted">
                 占地 {Math.round(footprintOf(selected, 0).area)} ㎡（框 {selected.mW}×{selected.mD} m）·{' '}
-                {selected.layers} 层 · 总高 {blockHeight(selected).toFixed(1)} m · 体积{' '}
+                {selected.layers} 层 · 总高 {blockTotalHeight(selected).toFixed(1)} m · 体积{' '}
                 {blockVolume(selected).toLocaleString('en-US', {
                   maximumFractionDigits: 0,
                 })}{' '}
@@ -566,12 +1361,12 @@ export function MassingViewer({
               </div>
               <div className="num mt-0.5 text-[10.5px] text-faint">
                 基点 ({selected.ox}, {selected.oy}) m · 顶{' '}
-                {selected.baseElev + blockHeight(selected)} m
+                {(selected.baseElev + blockTotalHeight(selected)).toFixed(1)} m
               </div>
             </div>
           ) : (
             <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-surface/85 px-2 py-1 text-[10.5px] text-faint backdrop-blur">
-              点体块查看；拖动旋转，滚轮缩放
+              {editable ? '点选体块后可直接在 3D 中推拉、平移或调宽深' : '点体块查看；拖动旋转，滚轮缩放'}
             </div>
           )}
         </>

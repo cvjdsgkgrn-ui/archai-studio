@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   MIN_M,
   clamp,
+  distributeRects,
   nearestEdge,
   rectToZone,
+  rectsIntersect,
   snapEdge,
   snapSpan,
   unionRect,
@@ -61,5 +63,38 @@ describe('zone geometry', () => {
     ]);
     expect(union).toEqual({ x: 2, y: 1, w: 13, h: 8 });
     expect(unionRect([])).toBeNull();
+  });
+
+  it('rectsIntersect 准确判断框选矩形与分区是否相交', () => {
+    const marquee = { x: 5, y: 5, w: 10, h: 10 };
+    expect(rectsIntersect(marquee, { x: 10, y: 10, w: 8, h: 8 })).toBe(true);
+    expect(rectsIntersect(marquee, { x: 15, y: 5, w: 5, h: 5 })).toBe(false);
+    expect(rectsIntersect(marquee, { x: 0, y: 0, w: 4, h: 4 })).toBe(false);
+  });
+
+  it('distributeRects 锁定首尾并沿水平/垂直轴均匀分配间距', () => {
+    const h = distributeRects(
+      [
+        { id: 'c', rect: { x: 20, y: 0, w: 4, h: 4 } },
+        { id: 'a', rect: { x: 0, y: 0, w: 4, h: 4 } },
+        { id: 'b', rect: { x: 5, y: 0, w: 4, h: 4 } },
+      ],
+      'horizontal',
+    );
+    expect(h.a!.x).toBe(0);
+    expect(h.b!.x).toBe(10);
+    expect(h.c!.x).toBe(20);
+
+    const v = distributeRects(
+      [
+        { id: 'a', rect: { x: 0, y: 0, w: 4, h: 2 } },
+        { id: 'b', rect: { x: 0, y: 3, w: 4, h: 4 } },
+        { id: 'c', rect: { x: 0, y: 12, w: 4, h: 2 } },
+      ],
+      'vertical',
+    );
+    expect(v.a!.y).toBe(0);
+    expect(v.b!.y).toBe(5);
+    expect(v.c!.y).toBe(12);
   });
 });

@@ -26,6 +26,9 @@ vi.mock('./stages/ChainStage.js', () => ({ ChainStage: () => <div>stage-chain</d
 vi.mock('./stages/AssetsStage.js', () => ({ AssetsStage: () => <div>stage-assets</div> }));
 vi.mock('./stages/DeepenStage.js', () => ({ DeepenStage: () => <div>stage-deepen</div> }));
 vi.mock('./stages/SiteStage.js', () => ({ SiteStage: () => <div>stage-site</div> }));
+vi.mock('../components/StaleSyncButton.js', () => ({
+  StaleSyncButton: ({ stage }: { stage: string }) => <button type="button">sync-{stage}</button>,
+}));
 
 function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'name'>): Project {
   return {
@@ -99,5 +102,32 @@ describe('ProjectView 的阶段选择', () => {
     const siteNav = screen.getByRole('navigation', { name: '阶段导航' });
     expect(within(siteNav).queryByRole('link', { name: /上一阶段/ })).not.toBeInTheDocument();
     expect(within(siteNav).getByRole('link', { name: '下一阶段 · 任务书 →' })).toBeInTheDocument();
+  });
+
+  it('工作台界面与 Agent 解耦，不内嵌 Agent 快捷推演条或协助按钮', () => {
+    render(<ProjectView projectId={1} stage="massing" />);
+
+    expect(screen.queryByRole('button', { name: /让 Agent 协助/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('本阶段 Agent 快捷推演')).not.toBeInTheDocument();
+  });
+
+  it('当前阶段存在上游过期变更时展示待同步提醒条与上游阶段跳转链接', () => {
+    mocks.useOverview.mockReturnValue({
+      data: {
+        project_id: 1,
+        stages: { site: 'done', massing: 'needs-human' },
+        stale: {
+          massing: { reasons: ['场地红线已更新'], upstream: ['site'] },
+        },
+      },
+      isPending: false,
+      error: null,
+    });
+    render(<ProjectView projectId={1} stage="massing" />);
+
+    expect(screen.getByText('上游数据已更新，当前阶段产物待同步')).toBeInTheDocument();
+    expect(screen.getByText(/场地红线已更新/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '查看 1. 场地' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'sync-massing' })).toBeInTheDocument();
   });
 });

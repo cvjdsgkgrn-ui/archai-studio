@@ -149,6 +149,7 @@ export function useImportSiteDxf(projectId: number | null) {
     onSuccess: () => {
       if (!projectId) return;
       void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.overview(projectId) });
       void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
       void qc.invalidateQueries({ queryKey: qk.project(projectId) });
       void qc.invalidateQueries({ queryKey: ['projects'] });
@@ -167,6 +168,7 @@ export function useImportSiteSvg(projectId: number | null) {
     onSuccess: () => {
       if (!projectId) return;
       void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.overview(projectId) });
       void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
       void qc.invalidateQueries({ queryKey: qk.project(projectId) });
       void qc.invalidateQueries({ queryKey: ['projects'] });
@@ -195,6 +197,7 @@ export function useImportSitePdf(projectId: number | null) {
     onSuccess: () => {
       if (!projectId) return;
       void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.overview(projectId) });
       void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
       void qc.invalidateQueries({ queryKey: qk.project(projectId) });
       void qc.invalidateQueries({ queryKey: ['projects'] });
@@ -352,6 +355,7 @@ export function useUpdateSite(projectId: number | null) {
     onSuccess: (_data) => {
       if (!projectId) return;
       void qc.invalidateQueries({ queryKey: qk.site(projectId) });
+      void qc.invalidateQueries({ queryKey: qk.overview(projectId) });
       void qc.invalidateQueries({ queryKey: qk.project(projectId) });
       void qc.invalidateQueries({ queryKey: ['projects'] });
       void qc.invalidateQueries({ queryKey: qk.chain(projectId) });
@@ -406,7 +410,10 @@ export function useDeleteZoning(projectId: number | null) {
   return useMutation({
     mutationFn: (id: number) => api.del<{ ok: boolean; deleted: number }>(`/zonings/${id}`),
     onSuccess: () => {
-      if (projectId) void qc.invalidateQueries({ queryKey: qk.zonings(projectId) });
+      if (projectId) {
+        void qc.invalidateQueries({ queryKey: qk.zonings(projectId) });
+        void qc.invalidateQueries({ queryKey: qk.overview(projectId) });
+      }
     },
   });
 }
@@ -456,7 +463,10 @@ export function useDeleteMassing(projectId: number | null) {
   return useMutation({
     mutationFn: (id: number) => api.del<{ ok: boolean }>(`/massings/${id}`),
     onSuccess: () => {
-      if (projectId) void qc.invalidateQueries({ queryKey: qk.massings(projectId) });
+      if (projectId) {
+        void qc.invalidateQueries({ queryKey: qk.massings(projectId) });
+        void qc.invalidateQueries({ queryKey: qk.overview(projectId) });
+      }
     },
   });
 }

@@ -238,7 +238,7 @@ export function MemoDrawer({ projectId }: { projectId?: number | null }) {
           type="button"
           onClick={() => setOpen(true)}
           title="打开备忘录（⌘/Ctrl + ↵）"
-          className="fixed bottom-5 right-5 z-30 inline-flex h-10 items-center gap-2 rounded-full border border-line-strong bg-surface px-3.5 text-[11.5px] font-semibold text-ink shadow-float transition-colors hover:bg-surface-2"
+          className="fixed bottom-4 right-4 z-30 inline-flex h-10 items-center gap-2 rounded-full border border-line-strong bg-surface px-3.5 text-[11.5px] font-semibold text-ink shadow-float transition-colors hover:bg-surface-2 sm:bottom-5 sm:right-5"
         >
           <span className="text-[15px] leading-none">+</span>
           备忘录

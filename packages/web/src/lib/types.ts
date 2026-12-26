@@ -46,6 +46,11 @@ export interface Project {
   image_count?: number;
 }
 
+export interface StageStaleInfo {
+  reasons: string[];
+  upstream: string[];
+}
+
 export interface ProjectOverview {
   project: Project;
   counts: Record<string, number>;
@@ -56,6 +61,7 @@ export interface ProjectOverview {
     style: StyleRecord | null;
   };
   stages: Record<string, StageStatus>;
+  stale?: Record<string, StageStaleInfo>;
 }
 
 export interface Zone {
@@ -100,6 +106,13 @@ export interface Zoning {
   created_at: string;
 }
 
+export type RoofType = 'flat' | 'shed' | 'gable' | 'hip';
+
+export interface MassingRoof {
+  type: RoofType;
+  height: number;
+}
+
 export interface MassingBlock {
   id: string;
   label: string;
@@ -118,6 +131,8 @@ export interface MassingBlock {
   levelId?: string;
   levelName?: string;
   polygon?: { x: number; y: number }[];
+  rotDeg?: number;
+  roof?: MassingRoof;
 }
 
 export interface Massing {
@@ -311,7 +326,7 @@ export interface AgentStep {
   blocked?: boolean;
 }
 
-export interface AgentResult {
+interface AgentResult {
   reply: string;
   steps: AgentStep[];
   rounds: number;

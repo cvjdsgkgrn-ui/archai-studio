@@ -1,0 +1,96 @@
+import '@testing-library/jest-dom/vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toggleAgentDrawer } from '../lib/agent-stage-prompts.js';
+import { AgentDrawer } from './AgentDrawer.js';
+
+const mocks = vi.hoisted(() => ({
+  useAgentTools: vi.fn(),
+  useAgentSessions: vi.fn(),
+  useAgentSession: vi.fn(),
+  useCreateAgentSession: vi.fn(),
+  useAppendChain: vi.fn(),
+  useUploadAttachment: vi.fn(),
+  useProjects: vi.fn(),
+  streamAgent: vi.fn(),
+}));
+
+vi.mock('../lib/queries.js', () => ({
+  useAgentTools: mocks.useAgentTools,
+  useAgentSessions: mocks.useAgentSessions,
+  useAgentSession: mocks.useAgentSession,
+  useCreateAgentSession: mocks.useCreateAgentSession,
+  useAppendChain: mocks.useAppendChain,
+  useUploadAttachment: mocks.useUploadAttachment,
+  useProjects: mocks.useProjects,
+}));
+
+vi.mock('../lib/api.js', () => ({
+  streamAgent: mocks.streamAgent,
+}));
+
+function renderDrawer(projectId: number | null = 1, stage?: string) {
+  const qc = new QueryClient();
+  return render(
+    <QueryClientProvider client={qc}>
+      <AgentDrawer projectId={projectId} stage={stage} />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.useAgentTools.mockReturnValue({
+    data: { ai: { ready: false, provider: 'mock', model: '', hint: '离线' }, tools: [] },
+  });
+  mocks.useProjects.mockReturnValue({ data: [] });
+  mocks.useAgentSessions.mockReturnValue({ data: [] });
+  mocks.useAgentSession.mockReturnValue({ data: null });
+  mocks.useCreateAgentSession.mockReturnValue({
+    mutateAsync: vi.fn().mockResolvedValue({ id: 101 }),
+    isPending: false,
+  });
+  mocks.useAppendChain.mockReturnValue({ mutate: vi.fn(), isPending: false });
+  mocks.useUploadAttachment.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+});
+
+describe('AgentDrawer 独立侧边弹窗', () => {
+  it('默认收起为右下角浮动按钮，点击或按 ⌘J 展开，按 Esc 收起，且不包含全屏跳转按钮', () => {
+    renderDrawer(1, 'site');
+
+    const trigger = screen.getByRole('button', { name: '打开 Agent 弹窗' });
+    expect(trigger).toBeInTheDocument();
+    expect(screen.queryByLabelText('Agent 侧边弹窗')).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    expect(screen.getByLabelText('Agent 侧边弹窗')).toBeInTheDocument();
+    expect(screen.getByText('1. 场地')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /全屏/ })).not.toBeInTheDocument();
+    // 在项目工作台内时自动锁定当前项目，不渲染冗余项目下拉
+    expect(screen.queryByLabelText('工作项目')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByLabelText('Agent 侧边弹窗')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'j', metaKey: true });
+    expect(screen.getByLabelText('Agent 侧边弹窗')).toBeInTheDocument();
+  });
+
+  it('响应 toggleAgentDrawer 原地展开/收起，且不改变当前页面路由', () => {
+    window.location.hash = '#/p/1/cases';
+    renderDrawer(1, 'cases');
+
+    act(() => {
+      toggleAgentDrawer();
+    });
+    expect(screen.getByLabelText('Agent 侧边弹窗')).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/p/1/cases');
+
+    act(() => {
+      toggleAgentDrawer();
+    });
+    expect(screen.queryByLabelText('Agent 侧边弹窗')).not.toBeInTheDocument();
+    expect(window.location.hash).toBe('#/p/1/cases');
+  });
+});

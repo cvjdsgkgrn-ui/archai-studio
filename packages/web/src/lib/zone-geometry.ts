@@ -114,3 +114,57 @@ export function unionRect(rects: RectM[]): RectM | null {
   }
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
+
+/** 两个米制矩形是否相交（用于画布框选命中判定）。 */
+export function rectsIntersect(a: RectM, b: RectM): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+/**
+ * 水平或垂直等间距分布：至少 3 块才重排。
+ * 锁定沿目标轴首尾两块不动，将总空白均匀分配到中间各块之间。
+ */
+export function distributeRects(
+  items: { id: string; rect: RectM }[],
+  axis: 'horizontal' | 'vertical',
+): Record<string, RectM> {
+  if (items.length < 3) {
+    return Object.fromEntries(items.map((it) => [it.id, it.rect]));
+  }
+  const sorted = [...items].sort((a, b) =>
+    axis === 'horizontal' ? a.rect.x - b.rect.x : a.rect.y - b.rect.y,
+  );
+  const first = sorted[0]!;
+  const last = sorted[sorted.length - 1]!;
+  const middle = sorted.slice(1, -1);
+
+  if (axis === 'horizontal') {
+    const span = last.rect.x - (first.rect.x + first.rect.w);
+    const middleTotal = middle.reduce((sum, it) => sum + it.rect.w, 0);
+    const gap = (span - middleTotal) / (sorted.length - 1);
+    const result: Record<string, RectM> = {
+      [first.id]: first.rect,
+      [last.id]: last.rect,
+    };
+    let cursor = first.rect.x + first.rect.w + gap;
+    for (const it of middle) {
+      result[it.id] = { ...it.rect, x: round2(cursor) };
+      cursor += it.rect.w + gap;
+    }
+    return result;
+  }
+
+  const span = last.rect.y - (first.rect.y + first.rect.h);
+  const middleTotal = middle.reduce((sum, it) => sum + it.rect.h, 0);
+  const gap = (span - middleTotal) / (sorted.length - 1);
+  const result: Record<string, RectM> = {
+    [first.id]: first.rect,
+    [last.id]: last.rect,
+  };
+  let cursor = first.rect.y + first.rect.h + gap;
+  for (const it of middle) {
+    result[it.id] = { ...it.rect, y: round2(cursor) };
+    cursor += it.rect.h + gap;
+  }
+  return result;
+}

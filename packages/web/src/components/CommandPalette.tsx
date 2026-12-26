@@ -2,6 +2,7 @@
 import { STAGES } from '@archai/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { toggleAgentDrawer } from '../lib/agent-stage-prompts.js';
 import { api } from '../lib/api.js';
 import { useProjects, useSettings } from '../lib/queries.js';
 import { lastStage, navigate, type Route } from '../lib/router.js';
@@ -47,13 +48,6 @@ export function CommandPalette({ route }: { route: Route }) {
           run: () => navigate({ name: 'project', projectId: route.projectId, stage: s.key }),
         });
       }
-      out.push({
-        id: 'project-agent',
-        group: '当前项目阶段',
-        label: '在 Agent 工作台打开此项目',
-        hint: '完整对话与工具轨迹',
-        run: () => navigate({ name: 'agent', projectId: route.projectId }),
-      });
     }
 
     out.push(
@@ -65,11 +59,11 @@ export function CommandPalette({ route }: { route: Route }) {
         run: () => navigate({ name: 'projects' }),
       },
       {
-        id: 'nav-agent',
+        id: 'toggle-agent-popup',
         group: '快捷导航与操作',
-        label: '打开 Agent 工作台',
-        hint: 'Tool-Use Agent',
-        run: () => navigate({ name: 'agent', projectId: route.name === 'project' ? route.projectId : null }),
+        label: '打开 / 收起 Agent 弹窗',
+        hint: '⌘J',
+        run: () => toggleAgentDrawer(),
       },
       {
         id: 'nav-settings-ai',

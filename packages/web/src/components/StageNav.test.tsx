@@ -106,4 +106,62 @@ describe('StageNav', () => {
 
     expect(screen.getByText(/全部阶段已完成/)).toBeInTheDocument();
   });
+
+  it('传入 stale 过期信息时展示待同步提示语与底部待同步计数', () => {
+    const done: Record<string, StageStatus> = {
+      ...allDone(),
+      zoning: 'needs-human',
+      massing: 'needs-human',
+    };
+    render(
+      <StageNav
+        projectId={PROJECT_ID}
+        projectName={PROJECT_NAME}
+        current="zoning"
+        done={done}
+        stale={{
+          zoning: { reasons: ['场地红线已更新'], upstream: ['site'] },
+          massing: { reasons: ['场地红线已更新', '任务书已更新'], upstream: ['site', 'brief'] },
+        }}
+      />,
+    );
+
+    expect(screen.getByTitle('待同步：场地红线已更新')).toBeInTheDocument();
+    expect(screen.getByTitle('待同步：场地红线已更新、任务书已更新')).toBeInTheDocument();
+    expect(screen.getByText('有 2 个阶段待同步')).toBeInTheDocument();
+  });
+
+  it('按设计主干/方案辅助/全局脉络三层分组，展示辅助计数并优先推荐主干下一步', () => {
+    const done: Record<string, StageStatus> = {
+      ...allDone(),
+      cases: 'pending',
+      zoning: 'pending',
+    };
+    render(
+      <StageNav
+        projectId={PROJECT_ID}
+        projectName={PROJECT_NAME}
+        current="site"
+        done={done}
+        counts={{ cases: 3, debates: 2, styles: 1, assets: 4, chain: 12 }}
+      />,
+    );
+
+    expect(screen.getByText('设计主干')).toBeInTheDocument();
+    expect(screen.getByText('方案辅助')).toBeInTheDocument();
+    expect(screen.getByText('全局脉络')).toBeInTheDocument();
+    expect(screen.queryByText('其他阶段')).not.toBeInTheDocument();
+
+    // 头部显示主干完成度（5 项里 zoning pending → 4/5）
+    expect(screen.getByText(/主干 4\/5/)).toBeInTheDocument();
+
+    // 辅助与思维链条目展示实时计数徽标（精确断言挂在对应阶段链接内）
+    const chainLink = screen.getByRole('link', { name: /思维链/ });
+    const assetsLink = screen.getByRole('link', { name: /素材/ });
+    expect(within(chainLink).getByText('12')).toBeInTheDocument();
+    expect(within(assetsLink).getByText('4')).toBeInTheDocument();
+
+    // cases(3) 与 zoning(5) 均未完成时，下一步应优先引导主干的「5. 分区」
+    expect(screen.getByText(/下一步 · 5\. 分区/)).toBeInTheDocument();
+  });
 });

@@ -15,6 +15,7 @@ import {
   MIN_M,
   clamp,
   rectToZone as toZone,
+  rectsIntersect,
   snapEdge,
   snapSpan,
   unionRect,
@@ -23,6 +24,9 @@ import {
 import type { RectM } from '../lib/zone-geometry.js';
 
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
+
+/** 框选激活的屏幕像素阈值（与 3D 视口保持一致，避免不同基地尺度下手感漂移）。 */
+const MARQUEE_THRESHOLD_PX = 5;
 
 /** 平面配色：按类型区分，跟主题同一套冷调，不再沿用后端导出色。 */
 const KIND_STYLE: Record<string, { fill: string; line: string }> = {
@@ -74,6 +78,10 @@ export interface ZoneCanvasProps {
   onEditStart?: () => void;
   snap?: boolean;
   readOnly?: boolean;
+  /** 编辑态撑满父级高度，保证左右卡片上下边对齐。 */
+  fillHeight?: boolean;
+  /** 嵌在统一视口容器内时隐藏外框，避免双层嵌套边框。 */
+  frameless?: boolean;
   /** 场地边界折线（米制、Y 向上）；≥3 个点时以虚线叠加在平面上，不参与交互。 */
   siteBoundary?: { x: number; y: number }[];
   /** 场地内洞：每个洞是一圈点（米制、Y 向上）；≥3 个点的洞以细虚线叠加，不参与交互。 */
@@ -93,11 +101,21 @@ export function ZoneCanvas({
   onEditStart,
   snap = true,
   readOnly = false,
+  fillHeight = false,
+  frameless = false,
   siteBoundary = undefined,
   siteHoles = undefined,
 }: ZoneCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const marqueeRef = useRef<{
+    start: { x: number; y: number };
+    current: { x: number; y: number };
+    startClient: { x: number; y: number };
+    active: boolean;
+    additive: boolean;
+  } | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<RectM | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
 
   const vbH = (100 * siteD) / siteW;
@@ -244,7 +262,47 @@ export function ZoneCanvas({
     }
   }
 
+  function startMarquee(e: ReactPointerEvent<SVGElement>) {
+    if (readOnly) {
+      emitSelection([]);
+      return;
+    }
+    if (e.button !== 0) return;
+    const p = toMeters(e);
+    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    marqueeRef.current = {
+      start: p,
+      current: p,
+      startClient: { x: e.clientX, y: e.clientY },
+      active: false,
+      additive,
+    };
+    setMarqueeBox(null);
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+  }
+
   function handleMove(e: ReactPointerEvent<SVGSVGElement>) {
+    const m = marqueeRef.current;
+    if (m) {
+      const p = toMeters(e);
+      m.current = p;
+      if (!m.active) {
+        const distPx = Math.hypot(e.clientX - m.startClient.x, e.clientY - m.startClient.y);
+        if (distPx <= MARQUEE_THRESHOLD_PX) return;
+        m.active = true;
+      }
+      const x = Math.min(m.start.x, p.x);
+      const y = Math.min(m.start.y, p.y);
+      const w = Math.abs(p.x - m.start.x);
+      const h = Math.abs(p.y - m.start.y);
+      setMarqueeBox({ x, y, w, h });
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag) return;
     const p = toMeters(e);
@@ -285,6 +343,35 @@ export function ZoneCanvas({
   }
 
   function endDrag(e: ReactPointerEvent<SVGSVGElement>) {
+    const m = marqueeRef.current;
+    if (m) {
+      marqueeRef.current = null;
+      setMarqueeBox(null);
+      if (m.active) {
+        const x = Math.min(m.start.x, m.current.x);
+        const y = Math.min(m.start.y, m.current.y);
+        const w = Math.abs(m.current.x - m.start.x);
+        const h = Math.abs(m.current.y - m.start.y);
+        const box: RectM = { x, y, w, h };
+        const hitIds = zones.filter((z) => rectsIntersect(box, zoneRect(z))).map((z) => z.id);
+        if (m.additive) {
+          const merged = Array.from(new Set([...activeIds, ...hitIds]));
+          emitSelection(merged);
+        } else {
+          emitSelection(hitIds);
+        }
+      } else if (!m.additive) {
+        emitSelection([]);
+      }
+      try {
+        if (svgRef.current?.hasPointerCapture(e.pointerId))
+          svgRef.current.releasePointerCapture(e.pointerId);
+      } catch {
+        /* 忽略 */
+      }
+      return;
+    }
+
     if (!dragRef.current) return;
     dragRef.current = null;
     try {
@@ -458,9 +545,21 @@ export function ZoneCanvas({
   const selArea = Math.round(selBoxes.reduce((sum, s) => sum + s.zone.area, 0) * 10) / 10;
 
   return (
-    <div className="min-w-0 overflow-x-auto">
+    <div
+      className={
+        fillHeight
+          ? `flex h-full min-h-[440px] min-w-0 flex-col justify-center overflow-x-auto bg-surface ${
+              frameless ? '' : 'rounded-lg border border-line'
+            }`
+          : 'min-w-0 overflow-x-auto'
+      }
+    >
       <div
-        className="min-w-[560px] overflow-hidden rounded-lg border border-line bg-surface"
+        className={
+          fillHeight
+            ? 'min-w-[560px] overflow-hidden bg-surface'
+            : 'min-w-[560px] overflow-hidden rounded-lg border border-line bg-surface'
+        }
         style={{ aspectRatio: `${siteW} / ${siteD}` }}
       >
         <svg
@@ -476,7 +575,7 @@ export function ZoneCanvas({
           onPointerCancel={endDrag}
           onKeyDown={handleKey}
           onPointerDown={(e) => {
-            if (e.target === e.currentTarget) emitSelection([]);
+            if (e.target === e.currentTarget) startMarquee(e);
           }}
         >
           <defs>
@@ -499,7 +598,7 @@ export function ZoneCanvas({
             width={100}
             height={vbH}
             fill="var(--color-canvas)"
-            onPointerDown={() => emitSelection([])}
+            onPointerDown={startMarquee}
           />
 
           <g pointerEvents="none" opacity={0.5}>
@@ -744,6 +843,21 @@ export function ZoneCanvas({
               N ↑
             </text>
           </g>
+
+          {marqueeBox ? (
+            <rect
+              x={(marqueeBox.x / siteW) * 100}
+              y={(marqueeBox.y / siteD) * vbH}
+              width={(marqueeBox.w / siteW) * 100}
+              height={(marqueeBox.h / siteD) * vbH}
+              fill="var(--color-accent)"
+              fillOpacity={0.12}
+              stroke="var(--color-accent)"
+              strokeWidth={0.28}
+              strokeDasharray="1.4 0.8"
+              pointerEvents="none"
+            />
+          ) : null}
 
           {zones.length === 0 ? (
             <text x={50} y={vbH / 2} textAnchor="middle" fontSize={2.2} fill="var(--color-faint)">

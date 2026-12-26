@@ -6,10 +6,17 @@ const SHORTCUTS = [
   { keys: '⌘ / Ctrl + K', desc: '打开全局搜索与命令面板（快速切项目/阶段/操作）' },
   { keys: '⌘ / Ctrl + J', desc: '在项目任意阶段打开/收起右侧 Agent 快捷助手' },
   { keys: '⌘ / Ctrl + Enter', desc: '在 Agent 对话框或备忘录中立即发送' },
-  { keys: '⌘ / Ctrl + Z', desc: '第 1 阶段场地画布中撤销上一步边界编辑' },
-  { keys: 'Delete / Backspace', desc: '场地画布选中顶点后删除该顶点' },
+  { keys: '⌘ / Ctrl + Z', desc: '场地、分区或 3D 体块工作台撤销上一步编辑' },
+  { keys: '⇧ + ⌘ / Ctrl + Z', desc: '分区或 3D 体块工作台重做编辑' },
+  { keys: '⌘ / Ctrl + S', desc: '分区或 3D 体块工作台保存未保存草稿' },
+  { keys: '方向键 / Shift+方向键', desc: '2D 分区或 3D 体块微调位置（0.5 m / 2 m）' },
+  { keys: '[ / ]（Shift 15°）', desc: '3D 体块工作台微调选中体块旋转角（±5° / ±15°）' },
+  { keys: '⌘ / Ctrl + D', desc: '3D 体块工作台快速复制选中体块' },
+  { keys: '1 / 2 / 3', desc: '3D 视口快速切换轴测 / 顶视 / 南立面' },
+  { keys: 'T / V', desc: '3D 体块工作台切换「形体变换」与「顶点塑形」' },
+  { keys: 'Delete / Backspace', desc: '删除选中的场地顶点、2D 分区或 3D 体块' },
   { keys: '?', desc: '打开或关闭本快捷键指南' },
-  { keys: 'Escape', desc: '关闭当前弹窗、菜单或命令面板' },
+  { keys: 'Escape', desc: '取消当前选中或关闭弹窗、菜单、命令面板' },
 ];
 
 export function ShortcutsDialog() {

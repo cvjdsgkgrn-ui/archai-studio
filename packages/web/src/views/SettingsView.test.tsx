@@ -128,5 +128,13 @@ describe('SettingsView', () => {
       expect(screen.getByText('整库已安全还原')).toBeInTheDocument();
       expect(screen.getByText(/pre-restore\.sqlite/)).toBeInTheDocument();
     });
+
+    // 切离到其他分类再切回，还原结果仍保留不丢失
+    const sideNav = screen.getByRole('navigation', { name: '设置分类' });
+    fireEvent.click(within(sideNav).getByRole('button', { name: /AI 与模型/ }));
+    expect(screen.queryByText('整库已安全还原')).not.toBeInTheDocument();
+    fireEvent.click(within(sideNav).getByRole('button', { name: /数据与备份/ }));
+    expect(screen.getByText('整库已安全还原')).toBeInTheDocument();
+    expect(screen.getByText(/pre-restore\.sqlite/)).toBeInTheDocument();
   });
 });

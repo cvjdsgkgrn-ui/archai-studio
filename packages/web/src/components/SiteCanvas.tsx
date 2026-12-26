@@ -136,6 +136,7 @@ export function SiteCanvas({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [view, setView] = useState<View>({ x: 24, y: 24, scale: 8 });
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const viewRef = useRef(view);
   const dragRef = useRef<Drag>(null);
   const fittedRef = useRef(false);
@@ -455,17 +456,58 @@ export function SiteCanvas({
             <g key={layer.id}>
               {isRasterLayer(layer) ? (
                 <g transform={`translate(${tx} ${ty}) rotate(${-rotation}) scale(${scale} ${-scale})`}>
-                  <image
-                    href={layer.url}
-                    x={0}
-                    y={0}
-                    width={layer.width}
-                    height={layer.height}
-                    opacity={layer.opacity}
-                    preserveAspectRatio="none"
-                    pointerEvents={calibrating ? 'all' : 'none'}
-                    onPointerDown={handleLayerDown(layer)}
-                  />
+                  {failedImages[layer.url] ? (
+                    <>
+                      <rect
+                        x={0}
+                        y={0}
+                        width={layer.width}
+                        height={layer.height}
+                        fill="rgba(180, 120, 40, 0.08)"
+                        stroke="var(--color-warning)"
+                        strokeWidth={1.5}
+                        vectorEffect="non-scaling-stroke"
+                        strokeDasharray="6 4"
+                        pointerEvents="none"
+                      />
+                      <text
+                        x={layer.width / 2}
+                        y={layer.height / 2}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fontSize={Math.max(14, Math.min(layer.width, layer.height) * 0.035)}
+                        fill="var(--color-warning)"
+                        pointerEvents="none"
+                      >
+                        底图文件无法加载：{layer.name || '未命名底图'}
+                      </text>
+                    </>
+                  ) : (
+                    <image
+                      href={layer.url}
+                      x={0}
+                      y={0}
+                      width={layer.width}
+                      height={layer.height}
+                      opacity={layer.opacity}
+                      preserveAspectRatio="none"
+                      pointerEvents={calibrating ? 'all' : 'none'}
+                      onPointerDown={handleLayerDown(layer)}
+                      onLoad={() =>
+                        setFailedImages((prev) => {
+                          if (!prev[layer.url]) return prev;
+                          const next = { ...prev };
+                          delete next[layer.url];
+                          return next;
+                        })
+                      }
+                      onError={() =>
+                        setFailedImages((prev) =>
+                          prev[layer.url] ? prev : { ...prev, [layer.url]: true },
+                        )
+                      }
+                    />
+                  )}
                   {active ? (
                     <rect
                       x={0}
