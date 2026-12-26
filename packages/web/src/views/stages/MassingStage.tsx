@@ -18,6 +18,7 @@ import {
   useProject,
   useSite,
   useUpdateMassing,
+  useUpdateProject,
   useUploadAttachment,
   useZonings,
 } from '../../lib/queries.js';
@@ -58,13 +59,26 @@ import {
 } from '../../lib/massing-morphology.js';
 import type { ClipAxis, RenderStyle, SolarTerm } from '../../lib/massing-env.js';
 import { fileUrl } from '../../lib/api.js';
+import { triggerBlobDownload } from '../../lib/floor-plan-export.js';
 import { navigate } from '../../lib/router.js';
+import {
+  buildArchitecturalRenderPrompt,
+  buildInitialSiteEnvironment,
+  createSiteEnvItem,
+  generateSiteEnvironmentPreset,
+  RENDER_ATMOSPHERE_META,
+  type RenderAtmosphere,
+  type SiteEnvItemKind,
+  type SiteEnvPresetId,
+  type SiteEnvironmentSpec,
+} from '../../lib/site-environment.js';
 import type { MassingEditMode, MassingViewerHandle } from '../../components/MassingViewer.js';
 import type { Massing, MassingBlock, MassingFormMeta } from '../../lib/types.js';
 import { MassingBlockTable, adjustmentText, blockOutsideSite } from './MassingBlockTable.js';
 import { MassingEditToolbar } from './massing/MassingEditToolbar.js';
 import { MassingEnvBar } from './massing/MassingEnvBar.js';
 import { MassingInspectorPane, type MassingInspectorTab } from './massing/MassingInspectorPane.js';
+import { MassingSiteEnvBar } from './massing/MassingSiteEnvBar.js';
 
 // three.js 只进体块阶段，首屏不背这份体积。
 const MassingViewer = lazy(() =>
@@ -95,8 +109,15 @@ function MassingWorkbenchCard({
 }) {
   const { notify } = useWorkspaceUi();
   const update = useUpdateMassing(projectId);
+  const updateProject = useUpdateProject();
   const uploadAttachment = useUploadAttachment(projectId);
   const [snapNote, setSnapNote] = useState<string | null>(null);
+  const [siteEnv, setSiteEnv] = useState<SiteEnvironmentSpec>(() =>
+    buildInitialSiteEnvironment(project),
+  );
+  const [siteEnvDirty, setSiteEnvDirty] = useState(false);
+  const [renderingPng, setRenderingPng] = useState(false);
+  const [renderNote, setRenderNote] = useState<string | null>(null);
   const siteW = Number(massing.rules.site?.width) || 80;
   const siteD = Number(massing.rules.site?.depth) || 60;
   const siteArea = Number(massing.rules.site?.area) || siteW * siteD;
@@ -454,6 +475,108 @@ function MassingWorkbenchCard({
     setPendingRemoteRevision(null);
   };
 
+  useEffect(() => {
+    if (siteEnvDirty) return;
+    setSiteEnv(buildInitialSiteEnvironment(project));
+  }, [project?.site_data, siteEnvDirty]);
+
+  const handleToggleSiteEnv = () => {
+    setSiteEnvDirty(true);
+    setSiteEnv((prev) => {
+      if (!prev.enabled && prev.items.length === 0) {
+        const next = generateSiteEnvironmentPreset(siteW, siteD, draftBlocks, 'park');
+        setSunEnabled(true);
+        setSolarHour(RENDER_ATMOSPHERE_META[next.atmosphere].suggestedHour);
+        return next;
+      }
+      return { ...prev, enabled: !prev.enabled };
+    });
+  };
+
+  const handleApplySiteEnvPreset = (presetId: SiteEnvPresetId) => {
+    const next = generateSiteEnvironmentPreset(siteW, siteD, draftBlocks, presetId);
+    setSiteEnv(next);
+    setSiteEnvDirty(true);
+    setSunEnabled(true);
+    setSolarHour(RENDER_ATMOSPHERE_META[next.atmosphere].suggestedHour);
+    notify({ tone: 'ok', title: `已生成场地环境模型（${next.items.length} 项）` });
+  };
+
+  const handleAddSiteEnvItem = (kind: SiteEnvItemKind) => {
+    setSiteEnvDirty(true);
+    setSiteEnv((prev) => ({
+      ...prev,
+      enabled: true,
+      items: [...prev.items, createSiteEnvItem(kind, siteW, siteD, draftBlocks, prev.items.length)],
+    }));
+  };
+
+  const handleClearSiteEnv = () => {
+    setSiteEnvDirty(true);
+    setSiteEnv((prev) => ({ ...prev, items: [] }));
+  };
+
+  const handleAtmosphereChange = (atmosphere: RenderAtmosphere) => {
+    setSiteEnvDirty(true);
+    setSiteEnv((prev) => ({ ...prev, atmosphere }));
+    if (atmosphere !== 'default') {
+      setSunEnabled(true);
+      setSolarHour(RENDER_ATMOSPHERE_META[atmosphere].suggestedHour);
+    }
+  };
+
+  const handleSaveSiteEnv = async () => {
+    try {
+      await updateProject.mutateAsync({
+        id: projectId,
+        patch: {
+          site_data: {
+            ...(project?.site_data ?? {}),
+            siteEnvironment: siteEnv,
+          },
+        },
+      });
+      setSiteEnvDirty(false);
+      notify({ tone: 'ok', title: '场地环境模型与渲染氛围已保存' });
+    } catch {
+      notify({ tone: 'warn', title: '保存场地布景失败，请稍后重试' });
+    }
+  };
+
+  const handleRenderPng = async () => {
+    const handle = viewerRef.current;
+    if (!handle) {
+      notify({ tone: 'warn', title: '三维视口尚未就绪，请稍后重试' });
+      return;
+    }
+    setRenderingPng(true);
+    setRenderNote(null);
+    try {
+      const atmLabel = RENDER_ATMOSPHERE_META[siteEnv.atmosphere].label;
+      const caption = `${massing.name} · ${atmLabel} · 场地模型 ${siteEnv.enabled ? `${siteEnv.items.length} 项` : '关'}`;
+      const blob = await handle.captureRenderPng(caption);
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      triggerBlobDownload(blob, `render-${massing.id}-${siteEnv.atmosphere}-${stamp}.png`);
+      setRenderNote('渲染图已下载');
+      notify({ tone: 'ok', title: `已生成并下载建筑渲染图（${atmLabel}）` });
+      setTimeout(() => setRenderNote(null), 2500);
+    } catch {
+      setRenderNote('渲染图导出失败');
+    } finally {
+      setRenderingPng(false);
+    }
+  };
+
+  const handleAskAgentRender = () => {
+    const prompt = buildArchitecturalRenderPrompt(
+      project?.brief?.slice(0, 24) || `项目 #${projectId}`,
+      massing,
+      siteEnv,
+      project?.site_data?.facadeMaterialSpec as Record<string, string> | undefined,
+    );
+    openAgentDrawerWithPrompt(prompt, { autoRun: true });
+  };
+
   const captureSnapshot = async () => {
     const handle = viewerRef.current;
     if (!handle) return;
@@ -674,6 +797,22 @@ function MassingWorkbenchCard({
           onFacadeSpacingChange={setFacadeSpacing}
           onFacadeDepthChange={setFacadeDepth}
         />
+
+        <MassingSiteEnvBar
+          siteEnv={siteEnv}
+          dirty={siteEnvDirty}
+          saving={updateProject.isPending}
+          rendering={renderingPng}
+          renderNote={renderNote}
+          onToggleEnabled={handleToggleSiteEnv}
+          onApplyPreset={handleApplySiteEnvPreset}
+          onAddItem={handleAddSiteEnvItem}
+          onClearItems={handleClearSiteEnv}
+          onAtmosphereChange={handleAtmosphereChange}
+          onSaveSiteEnv={() => void handleSaveSiteEnv()}
+          onRenderPng={() => void handleRenderPng()}
+          onAskAgentRender={handleAskAgentRender}
+        />
       </div>
 
       {pendingRemoteRevision !== null ? (
@@ -740,6 +879,7 @@ function MassingWorkbenchCard({
               facadeStyle={facadeStyle}
               facadeSpacing={facadeSpacing}
               facadeDepth={facadeDepth}
+              siteEnv={siteEnv}
               viewerRef={viewerRef}
               onPreviewBlock={previewSingleBlock}
               onCommitBlock={commitSingleBlock}

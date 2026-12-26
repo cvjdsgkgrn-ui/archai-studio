@@ -31,7 +31,12 @@ vi.mock('../../lib/queries.js', () => ({
       ],
     },
   }),
-  useProject: () => ({ data: { id: 4, name: '昆曲剧场' } }),
+  useProject: () => ({ data: { id: 4, name: '昆曲剧场', brief: '戏曲演出中心', site: '60×40m', site_data: {} } }),
+  useZonings: () => ({ data: [{ id: 1, name: '分区 A', zones: [{ id: 'z1', name: '主厅', area: 600 }] }] }),
+  useMassings: () => ({ data: [{ id: 2, name: '体块 v1', blocks: [], total_floor_area: 1800, rules: {} }] }),
+  useStyles: () => ({ data: [{ id: 3, name: '素雅木构', dims: [{ key: 'warmth', score: 4 }], leading: ['木构'] }] }),
+  useAssets: () => ({ data: [] }),
+  useAttachments: () => ({ data: [] }),
   useAppendChain: () => ({ mutate: appendMutate, isPending: false, error: null }),
   useDeleteChain: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
@@ -54,5 +59,27 @@ describe('ChainStage', () => {
       { kind: 'note', title: '主观众厅置中降噪', body: '' },
       expect.any(Object),
     );
+  });
+
+  it('展示第 10 阶段全链路复盘摘要并支持一键唤起 Agent 生成汇报大纲', async () => {
+    const { subscribeAgentOpen } = await import('../../lib/agent-stage-prompts.js');
+    const spy = vi.fn();
+    const unsub = subscribeAgentOpen(spy);
+    try {
+      render(<ChainStage projectId={4} />);
+
+      expect(screen.getByText('全链路设计复盘与汇报大纲')).toBeInTheDocument();
+      expect(screen.getByText(/10 阶段全链路完备度/)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '✦ 生成方案汇报大纲（Agent）' }));
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('昆曲剧场'),
+        }),
+      );
+    } finally {
+      unsub();
+    }
   });
 });

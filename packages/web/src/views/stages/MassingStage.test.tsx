@@ -53,6 +53,7 @@ const {
   createZoningMutateAsyncMock,
   duplicateMutateMock,
   updateMutateMock,
+  updateProjectMutateAsyncMock,
   deleteMutateMock,
   notifyMock,
 } = vi.hoisted(() => ({
@@ -66,6 +67,7 @@ const {
   createZoningMutateAsyncMock: vi.fn(),
   duplicateMutateMock: vi.fn(),
   updateMutateMock: vi.fn(),
+  updateProjectMutateAsyncMock: vi.fn(),
   deleteMutateMock: vi.fn(),
   notifyMock: vi.fn(),
 }));
@@ -93,6 +95,7 @@ vi.mock('../../lib/queries.js', () => ({
     error: null,
   }),
   useUpdateMassing: () => ({ mutate: updateMutateMock, isPending: false, error: null, data: null }),
+  useUpdateProject: () => ({ mutateAsync: updateProjectMutateAsyncMock, isPending: false }),
   useDeleteMassing: () => ({ mutate: deleteMutateMock, isPending: false, error: null }),
   useUploadAttachment: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -107,17 +110,22 @@ vi.mock('../../components/MassingViewer.js', () => ({
     editMode,
     complianceById,
     buildableRect,
+    siteEnv,
   }: {
     blocks: Array<{ id: string }>;
     editMode?: string;
     complianceById?: Record<string, { status: string }>;
     buildableRect?: { w: number; d: number } | null;
+    siteEnv?: { enabled: boolean; atmosphere: string; items: unknown[] } | null;
   }) => (
     <div
       data-testid="massing-viewer-mock"
       data-mode={editMode}
       data-b1-status={complianceById?.b1?.status ?? 'none'}
       data-buildable={buildableRect ? `${buildableRect.w}x${buildableRect.d}` : 'none'}
+      data-env-enabled={siteEnv?.enabled ? 'yes' : 'no'}
+      data-env-count={String(siteEnv?.items.length ?? 0)}
+      data-env-atmosphere={siteEnv?.atmosphere ?? 'default'}
     >
       blocks:{blocks.length}
     </div>
@@ -142,6 +150,7 @@ beforeEach(() => {
   useOverviewMock.mockReturnValue({ data: { stale: {} } });
   createZoningMutateAsyncMock.mockResolvedValue({ id: 99 });
   createMutateAsyncMock.mockResolvedValue({ id: 100 });
+  updateProjectMutateAsyncMock.mockResolvedValue({});
   useSiteMock.mockReturnValue({
     data: {
       area: 2400,
@@ -520,5 +529,53 @@ describe('MassingStage', () => {
     fireEvent.click(screen.getAllByText('紧凑体量 v0')[0]!);
     expect(screen.getAllByText('1200 ㎡').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/最高 8 m/)).toBeInTheDocument();
+  });
+
+  it('支持一键布景场地环境模型、切换渲染氛围、持久化保存并唤起 AI 效果图深化', async () => {
+    const { subscribeAgentOpen } = await import('../../lib/agent-stage-prompts.js');
+    const spy = vi.fn();
+    const unsub = subscribeAgentOpen(spy);
+    try {
+      render(<MassingStage projectId={PROJECT_ID} />);
+
+      const viewer = await screen.findByTestId('massing-viewer-mock');
+      expect(viewer).toHaveAttribute('data-env-enabled', 'no');
+
+      fireEvent.click(screen.getByRole('button', { name: '滨水景观' }));
+      expect(viewer).toHaveAttribute('data-env-enabled', 'yes');
+      expect(Number(viewer.getAttribute('data-env-count'))).toBeGreaterThan(5);
+      expect(viewer).toHaveAttribute('data-env-atmosphere', 'golden-hour');
+
+      fireEvent.click(screen.getByRole('button', { name: '蓝调黄昏' }));
+      expect(viewer).toHaveAttribute('data-env-atmosphere', 'dusk-blue');
+
+      fireEvent.click(screen.getByRole('button', { name: '保存场地布景' }));
+      await vi.waitFor(() => {
+        expect(updateProjectMutateAsyncMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: PROJECT_ID,
+            patch: expect.objectContaining({
+              site_data: expect.objectContaining({
+                siteEnvironment: expect.objectContaining({
+                  enabled: true,
+                  preset: 'waterfront',
+                  atmosphere: 'dusk-blue',
+                }),
+              }),
+            }),
+          }),
+        );
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'AI 效果图深化' }));
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('蓝调黄昏'),
+        }),
+      );
+    } finally {
+      unsub();
+    }
   });
 });

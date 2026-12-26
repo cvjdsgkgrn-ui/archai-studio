@@ -46,6 +46,11 @@ import {
 } from '../lib/massing-form.js';
 import { isAgentDrawerOpen } from '../lib/agent-stage-prompts.js';
 import { exportObjectAsGltf } from '../lib/massing-export.js';
+import {
+  RENDER_ATMOSPHERE_META,
+  type SiteEnvironmentSpec,
+  type SiteEnvItem,
+} from '../lib/site-environment.js';
 import type { MassingBlock } from '../lib/types.js';
 
 export type MassingEditMode = 'transform' | 'vertex';
@@ -53,6 +58,7 @@ export type MassingEditMode = 'transform' | 'vertex';
 export interface MassingViewerHandle {
   exportModel: (format: 'glb' | 'gltf', filename: string) => Promise<{ bytes: number; filename: string }>;
   capturePng: () => Promise<Blob>;
+  captureRenderPng: (titleText?: string) => Promise<Blob>;
 }
 
 type ViewPreset = 'axo' | 'top' | 'south';
@@ -167,6 +173,7 @@ interface SceneRuntime {
   groundMaterial: THREE.MeshStandardMaterial;
   groundMesh: THREE.Mesh;
   blockGroup: THREE.Group;
+  envGroup: THREE.Group;
   gizmoGroup: THREE.Group;
   siteOverlayGroup: THREE.Group;
   clipGroup: THREE.Group;
@@ -184,6 +191,172 @@ interface DragState {
   plane: THREE.Plane;
   startHit: THREE.Vector3;
   shiftKey: boolean;
+}
+
+/** 程序化生成场地环境 3D 构件（阔叶树/针叶树/灌木/镜面水景/广场/道路/路灯），支持随体块同步导出 GLB。 */
+function populateSiteEnvironmentGroup(
+  envGroup: THREE.Group,
+  siteEnv: SiteEnvironmentSpec,
+  renderStyle: RenderStyle,
+  clippingPlanes: THREE.Plane[],
+) {
+  if (!siteEnv.enabled || siteEnv.items.length === 0) return;
+  const isClay = siteEnv.atmosphere === 'clay-model' || renderStyle === 'sketch';
+  const isWire = renderStyle === 'wireframe';
+  const isDusk = siteEnv.atmosphere === 'dusk-blue';
+
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(isClay ? '#d6d3d1' : '#785a3a'),
+    roughness: 0.92,
+    wireframe: isWire,
+    clippingPlanes,
+  });
+  const foliageBroadMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(isClay ? '#e7e5e4' : '#4d7c4f'),
+    roughness: 0.85,
+    wireframe: isWire,
+    clippingPlanes,
+  });
+  const foliageConiferMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(isClay ? '#d6d3d1' : '#2f5d46'),
+    roughness: 0.88,
+    wireframe: isWire,
+    clippingPlanes,
+  });
+  const shrubMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(isClay ? '#e5e7eb' : '#5e8c54'),
+    roughness: 0.9,
+    wireframe: isWire,
+    clippingPlanes,
+  });
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(isClay ? '#cbd5e1' : isDusk ? '#1e3a5f' : '#5aa6c8'),
+    roughness: isClay ? 0.6 : 0.14,
+    metalness: isClay ? 0.05 : 0.25,
+    transparent: true,
+    opacity: isWire ? 0.35 : 0.88,
+    clippingPlanes,
+  });
+  const plazaMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(isClay ? '#e7e2d8' : '#d6cfc2'),
+    roughness: 0.92,
+    wireframe: isWire,
+    clippingPlanes,
+  });
+  const roadMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(isClay ? '#cbd5e1' : '#475569'),
+    roughness: 0.95,
+    wireframe: isWire,
+    clippingPlanes,
+  });
+  const stripeMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#f8fafc'),
+    clippingPlanes,
+  });
+  const lampPoleMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(isClay ? '#94a3b8' : '#334155'),
+    roughness: 0.5,
+    metalness: 0.4,
+    clippingPlanes,
+  });
+  const lampHeadMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#fef3c7'),
+    emissive: new THREE.Color('#fde68a'),
+    emissiveIntensity: isDusk ? 1.8 : 0.35,
+    roughness: 0.3,
+    clippingPlanes,
+  });
+
+  const buildItem = (item: SiteEnvItem) => {
+    const s = Math.max(0.4, Math.min(2.5, Number(item.scale) || 1));
+    const node = new THREE.Group();
+    node.name = `Env_${item.kind}_${item.id}`;
+    node.position.set(item.x, 0, item.y);
+    if (item.rotDeg) node.rotation.y = (item.rotDeg * Math.PI) / 180;
+
+    if (item.kind === 'tree-broadleaf') {
+      const trunkH = 2.6 * s;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * s, 0.26 * s, trunkH, 7), trunkMat);
+      trunk.position.y = trunkH / 2;
+      trunk.castShadow = !isWire;
+      trunk.receiveShadow = !isWire;
+      node.add(trunk);
+
+      const crown1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.85 * s, 1), foliageBroadMat);
+      crown1.position.set(0, trunkH + 1.35 * s, 0);
+      crown1.scale.set(1.05, 0.9, 1.05);
+      crown1.castShadow = !isWire;
+      crown1.receiveShadow = !isWire;
+      node.add(crown1);
+
+      const crown2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.25 * s, 1), foliageBroadMat);
+      crown2.position.set(0.75 * s, trunkH + 1.85 * s, -0.45 * s);
+      crown2.castShadow = !isWire;
+      node.add(crown2);
+    } else if (item.kind === 'tree-conifer') {
+      const trunkH = 1.6 * s;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15 * s, 0.22 * s, trunkH, 7), trunkMat);
+      trunk.position.y = trunkH / 2;
+      trunk.castShadow = !isWire;
+      node.add(trunk);
+
+      const cone1 = new THREE.Mesh(new THREE.ConeGeometry(1.55 * s, 3.6 * s, 8), foliageConiferMat);
+      cone1.position.y = trunkH + 1.7 * s;
+      cone1.castShadow = !isWire;
+      cone1.receiveShadow = !isWire;
+      node.add(cone1);
+
+      const cone2 = new THREE.Mesh(new THREE.ConeGeometry(1.15 * s, 2.8 * s, 8), foliageConiferMat);
+      cone2.position.y = trunkH + 3.4 * s;
+      cone2.castShadow = !isWire;
+      node.add(cone2);
+    } else if (item.kind === 'shrub') {
+      const b1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85 * s, 1), shrubMat);
+      b1.position.set(0, 0.55 * s, 0);
+      b1.scale.set(1.25, 0.72, 1.1);
+      b1.castShadow = !isWire;
+      b1.receiveShadow = !isWire;
+      node.add(b1);
+    } else if (item.kind === 'water') {
+      const w = Math.max(2, item.width ?? 14);
+      const d = Math.max(2, item.depth ?? 6);
+      const pool = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), waterMat);
+      pool.position.y = 0.05;
+      pool.receiveShadow = !isWire;
+      node.add(pool);
+    } else if (item.kind === 'plaza') {
+      const w = Math.max(2, item.width ?? 18);
+      const d = Math.max(2, item.depth ?? 10);
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), plazaMat);
+      pad.position.y = 0.06;
+      pad.receiveShadow = !isWire;
+      node.add(pad);
+    } else if (item.kind === 'road') {
+      const w = Math.max(4, item.width ?? 40);
+      const d = Math.max(3, item.depth ?? 6);
+      const road = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), roadMat);
+      road.position.y = 0.04;
+      road.receiveShadow = !isWire;
+      node.add(road);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.02, 0.16), stripeMat);
+      stripe.position.y = 0.09;
+      node.add(stripe);
+    } else if (item.kind === 'lamp') {
+      const poleH = 3.8 * s;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06 * s, 0.09 * s, poleH, 6), lampPoleMat);
+      pole.position.y = poleH / 2;
+      pole.castShadow = !isWire;
+      node.add(pole);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24 * s, 10, 10), lampHeadMat);
+      head.position.y = poleH + 0.18 * s;
+      node.add(head);
+    }
+    envGroup.add(node);
+  };
+
+  for (const item of siteEnv.items) {
+    buildItem(item);
+  }
 }
 
 export function MassingViewer({
@@ -214,6 +387,7 @@ export function MassingViewer({
   facadeStyle = 'fin',
   facadeSpacing = 1.55,
   facadeDepth = 1.2,
+  siteEnv = null,
   viewerRef,
   onPreviewBlock,
   onCommitBlock,
@@ -245,6 +419,7 @@ export function MassingViewer({
   facadeStyle?: FacadeStyle;
   facadeSpacing?: number;
   facadeDepth?: number;
+  siteEnv?: SiteEnvironmentSpec | null;
   viewerRef?: MutableRefObject<MassingViewerHandle | null>;
   onPreviewBlock?: (nextBlock: MassingBlock) => void;
   onCommitBlock?: (nextBlock: MassingBlock, previousBlock: MassingBlock) => void;
@@ -258,6 +433,18 @@ export function MassingViewer({
       exportModel: async (format, filename) => {
         const runtime = runtimeRef.current;
         if (!runtime) throw new Error('三维视口尚未就绪');
+        if (runtime.envGroup.children.length > 0) {
+          const wrapper = new THREE.Group();
+          wrapper.name = 'ArchAI_BuildingAndSite';
+          try {
+            wrapper.add(runtime.blockGroup);
+            wrapper.add(runtime.envGroup);
+            return await exportObjectAsGltf(wrapper, filename, format === 'glb');
+          } finally {
+            runtime.scene.add(runtime.blockGroup);
+            runtime.scene.add(runtime.envGroup);
+          }
+        }
         return exportObjectAsGltf(runtime.blockGroup, filename, format === 'glb');
       },
       capturePng: async () => {
@@ -270,6 +457,40 @@ export function MassingViewer({
             else reject(new Error('视口截图生成失败'));
           }, 'image/png');
         });
+      },
+      captureRenderPng: async (titleText) => {
+        const runtime = runtimeRef.current;
+        if (!runtime) throw new Error('三维视口尚未就绪');
+        const prevGizmoVisible = runtime.gizmoGroup.visible;
+        runtime.gizmoGroup.visible = false;
+        try {
+          runtime.renderer.render(runtime.scene, runtime.camera);
+          const srcCanvas = runtime.renderer.domElement;
+          const outCanvas = document.createElement('canvas');
+          outCanvas.width = Math.max(1, srcCanvas.width);
+          outCanvas.height = Math.max(1, srcCanvas.height);
+          const ctx = outCanvas.getContext('2d');
+          if (!ctx) throw new Error('无法创建渲染图画布');
+          ctx.drawImage(srcCanvas, 0, 0, outCanvas.width, outCanvas.height);
+          if (titleText) {
+            const barH = Math.max(36, Math.round(outCanvas.height * 0.065));
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+            ctx.fillRect(0, outCanvas.height - barH, outCanvas.width, barH);
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = `600 ${Math.max(13, Math.round(barH * 0.38))}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+            ctx.textBaseline = 'middle';
+            ctx.fillText(titleText, 18, outCanvas.height - barH / 2);
+          }
+          return await new Promise<Blob>((resolve, reject) => {
+            outCanvas.toBlob((blob) => {
+              if (blob) resolve(blob);
+              else reject(new Error('建筑渲染图生成失败'));
+            }, 'image/png');
+          });
+        } finally {
+          runtime.gizmoGroup.visible = prevGizmoVisible;
+          runtime.renderer.render(runtime.scene, runtime.camera);
+        }
       },
     };
     return () => {
@@ -445,10 +666,14 @@ export function MassingViewer({
 
     const siteOverlayGroup = new THREE.Group();
     const blockGroup = new THREE.Group();
+    blockGroup.name = 'Building_Massing';
+    const envGroup = new THREE.Group();
+    envGroup.name = 'Site_Environment';
     const gizmoGroup = new THREE.Group();
     const clipGroup = new THREE.Group();
     scene.add(siteOverlayGroup);
     scene.add(blockGroup);
+    scene.add(envGroup);
     scene.add(gizmoGroup);
     scene.add(clipGroup);
 
@@ -503,6 +728,7 @@ export function MassingViewer({
       groundMaterial,
       groundMesh,
       blockGroup,
+      envGroup,
       gizmoGroup,
       siteOverlayGroup,
       clipGroup,
@@ -751,7 +977,7 @@ export function MassingViewer({
       renderer.domElement.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
       controls.dispose();
-      disposeGroups([siteOverlayGroup, blockGroup, gizmoGroup, clipGroup]);
+      disposeGroups([siteOverlayGroup, blockGroup, envGroup, gizmoGroup, clipGroup]);
       scene.traverse((obj) => {
         const anyObj = obj as THREE.Mesh;
         anyObj.geometry?.dispose?.();
@@ -765,11 +991,34 @@ export function MassingViewer({
     };
   }, [siteW, siteD]);
 
-  // 2) 太阳光照与阴影实时同步：不重建体块几何。
+  // 2) 太阳光照、阴影与建筑渲染氛围同步：不重建体块几何。
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!runtime) return;
 
+    const atmKey = siteEnv?.atmosphere ?? 'default';
+    if (atmKey !== 'default') {
+      const atm = RENDER_ATMOSPHERE_META[atmKey];
+      runtime.scene.background = new THREE.Color(atm.skyHex);
+      runtime.scene.fog = atm.fogDensity > 0 ? new THREE.FogExp2(atm.fogHex, atm.fogDensity) : null;
+      runtime.groundMaterial.color.set(atm.groundHex);
+      runtime.hemiLight.color.set(atm.hemiSkyHex);
+      runtime.hemiLight.groundColor.set(atm.hemiGroundHex);
+      runtime.hemiLight.intensity = atm.hemiIntensity;
+      if (sunEnabled) {
+        runtime.sunLight.position.set(siteW / 2 + sunState.x, sunState.y, siteD / 2 + sunState.z);
+      } else {
+        runtime.sunLight.position.set(siteW * 0.72, 48, siteD * 0.65);
+      }
+      runtime.sunLight.castShadow = true;
+      runtime.sunLight.color.set(atm.sunHex);
+      runtime.sunLight.intensity = atm.sunIntensity;
+      return;
+    }
+
+    runtime.scene.fog = null;
+    runtime.hemiLight.color.set('#ffffff');
+    runtime.hemiLight.groundColor.set('#9aa6b8');
     runtime.syncStaticTheme(renderStyle);
 
     if (sunEnabled) {
@@ -785,9 +1034,9 @@ export function MassingViewer({
       runtime.sunLight.color.set('#ffffff');
       runtime.hemiLight.intensity = 1.9;
     }
-  }, [sunEnabled, sunState, renderStyle, siteW, siteD, themeTick]);
+  }, [sunEnabled, sunState, renderStyle, siteEnv?.atmosphere, siteW, siteD, themeTick]);
 
-  // 3) 动态几何同步：体块、渲染模式、剖切面、选中轮廓与 3D 手柄按需重建，不重置相机。
+  // 3) 动态几何同步：体块、场地环境模型、渲染模式、剖切面、选中轮廓与 3D 手柄按需重建，不重置相机。
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!runtime) return;
@@ -795,6 +1044,7 @@ export function MassingViewer({
     disposeGroups([
       runtime.siteOverlayGroup,
       runtime.blockGroup,
+      runtime.envGroup,
       runtime.gizmoGroup,
       runtime.clipGroup,
     ]);
@@ -812,6 +1062,10 @@ export function MassingViewer({
     const clippingPlanes = clipSpec
       ? [new THREE.Plane(new THREE.Vector3(...clipSpec.normal), clipSpec.constant)]
       : [];
+
+    if (siteEnv) {
+      populateSiteEnvironmentGroup(runtime.envGroup, siteEnv, renderStyle, clippingPlanes);
+    }
 
     const useStencilCap = Boolean(clipSpec) && renderStyle !== 'wireframe';
 
@@ -1475,6 +1729,7 @@ export function MassingViewer({
     facadeStyle,
     facadeSpacing,
     facadeDepth,
+    siteEnv,
     siteW,
     siteD,
     themeTick,

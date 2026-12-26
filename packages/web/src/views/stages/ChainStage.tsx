@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pane, SinglePaneLayout } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
 import { Empty } from '../../components/Card.js';
@@ -6,21 +6,37 @@ import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Select, Textarea } from '../../components/Field.js';
 import { useWorkspaceUi } from '../../components/Notifications.js';
+import { openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
 import { download } from '../../lib/api.js';
 import {
+  auditFullChainDeliverables,
+  buildDesignDossierMarkdown,
+} from '../../lib/deliverable-bundle.js';
+import { downloadTextFile } from '../../lib/floor-plan-export.js';
+import {
   useAppendChain,
+  useAssets,
+  useAttachments,
   useChain,
   useDeleteChain,
+  useMassings,
   useMeta,
   useProject,
+  useStyles,
+  useZonings,
 } from '../../lib/queries.js';
 
-/** 思维链：追加式记录。哪一步有依据、哪一步是拍脑袋，全在这里。 */
+/** 思维链与第 10 阶段全链路复盘：追加式记录 + 10 阶段闭环验收与汇报收官。 */
 export function ChainStage({ projectId }: { projectId: number }) {
   const { notify } = useWorkspaceUi();
   const chain = useChain(projectId);
   const meta = useMeta();
   const project = useProject(projectId);
+  const zonings = useZonings(projectId);
+  const massings = useMassings(projectId);
+  const styles = useStyles(projectId);
+  const assets = useAssets(projectId);
+  const attachments = useAttachments(projectId);
   const append = useAppendChain(projectId);
   const remove = useDeleteChain(projectId);
   const { askConfirm, dialog } = useConfirmDialog();
@@ -36,6 +52,23 @@ export function ChainStage({ projectId }: { projectId: number }) {
   /** 本地筛选：只看某一类记录，不改变后端查询与导出范围。 */
   const entries = chain.data ?? [];
   const visible = kindFilter === 'all' ? entries : entries.filter((e) => e.kind === kindFilter);
+
+  const fullChainCtx = useMemo(
+    () => ({
+      project: project.data,
+      zonings: zonings.data ?? [],
+      massings: massings.data ?? [],
+      styles: styles.data ?? [],
+      assets: assets.data ?? [],
+      attachments: attachments.data ?? [],
+    }),
+    [project.data, zonings.data, massings.data, styles.data, assets.data, attachments.data],
+  );
+
+  const fullChainAudit = useMemo(
+    () => auditFullChainDeliverables(fullChainCtx),
+    [fullChainCtx],
+  );
 
   const submit = () => {
     const clean = title.trim();
@@ -68,8 +101,79 @@ export function ChainStage({ projectId }: { projectId: number }) {
     notify({ tone: 'ok', title: '已导出思维链 Markdown' });
   };
 
+  /** 导出第 10 阶段全链路闭环复盘与完整决策手册。 */
+  const exportFullReviewMarkdown = () => {
+    const dossier = buildDesignDossierMarkdown(fullChainCtx);
+    const chainLines = [
+      '',
+      '## 完整思维链与决策审计记录',
+      '',
+      ...(entries.length > 0
+        ? entries.map(
+            (e) =>
+              `- **#${e.seq} [${kindLabel.get(e.kind) ?? e.kind}] ${e.title}**（${new Date(e.created_at).toLocaleString('zh-CN')}）${e.body ? `\n  ${e.body}` : ''}`,
+          )
+        : ['（暂无手工或自动思维链记录）']),
+    ];
+    downloadTextFile(
+      `${dossier}\n${chainLines.join('\n')}\n`,
+      `full-chain-review-${projectId}.md`,
+      'text/markdown;charset=utf-8',
+    );
+    notify({ tone: 'ok', title: '已导出全链路闭环复盘手册（.MD）' });
+  };
+
+  const askAgentPresentationOutline = () => {
+    const readyList = fullChainAudit.checks
+      .filter((c) => c.status === 'ready')
+      .map((c) => `${c.label}（${c.summary}）`)
+      .join('；');
+    const pendingList = fullChainAudit.missingLabels.join('、');
+    openAgentDrawerWithPrompt(
+      `项目「${project.data?.name ?? `项目 ${projectId}`}」全链路完备度 ${fullChainAudit.scorePct}%（${fullChainAudit.readyCount}/${fullChainAudit.totalCount} 项完全就绪），累计沉淀 ${entries.length} 条设计决策。已就绪维度：${readyList || '暂无'}。${pendingList ? `待补齐维度：${pendingList}。` : ''}请为我生成一份面向甲方/评审专家的《全链路建筑方案汇报 PPT 大纲与答辩 Q&A 预案》，突出基地回应、平面与体块推演逻辑、场地环境与五立面材质策略以及落地指标。`,
+      { autoRun: true },
+    );
+  };
+
   return (
     <SinglePaneLayout>
+      <Pane
+        role="primary"
+        eyebrow="STAGE 10 · 全链路闭环收官"
+        title="全链路设计复盘与汇报大纲"
+        note={`10 阶段全链路完备度 ${fullChainAudit.scorePct}%（${fullChainAudit.readyCount}/${fullChainAudit.totalCount} 项就绪）· 思维链记录 ${entries.length} 条`}
+        actions={
+          <>
+            <Button size="sm" variant="primary" onClick={askAgentPresentationOutline}>
+              ✦ 生成方案汇报大纲（Agent）
+            </Button>
+            <Button size="sm" variant="secondary" onClick={exportFullReviewMarkdown}>
+              导出全链路复盘手册 (.MD)
+            </Button>
+          </>
+        }
+        bodyClassName="grid gap-3 p-4"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          {fullChainAudit.checks.map((c) => (
+            <span
+              key={c.key}
+              title={c.summary}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                c.status === 'ready'
+                  ? 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300'
+                  : c.status === 'partial'
+                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'border-line bg-surface-2/60 text-faint'
+              }`}
+            >
+              <span>{c.status === 'ready' ? '✓' : c.status === 'partial' ? '◐' : '○'}</span>
+              <span>{c.label}</span>
+            </span>
+          ))}
+        </div>
+      </Pane>
+
       <Pane
         role="toolbar"
         eyebrow="手动追加"
