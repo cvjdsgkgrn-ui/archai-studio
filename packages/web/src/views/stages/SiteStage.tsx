@@ -81,12 +81,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
   }, [project.data, setbacksDirty]);
 
   const saveSetbacks = () => {
-    const nextSiteData = {
-      ...(project.data?.site_data ?? {}),
-      setbacks,
-    };
     updateProject.mutate(
-      { id: projectId, patch: { site_data: nextSiteData } },
+      { id: projectId, patch: { site_data: { setbacks } } },
       {
         onSuccess: () => {
           setSetbacksDirty(false);

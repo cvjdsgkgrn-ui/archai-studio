@@ -76,7 +76,6 @@ export function BriefStage({ projectId }: { projectId: number }) {
     } = { name, brief, site };
     if (hasExplicitDims || hasExplicitStreet) {
       patch.site_data = {
-        ...siteData,
         ...(hasExplicitDims ? { width: parsed.width, depth: parsed.depth, area: parsed.area } : {}),
         ...(hasExplicitStreet ? { street: parsed.street } : {}),
       };

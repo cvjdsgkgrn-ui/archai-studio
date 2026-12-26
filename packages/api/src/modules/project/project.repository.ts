@@ -171,12 +171,15 @@ export class ProjectRepository {
       patch.site !== undefined ? String(patch.site).slice(0, 20000) : String(current.site ?? '');
     let siteData = current.site_data;
     if (patch.site_data !== undefined) {
-      // 这里不能默默换成 {}：site_data 存着宽/进深/临街面，静默清空会让分区页
-      // 一打开就是默认 80×60，用户看不出是自己哪一步把数据弄丢的。
+      // 这里不能默默换成 {}：site_data 存着宽/进深/临街面与规划退线，静默清空会让下游
+      // 丢失参数；传普通对象时按键浅合并，避免多标签页分别保存任务书与退线时互相覆盖。
       if (patch.site_data !== null && !isPlainObject(patch.site_data)) {
         throw new HttpError(400, '基地数据必须是对象');
       }
-      siteData = (patch.site_data as Record<string, unknown>) || {};
+      siteData =
+        patch.site_data === null
+          ? {}
+          : { ...current.site_data, ...(patch.site_data as Record<string, unknown>) };
     }
     const archived =
       patch.archived !== undefined ? (patch.archived ? 1 : 0) : current.archived ? 1 : 0;

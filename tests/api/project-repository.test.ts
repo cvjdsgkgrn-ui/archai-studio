@@ -187,12 +187,33 @@ describe('P4 仓储 · 写入路径（临时库，不碰真实数据）', () => 
     expect(entry.body).toBe('任务书更新为：B');
   });
 
-  it('site_data 传非对象时 400，不静默清空', () => {
-    const p = repo.create({ name: 'sd' });
-    expect(() => repo.update(p.id as number, { site_data: 'not-an-object' })).toThrow('基地数据必须是对象');
-    expect(() => repo.update(p.id as number, { site_data: [1, 2] })).toThrow('基地数据必须是对象');
+  it('site_data 传非对象时 400，传对象时按键浅合并，传 null 时显式清空', () => {
+    const p = repo.create({ name: 'sd', siteData: { width: 60, depth: 40, street: 'south' } });
+    const id = p.id as number;
+    expect(() => repo.update(id, { site_data: 'not-an-object' })).toThrow('基地数据必须是对象');
+    expect(() => repo.update(id, { site_data: [1, 2] })).toThrow('基地数据必须是对象');
+
+    // 分别更新退线与宽深时互不覆盖，解决多标签页并发编辑冲突
+    const withSetbacks = repo.update(id, {
+      site_data: { setbacks: { north: 5, south: 8, east: 4, west: 4 } },
+    });
+    expect(withSetbacks.site_data).toEqual({
+      width: 60,
+      depth: 40,
+      street: 'south',
+      setbacks: { north: 5, south: 8, east: 4, west: 4 },
+    });
+
+    const withDims = repo.update(id, { site_data: { width: 72, depth: 48, street: 'north' } });
+    expect(withDims.site_data).toEqual({
+      width: 72,
+      depth: 48,
+      street: 'north',
+      setbacks: { north: 5, south: 8, east: 4, west: 4 },
+    });
+
     // null 允许（显式清空）
-    expect(repo.update(p.id as number, { site_data: null }).site_data).toEqual({});
+    expect(repo.update(id, { site_data: null }).site_data).toEqual({});
   });
 
   it('remove 级联删除子表，外键生效', () => {

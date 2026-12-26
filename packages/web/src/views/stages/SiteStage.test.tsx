@@ -215,8 +215,6 @@ describe('SiteStage', () => {
         id: PROJECT_ID,
         patch: {
           site_data: {
-            width: 60,
-            depth: 40,
             setbacks: { north: 5, south: 8, east: 5, west: 4 },
           },
         },
