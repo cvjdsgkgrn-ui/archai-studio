@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   ELEVATION_DXF_LAYERS,
   FACADE_PRESETS,
+  ROOF_DXF_LAYERS,
   buildElevationDxf,
   buildInitialFacadeSpec,
+  buildRoofPlanDxf,
   matchPresetFromStyleLeading,
   projectElevationView,
+  projectRoofPlan,
 } from './facade-elevation.js';
 import type { FloorPlanModel } from './floor-plan-model.js';
 import type { Massing, Project, StyleRecord } from './types.js';
@@ -41,6 +44,46 @@ const sampleMassing: Massing = {
   rules: {},
   total_floor_area: 1152,
   created_at: '2026-12-25T10:00:00Z',
+};
+
+const steppedFlatMassing: Massing = {
+  ...sampleMassing,
+  id: 12,
+  name: '退台露台综合体',
+  blocks: [
+    {
+      id: 'b-podium',
+      label: '裙房退台',
+      mW: 24,
+      mD: 16,
+      ox: 0,
+      oy: 0,
+      layers: 2,
+      floorH: 4.2,
+      heights: [4.2, 4.2],
+      mH: 8.4,
+      baseElev: 0,
+      color: '#cbd8ec',
+      note: '',
+      roof: { type: 'flat', height: 0 },
+    },
+    {
+      id: 'b-tower',
+      label: '主楼体块',
+      mW: 12,
+      mD: 12,
+      ox: 0,
+      oy: 0,
+      layers: 3,
+      floorH: 4.2,
+      heights: [4.2, 4.2, 4.2],
+      mH: 12.6,
+      baseElev: 0,
+      color: '#94a3b8',
+      note: '',
+      roof: { type: 'flat', height: 0 },
+    },
+  ],
 };
 
 const sampleFloorPlan: FloorPlanModel = {
@@ -184,7 +227,23 @@ describe('facade-elevation', () => {
     expect(proj.stairs[0]?.z1).toBe(12.5);
   });
 
-  it('buildElevationDxf 生成包含完整图层表、视图图签与 EOF 的合法 R12 DXF', () => {
+  it('projectRoofPlan 正确投影第五立面（退台露台、顶盖构架、出屋面楼梯间与双向轴网）', () => {
+    const spec = { ...FACADE_PRESETS[0]!, roofFinish: 'terrace' as const, terraceCanopy: 'pergola' as const };
+    const roof = projectRoofPlan(steppedFlatMassing, sampleFloorPlan, spec);
+
+    expect(roof.blocks).toHaveLength(2);
+    expect(roof.blocks[0]?.id).toBe('b-podium');
+    expect(roof.blocks[0]?.isTerrace).toBe(true);
+    expect(roof.totalRoofAreaM2).toBe(528);
+    expect(roof.terraceAreaM2).toBe(528);
+    expect(roof.canopies).toHaveLength(2);
+    expect(roof.canopyAreaM2).toBeGreaterThan(0);
+    expect(roof.roofStairs).toHaveLength(1);
+    expect(roof.gridXLines.map((g) => g.label)).toEqual(['1', '2', '3']);
+    expect(roof.gridYLines.map((g) => g.label)).toEqual(['A', 'B']);
+  });
+
+  it('buildElevationDxf 与 buildRoofPlanDxf 均生成包含完整图层表与 EOF 的合法 R12 DXF', () => {
     const spec = FACADE_PRESETS[0]!;
     const proj = projectElevationView(sampleMassing, sampleFloorPlan, 'south', spec);
     const dxf = buildElevationDxf(proj, spec);
@@ -196,5 +255,15 @@ describe('facade-elevation', () => {
     expect(dxf).toContain('SOUTH ELEVATION');
     expect(dxf).toContain('A-ELEV-OPEN');
     expect(dxf.trim().endsWith('EOF')).toBe(true);
+
+    const roof = projectRoofPlan(steppedFlatMassing, sampleFloorPlan, spec);
+    const roofDxf = buildRoofPlanDxf(roof, spec);
+    expect(roofDxf).toContain('AC1009');
+    for (const layer of ROOF_DXF_LAYERS) {
+      expect(roofDxf).toContain(`\n${layer.name}\n`);
+    }
+    expect(roofDxf).toContain('ROOF PLAN (5TH FACADE)');
+    expect(roofDxf).toContain('A-ROOF-CANOPY');
+    expect(roofDxf.trim().endsWith('EOF')).toBe(true);
   });
 });

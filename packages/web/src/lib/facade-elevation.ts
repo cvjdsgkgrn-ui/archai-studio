@@ -1,7 +1,7 @@
-// 第 8 阶段：立面 / 剖面投影与建筑客装材质控制引擎
+// 第 8 阶段：五立面（四向立面 + 第五立面屋顶与露台）/ 剖面投影与建筑客装材质控制引擎
 // - 直接消费第 6 阶段三维体块（Massing）与第 7 阶段参数化平面构件（FloorPlanModel）
-// - 正交投影生成四向建筑立面（南/北/东/西）与 A-A / B-B 建筑剖面
-// - 计算实测窗墙比（WWR）、标高线与轴号投影，并导出分图层 AutoCAD DXF（R12 / AC1009）
+// - 正交投影生成四向建筑立面（南/北/东/西）、第五立面（屋顶与露台平面）及 A-A / B-B 建筑剖面
+// - 计算实测窗墙比（WWR）、屋面与露台面积、标高线与轴号投影，并导出分图层 AutoCAD DXF（R12 / AC1009）
 import {
   OPENING_KIND_META,
   buildInitialFloorPlanModel,
@@ -17,10 +17,15 @@ export type ElevationView =
   | 'north'
   | 'east'
   | 'west'
+  | 'roof'
   | 'section-aa'
   | 'section-bb';
 
 export type FacadeShadingStyle = 'none' | 'louver-v' | 'louver-h' | 'fin' | 'eave';
+
+export type RoofFinishStyle = 'gravel' | 'green' | 'terrace' | 'solar' | 'pitched-tile';
+
+export type TerraceCanopyStyle = 'none' | 'pergola' | 'skylight' | 'pavilion';
 
 export interface FacadeMaterialSpec {
   version: 1;
@@ -35,6 +40,11 @@ export interface FacadeMaterialSpec {
   glazingColor: string;
   roofName: string;
   roofColor: string;
+  roofFinish: RoofFinishStyle;
+  terraceCanopy: TerraceCanopyStyle;
+  canopyHeightM: number;
+  roofSlopePct: number;
+  terraceFinishName: string;
   interiorFloorName: string;
   interiorWallName: string;
   interiorCeilingName: string;
@@ -46,14 +56,21 @@ export interface FacadeMaterialSpec {
 
 export const ELEVATION_VIEW_META: Record<
   ElevationView,
-  { label: string; short: string; isSection: boolean; code: string }
+  { label: string; short: string; isSection: boolean; isRoofPlan: boolean; code: string }
 > = {
-  south: { label: '南立面（主立面）', short: '南立面', isSection: false, code: 'SOUTH ELEVATION' },
-  north: { label: '北立面', short: '北立面', isSection: false, code: 'NORTH ELEVATION' },
-  east: { label: '东立面', short: '东立面', isSection: false, code: 'EAST ELEVATION' },
-  west: { label: '西立面', short: '西立面', isSection: false, code: 'WEST ELEVATION' },
-  'section-aa': { label: 'A-A 横剖面', short: 'A-A 剖面', isSection: true, code: 'SECTION A-A' },
-  'section-bb': { label: 'B-B 纵剖面', short: 'B-B 剖面', isSection: true, code: 'SECTION B-B' },
+  south: { label: '南立面（主立面）', short: '南立面', isSection: false, isRoofPlan: false, code: 'SOUTH ELEVATION' },
+  north: { label: '北立面', short: '北立面', isSection: false, isRoofPlan: false, code: 'NORTH ELEVATION' },
+  east: { label: '东立面', short: '东立面', isSection: false, isRoofPlan: false, code: 'EAST ELEVATION' },
+  west: { label: '西立面', short: '西立面', isSection: false, isRoofPlan: false, code: 'WEST ELEVATION' },
+  roof: {
+    label: '第五立面（屋顶与露台平面）',
+    short: '第五立面（屋顶）',
+    isSection: false,
+    isRoofPlan: true,
+    code: 'ROOF PLAN (5TH FACADE)',
+  },
+  'section-aa': { label: 'A-A 横剖面', short: 'A-A 剖面', isSection: true, isRoofPlan: false, code: 'SECTION A-A' },
+  'section-bb': { label: 'B-B 纵剖面', short: 'B-B 剖面', isSection: true, isRoofPlan: false, code: 'SECTION B-B' },
 };
 
 export const SHADING_STYLE_META: Record<FacadeShadingStyle, string> = {
@@ -62,6 +79,21 @@ export const SHADING_STYLE_META: Record<FacadeShadingStyle, string> = {
   'louver-h': '水平遮阳百叶',
   fin: '竖向肋片',
   eave: '深挑檐线条',
+};
+
+export const ROOF_FINISH_META: Record<RoofFinishStyle, string> = {
+  gravel: '平屋面 · 浅灰保护层',
+  green: '种植屋面 · 屋顶花园',
+  terrace: '上人露台 · 木/石铺装',
+  solar: '光伏屋面 · 太阳能阵列',
+  'pitched-tile': '坡屋面 · 金属瓦/铝镁锰',
+};
+
+export const TERRACE_CANOPY_META: Record<TerraceCanopyStyle, string> = {
+  none: '无屋顶构架',
+  pergola: '露台格栅花架',
+  skylight: '屋顶采光天窗',
+  pavilion: '露台雨棚 / 退台顶盖',
 };
 
 export const FACADE_PRESETS: readonly FacadeMaterialSpec[] = [
@@ -78,6 +110,11 @@ export const FACADE_PRESETS: readonly FacadeMaterialSpec[] = [
     glazingColor: '#bae6fd',
     roofName: '深灰金属压顶',
     roofColor: '#475569',
+    roofFinish: 'terrace',
+    terraceCanopy: 'pavilion',
+    canopyHeightM: 2.8,
+    roofSlopePct: 2,
+    terraceFinishName: '浅灰烧面花岗岩架空铺装',
     interiorFloorName: '浅灰微水泥自流平',
     interiorWallName: '哑光素白艺术漆',
     interiorCeilingName: '无主灯石膏平顶 + 暗槽',
@@ -99,6 +136,11 @@ export const FACADE_PRESETS: readonly FacadeMaterialSpec[] = [
     glazingColor: '#cfe8f3',
     roofName: '青灰铝镁锰坡檐',
     roofColor: '#3f4b56',
+    roofFinish: 'pitched-tile',
+    terraceCanopy: 'pergola',
+    canopyHeightM: 2.7,
+    roofSlopePct: 3,
+    terraceFinishName: '青石板 + 防腐木廊架露台',
     interiorFloorName: '哑光青石板 / 暖胡桃木',
     interiorWallName: '稻草肌理夯土白墙',
     interiorCeilingName: '木纹格栅吊顶',
@@ -120,6 +162,11 @@ export const FACADE_PRESETS: readonly FacadeMaterialSpec[] = [
     glazingColor: '#d7f0f5',
     roofName: '浅灰种植屋面女儿墙',
     roofColor: '#64748b',
+    roofFinish: 'green',
+    terraceCanopy: 'pergola',
+    canopyHeightM: 2.8,
+    roofSlopePct: 2,
+    terraceFinishName: '屋顶轻质种植土 + 碳化木步道',
     interiorFloorName: '浅枫木实木复合地板',
     interiorWallName: '亚麻质感吸音墙板',
     interiorCeilingName: '胶合木梁外露吊顶',
@@ -141,6 +188,11 @@ export const FACADE_PRESETS: readonly FacadeMaterialSpec[] = [
     glazingColor: '#cbd5e1',
     roofName: '深炭压型钢板收边',
     roofColor: '#1e293b',
+    roofFinish: 'gravel',
+    terraceCanopy: 'skylight',
+    canopyHeightM: 1.8,
+    roofSlopePct: 2,
+    terraceFinishName: '细石混凝土保护层 + 钢结构天窗',
     interiorFloorName: '灰白水磨石地坪',
     interiorWallName: '清水红砖 + 灰泥墙面',
     interiorCeilingName: '机电管线裸顶喷深灰',
@@ -162,6 +214,11 @@ export const FACADE_PRESETS: readonly FacadeMaterialSpec[] = [
     glazingColor: '#93c5fd',
     roofName: '流线型金属檐口',
     roofColor: '#334155',
+    roofFinish: 'solar',
+    terraceCanopy: 'skylight',
+    canopyHeightM: 2.2,
+    roofSlopePct: 2,
+    terraceFinishName: '金属屋面 + 光伏采光一体化天窗',
     interiorFloorName: '浅灰环氧磨石',
     interiorWallName: '穿孔铝板吸音墙面',
     interiorCeilingName: '折面蜂窝铝板吊顶',
@@ -255,6 +312,58 @@ export interface ElevationProjection {
   wwrPct: number;
 }
 
+interface RoofProjectedBlock {
+  id: string;
+  label: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  elev: number;
+  roofType: 'flat' | 'shed' | 'gable' | 'hip';
+  roofHeight: number;
+  areaM2: number;
+  isTerrace: boolean;
+}
+
+interface RoofProjectedCanopy {
+  id: string;
+  blockId: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  style: Exclude<TerraceCanopyStyle, 'none'>;
+  heightM: number;
+}
+
+interface RoofProjectedStair {
+  id: string;
+  label: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface RoofPlanProjection {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  spanX: number;
+  spanY: number;
+  maxHeightM: number;
+  gridXLines: ProjectedGridLine[];
+  gridYLines: ProjectedGridLine[];
+  blocks: RoofProjectedBlock[];
+  canopies: RoofProjectedCanopy[];
+  roofStairs: RoofProjectedStair[];
+  totalRoofAreaM2: number;
+  terraceAreaM2: number;
+  canopyAreaM2: number;
+}
+
 export const ELEVATION_DXF_LAYERS = [
   { name: 'A-ELEV-GROUND', color: 7 },
   { name: 'A-ELEV-OUTLINE', color: 7 },
@@ -265,6 +374,39 @@ export const ELEVATION_DXF_LAYERS = [
   { name: 'A-ELEV-LEVEL', color: 2 },
   { name: 'A-ANNO', color: 7 },
 ] as const;
+
+export const ROOF_DXF_LAYERS = [
+  { name: 'A-ROOF-OUTLINE', color: 7 },
+  { name: 'A-ROOF-PARAPET', color: 8 },
+  { name: 'A-ROOF-RIDGE', color: 2 },
+  { name: 'A-ROOF-TERRACE', color: 3 },
+  { name: 'A-ROOF-CANOPY', color: 4 },
+  { name: 'A-ROOF-STAIR', color: 6 },
+  { name: 'A-ELEV-GRID', color: 1 },
+  { name: 'A-ANNO', color: 7 },
+] as const;
+
+function resolveRawBlocks(massing: Massing | null, levels: FloorLevelInfo[]): MassingBlock[] {
+  return massing && massing.blocks.length > 0
+    ? massing.blocks
+    : [
+        {
+          id: 'fallback_block',
+          label: '示意主楼',
+          mW: 24,
+          mD: 16,
+          ox: 0,
+          oy: 0,
+          layers: levels.length,
+          floorH: 4.2,
+          heights: levels.map((l) => l.floorHeight),
+          mH: levels.reduce((s, l) => s + l.floorHeight, 0),
+          baseElev: 0,
+          color: '#cbd8ec',
+          note: '',
+        },
+      ];
+}
 
 function getBlockBounds(blocks: MassingBlock[]) {
   if (!blocks.length) {
@@ -292,26 +434,7 @@ export function projectElevationView(
 ): ElevationProjection {
   const levels = deriveFloorLevels(massing);
   const plan = floorPlan ?? buildInitialFloorPlanModel(undefined, massing, 8, 8);
-  const rawBlocks: MassingBlock[] =
-    massing && massing.blocks.length > 0
-      ? massing.blocks
-      : [
-          {
-            id: 'fallback_block',
-            label: '示意主楼',
-            mW: 24,
-            mD: 16,
-            ox: 0,
-            oy: 0,
-            layers: levels.length,
-            floorH: 4.2,
-            heights: levels.map((l) => l.floorHeight),
-            mH: levels.reduce((s, l) => s + l.floorHeight, 0),
-            baseElev: 0,
-            color: '#cbd8ec',
-            note: '',
-          },
-        ];
+  const rawBlocks = resolveRawBlocks(massing, levels);
 
   const bb = getBlockBounds(rawBlocks);
   const midX = (bb.minX + bb.maxX) / 2;
@@ -320,6 +443,7 @@ export function projectElevationView(
   const mapU = (x: number, y: number): number => {
     switch (view) {
       case 'south':
+      case 'roof':
       case 'section-aa':
         return x;
       case 'north':
@@ -335,6 +459,7 @@ export function projectElevationView(
   const depthOf = (x: number, y: number): number => {
     switch (view) {
       case 'south':
+      case 'roof':
         return -y; // y 越大（越靠南）越靠前，depthOrder 越大越晚绘制（遮挡后方）
       case 'north':
         return y;
@@ -382,7 +507,9 @@ export function projectElevationView(
 
   // 投影轴网线
   const targetOrientation =
-    view === 'south' || view === 'north' || view === 'section-aa' ? 'vertical' : 'horizontal';
+    view === 'south' || view === 'north' || view === 'roof' || view === 'section-aa'
+      ? 'vertical'
+      : 'horizontal';
   const gridLines: ProjectedGridLine[] = plan.axes
     .filter((a) => a.orientation === targetOrientation)
     .map((a) => ({
@@ -411,7 +538,6 @@ export function projectElevationView(
     const uB = mapU(xB, yB);
     const u0 = Math.min(uA, uB);
     const u1 = Math.max(uA, uB);
-    // 垂直于当前视图的墙投影宽度过窄，跳过以免重叠成细竖线
     if (u1 - u0 < 0.25) continue;
     const lv = levelByFloor.get(wall.floor) ?? levels[0]!;
     const z0 = lv.elev + op.sillHeightM;
@@ -449,13 +575,19 @@ export function projectElevationView(
   const minU = Math.min(...blocks.map((b) => b.u0), 0);
   const maxU = Math.max(...blocks.map((b) => b.u1), 24);
   const spanM = Math.round(Math.max(1, maxU - minU) * 100) / 100;
+  const canopyAdd = spec.terraceCanopy !== 'none' ? Math.max(0, spec.canopyHeightM) : 0;
   const maxHeightM =
-    Math.round(Math.max(...blocks.map((b) => b.z1 + b.roofHeight), 4.5) * 100) / 100;
+    Math.round(
+      Math.max(
+        ...blocks.map((b) =>
+          b.roofType === 'flat' ? b.z1 + Math.max(b.roofHeight, canopyAdd) : b.z1 + b.roofHeight,
+        ),
+        4.5,
+      ) * 100,
+    ) / 100;
 
-  // 若用户在平面图尚未开满各层窗洞，按体块模数补充示意窗窗墙比仅以真实开洞 + 目标基线统计
-  const facadeAreaM2 = Math.round(
-    blocks.reduce((sum, b) => sum + (b.u1 - b.u0) * (b.z1 - b.z0), 0) * 10,
-  ) / 10;
+  const facadeAreaM2 =
+    Math.round(blocks.reduce((sum, b) => sum + (b.u1 - b.u0) * (b.z1 - b.z0), 0) * 10) / 10;
   const rawOpeningArea = openings.reduce((sum, o) => sum + (o.u1 - o.u0) * (o.z1 - o.z0), 0);
   const openingAreaM2 = Math.round(rawOpeningArea * 10) / 10;
   const wwrPct =
@@ -480,7 +612,139 @@ export function projectElevationView(
   };
 }
 
-// ── 立面 / 剖面分图层 AutoCAD DXF（R12 / AC1009）生成器 ──
+/** 投影第五立面（屋顶与露台平面图）：含退台露台、屋脊/找坡线、露台构架/采光天窗与出屋面楼梯间。 */
+export function projectRoofPlan(
+  massing: Massing | null,
+  floorPlan: FloorPlanModel | null,
+  spec: FacadeMaterialSpec,
+): RoofPlanProjection {
+  const levels = deriveFloorLevels(massing);
+  const plan = floorPlan ?? buildInitialFloorPlanModel(undefined, massing, 8, 8);
+  const rawBlocks = resolveRawBlocks(massing, levels);
+  const bb = getBlockBounds(rawBlocks);
+
+  const rawTops = rawBlocks.map((b) => {
+    const z0 = Number(b.baseElev) || 0;
+    const z1 = z0 + Math.max(3, Number(b.mH) || 4.2);
+    const roofType = b.roof?.type ?? 'flat';
+    const roofHeight = roofType === 'flat' ? spec.parapetHeightM : Math.max(0.6, b.roof?.height ?? 2.0);
+    return { b, z1, roofType, roofHeight };
+  });
+
+  const highestElev = Math.max(...rawTops.map((t) => t.z1), 0);
+
+  // 低标高体块先绘制、高标高体块后绘制，退台屋面自然成为上人露台
+  const blocks: RoofProjectedBlock[] = rawTops
+    .map(({ b, z1, roofType, roofHeight }) => {
+      const areaM2 = Math.round(b.mW * b.mD * 10) / 10;
+      const isSteppedLower = z1 < highestElev - 0.5;
+      const isTerrace =
+        roofType === 'flat' &&
+        (isSteppedLower || spec.roofFinish === 'terrace' || spec.roofFinish === 'green');
+      return {
+        id: b.id,
+        label: b.label,
+        x0: b.ox,
+        y0: b.oy,
+        x1: b.ox + b.mW,
+        y1: b.oy + b.mD,
+        elev: Math.round(z1 * 100) / 100,
+        roofType,
+        roofHeight,
+        areaM2,
+        isTerrace,
+      };
+    })
+    .sort((a, b) => a.elev - b.elev);
+
+  // 屋顶构架 / 露台雨棚 / 采光天窗
+  const canopies: RoofProjectedCanopy[] = [];
+  if (spec.terraceCanopy !== 'none') {
+    for (const b of blocks) {
+      if (b.roofType !== 'flat') continue;
+      const w = b.x1 - b.x0;
+      const d = b.y1 - b.y0;
+      if (w < 4 || d < 4) continue;
+      const marginX = Math.max(1.2, w * 0.22);
+      const marginY = Math.max(1.2, d * 0.24);
+      canopies.push({
+        id: `canopy_${b.id}`,
+        blockId: b.id,
+        x0: Math.round((b.x0 + marginX) * 100) / 100,
+        y0: Math.round((b.y0 + marginY) * 100) / 100,
+        x1: Math.round((b.x1 - marginX) * 100) / 100,
+        y1: Math.round((b.y1 - marginY) * 100) / 100,
+        style: spec.terraceCanopy,
+        heightM: spec.canopyHeightM,
+      });
+    }
+  }
+
+  // 出屋面楼梯间（通至顶层的楼梯间投影）
+  const maxFloor = levels.length;
+  const roofStairs: RoofProjectedStair[] = plan.stairs
+    .filter((s) => s.endFloor >= maxFloor)
+    .map((s) => ({
+      id: s.id,
+      label: `${s.label}（出屋面）`,
+      x0: s.x - s.width / 2,
+      y0: s.y - s.depth / 2,
+      x1: s.x + s.width / 2,
+      y1: s.y + s.depth / 2,
+    }));
+
+  const gridXLines: ProjectedGridLine[] = plan.axes
+    .filter((a) => a.orientation === 'vertical')
+    .map((a) => ({ id: a.id, label: a.label, u: a.coord }))
+    .sort((a, b) => a.u - b.u);
+
+  const gridYLines: ProjectedGridLine[] = plan.axes
+    .filter((a) => a.orientation === 'horizontal')
+    .map((a) => ({ id: a.id, label: a.label, u: a.coord }))
+    .sort((a, b) => a.u - b.u);
+
+  const spanX = Math.round(Math.max(1, bb.maxX - bb.minX) * 100) / 100;
+  const spanY = Math.round(Math.max(1, bb.maxY - bb.minY) * 100) / 100;
+  const canopyAdd = spec.terraceCanopy !== 'none' ? Math.max(0, spec.canopyHeightM) : 0;
+  const maxHeightM =
+    Math.round(
+      Math.max(
+        ...blocks.map((b) =>
+          b.roofType === 'flat' ? b.elev + Math.max(b.roofHeight, canopyAdd) : b.elev + b.roofHeight,
+        ),
+        4.5,
+      ) * 100,
+    ) / 100;
+
+  const totalRoofAreaM2 =
+    Math.round(blocks.reduce((sum, b) => sum + b.areaM2, 0) * 10) / 10;
+  const terraceAreaM2 =
+    Math.round(blocks.filter((b) => b.isTerrace).reduce((sum, b) => sum + b.areaM2, 0) * 10) / 10;
+  const canopyAreaM2 =
+    Math.round(
+      canopies.reduce((sum, c) => sum + (c.x1 - c.x0) * (c.y1 - c.y0), 0) * 10,
+    ) / 10;
+
+  return {
+    minX: bb.minX,
+    maxX: bb.maxX,
+    minY: bb.minY,
+    maxY: bb.maxY,
+    spanX,
+    spanY,
+    maxHeightM,
+    gridXLines,
+    gridYLines,
+    blocks,
+    canopies,
+    roofStairs,
+    totalRoofAreaM2,
+    terraceAreaM2,
+    canopyAreaM2,
+  };
+}
+
+// ── 立面 / 剖面 / 第五立面分图层 AutoCAD DXF（R12 / AC1009）生成器 ──
 function dxfElevLine(layer: string, x1: number, z1: number, x2: number, z2: number): string {
   return [
     '0', 'LINE',
@@ -556,7 +820,7 @@ export function buildElevationDxf(
     entities.push(dxfElevText('A-ELEV-GRID', g.u - 0.25, -2.2, 0.55, g.label));
   }
 
-  // 4) 体块轮廓、屋面与分格遮阳
+  // 4) 体块轮廓、屋面、露台构架与分格遮阳
   for (const b of proj.blocks) {
     entities.push(...dxfElevRect('A-ELEV-OUTLINE', b.u0, b.z0, b.u1, b.z1));
     if (b.roofType === 'gable' || b.roofType === 'hip') {
@@ -566,8 +830,24 @@ export function buildElevationDxf(
     } else if (b.roofType === 'shed') {
       entities.push(dxfElevLine('A-ELEV-OUTLINE', b.u0, b.z1, b.u1, b.z1 + b.roofHeight));
       entities.push(dxfElevLine('A-ELEV-OUTLINE', b.u1, b.z1, b.u1, b.z1 + b.roofHeight));
-    } else if (b.roofHeight > 0.05) {
-      entities.push(...dxfElevRect('A-ELEV-OUTLINE', b.u0, b.z1, b.u1, b.z1 + b.roofHeight));
+    } else {
+      if (b.roofHeight > 0.05) {
+        entities.push(...dxfElevRect('A-ELEV-OUTLINE', b.u0, b.z1, b.u1, b.z1 + b.roofHeight));
+      }
+      // 平屋面露台构架 / 采光天窗 / 雨棚
+      if (spec.terraceCanopy !== 'none' && b.u1 - b.u0 >= 4) {
+        const inset = Math.max(1.2, (b.u1 - b.u0) * 0.22);
+        const cU0 = b.u0 + inset;
+        const cU1 = b.u1 - inset;
+        const cZ0 = b.z1;
+        const cZ1 = b.z1 + Math.max(0.8, spec.canopyHeightM);
+        entities.push(...dxfElevRect('A-ELEV-SHADE', cU0, cZ0, cU1, cZ1));
+        if (spec.terraceCanopy === 'skylight') {
+          const mid = (cU0 + cU1) / 2;
+          entities.push(dxfElevLine('A-ELEV-OPEN', cU0, cZ0, mid, cZ1));
+          entities.push(dxfElevLine('A-ELEV-OPEN', mid, cZ1, cU1, cZ0));
+        }
+      }
     }
 
     // 剖面楼板线
@@ -639,6 +919,137 @@ export function buildElevationDxf(
     '0', 'TABLE',
     '2', 'LAYER',
     '70', String(ELEVATION_DXF_LAYERS.length),
+    layerEntries,
+    '0', 'ENDTAB',
+    '0', 'ENDSEC',
+    '0', 'SECTION',
+    '2', 'ENTITIES',
+    ...entities,
+    '0', 'ENDSEC',
+    '0', 'EOF',
+    '',
+  ].join('\n');
+}
+
+/** 导出第五立面（屋顶与露台平面图）分图层 AutoCAD .DXF（R12 / AC1009，单位：米）。 */
+export function buildRoofPlanDxf(
+  roof: RoofPlanProjection,
+  spec: FacadeMaterialSpec,
+): string {
+  const layerEntries = ROOF_DXF_LAYERS.map((l) =>
+    ['0', 'LAYER', '2', l.name, '70', '0', '62', String(l.color), '6', 'CONTINUOUS'].join('\n'),
+  ).join('\n');
+
+  const entities: string[] = [];
+  const flipY = (y: number) => roof.maxY - (y - roof.minY);
+  const pad = Math.max(2.4, Math.max(roof.spanX, roof.spanY) * 0.12);
+
+  // 1) 双向轴网
+  for (const gx of roof.gridXLines) {
+    entities.push(dxfElevLine('A-ELEV-GRID', gx.u, roof.minY - pad * 0.7, gx.u, roof.maxY + pad * 0.7));
+    entities.push(dxfElevText('A-ELEV-GRID', gx.u - 0.25, roof.minY - pad * 0.95, 0.52, gx.label));
+  }
+  for (const gy of roof.gridYLines) {
+    const cadY = flipY(gy.u);
+    entities.push(dxfElevLine('A-ELEV-GRID', roof.minX - pad * 0.7, cadY, roof.maxX + pad * 0.7, cadY));
+    entities.push(dxfElevText('A-ELEV-GRID', roof.minX - pad * 0.95, cadY - 0.2, 0.52, gy.label));
+  }
+
+  // 2) 屋面轮廓、女儿墙压顶与屋脊/找坡线
+  for (const b of roof.blocks) {
+    const yBottom = flipY(b.y1);
+    const yTop = flipY(b.y0);
+    entities.push(...dxfElevRect('A-ROOF-OUTLINE', b.x0, yBottom, b.x1, yTop));
+
+    if (b.roofType === 'flat') {
+      const parapetW = 0.35;
+      if (b.x1 - b.x0 > parapetW * 4 && yTop - yBottom > parapetW * 4) {
+        entities.push(
+          ...dxfElevRect(
+            b.isTerrace ? 'A-ROOF-TERRACE' : 'A-ROOF-PARAPET',
+            b.x0 + parapetW,
+            yBottom + parapetW,
+            b.x1 - parapetW,
+            yTop - parapetW,
+          ),
+        );
+      }
+      // 屋面排水找坡对角分水线
+      const midX = (b.x0 + b.x1) / 2;
+      const midY = (yBottom + yTop) / 2;
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x0 + 0.5, yBottom + 0.5, midX, midY));
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x1 - 0.5, yBottom + 0.5, midX, midY));
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x0 + 0.5, yTop - 0.5, midX, midY));
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x1 - 0.5, yTop - 0.5, midX, midY));
+    } else if (b.roofType === 'gable') {
+      const midY = (yBottom + yTop) / 2;
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x0, midY, b.x1, midY));
+    } else if (b.roofType === 'hip') {
+      const inset = Math.min((b.x1 - b.x0) * 0.25, (yTop - yBottom) * 0.35);
+      const midY = (yBottom + yTop) / 2;
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x0 + inset, midY, b.x1 - inset, midY));
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x0, yBottom, b.x0 + inset, midY));
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x0, yTop, b.x0 + inset, midY));
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x1, yBottom, b.x1 - inset, midY));
+      entities.push(dxfElevLine('A-ROOF-RIDGE', b.x1, yTop, b.x1 - inset, midY));
+    }
+
+    entities.push(
+      dxfElevText(
+        'A-ANNO',
+        b.x0 + 0.8,
+        yTop - 1.1,
+        0.48,
+        `${b.isTerrace ? 'TERRACE' : 'ROOF'} +${b.elev.toFixed(2)} i=${spec.roofSlopePct}%`,
+      ),
+    );
+  }
+
+  // 3) 露台构架 / 采光天窗 / 雨棚
+  for (const c of roof.canopies) {
+    const yBottom = flipY(c.y1);
+    const yTop = flipY(c.y0);
+    entities.push(...dxfElevRect('A-ROOF-CANOPY', c.x0, yBottom, c.x1, yTop));
+    if (c.style === 'pergola') {
+      const step = Math.max(0.6, spec.moduleM * 0.45);
+      for (let x = c.x0 + step; x < c.x1 - 0.2; x += step) {
+        entities.push(dxfElevLine('A-ROOF-CANOPY', x, yBottom, x, yTop));
+      }
+    } else if (c.style === 'skylight') {
+      entities.push(dxfElevLine('A-ROOF-CANOPY', c.x0, yBottom, c.x1, yTop));
+      entities.push(dxfElevLine('A-ROOF-CANOPY', c.x0, yTop, c.x1, yBottom));
+    }
+  }
+
+  // 4) 出屋面楼梯间
+  for (const st of roof.roofStairs) {
+    const yBottom = flipY(st.y1);
+    const yTop = flipY(st.y0);
+    entities.push(...dxfElevRect('A-ROOF-STAIR', st.x0, yBottom, st.x1, yTop));
+  }
+
+  // 5) 图签
+  entities.push(
+    dxfElevText(
+      'A-ANNO',
+      roof.minX,
+      roof.minY - pad * 1.45,
+      0.65,
+      `ROOF PLAN (5TH FACADE) · AREA=${roof.totalRoofAreaM2}m2 · TERRACE=${roof.terraceAreaM2}m2`,
+    ),
+  );
+
+  return [
+    '0', 'SECTION',
+    '2', 'HEADER',
+    '9', '$ACADVER',
+    '1', 'AC1009',
+    '0', 'ENDSEC',
+    '0', 'SECTION',
+    '2', 'TABLES',
+    '0', 'TABLE',
+    '2', 'LAYER',
+    '70', String(ROOF_DXF_LAYERS.length),
     layerEntries,
     '0', 'ENDTAB',
     '0', 'ENDSEC',

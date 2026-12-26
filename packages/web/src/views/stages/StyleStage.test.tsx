@@ -186,12 +186,20 @@ describe('StyleStage', () => {
     expect(screen.getByRole('button', { name: '导出分层 .SVG' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '导出高清图（PNG）' })).toBeInTheDocument();
 
+    // 切换至第五立面（屋顶与露台平面）并修改屋面饰面与露台构架
+    fireEvent.click(screen.getByRole('button', { name: '第五立面（屋顶）' }));
+    expect(screen.getByRole('img', { name: '第五立面（屋顶与露台平面） 建筑图纸' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('屋面饰面形式'), { target: { value: 'green' } });
+    fireEvent.change(screen.getByLabelText('露台与屋顶构架'), { target: { value: 'skylight' } });
+
     // 切换至 A-A 剖面
     fireEvent.click(screen.getByRole('button', { name: 'A-A 剖面' }));
     expect(screen.getByRole('img', { name: 'A-A 横剖面 建筑图纸' })).toBeInTheDocument();
 
-    // 切换材质预设并保存
+    // 切换材质预设并调整屋面饰面后保存
     fireEvent.click(screen.getByRole('button', { name: '工业 Loft · 红砖钢构' }));
+    fireEvent.change(screen.getByLabelText('屋面饰面形式'), { target: { value: 'green' } });
     fireEvent.click(screen.getByRole('button', { name: '保存立面与材质方案' }));
 
     await waitFor(() => {
@@ -202,6 +210,7 @@ describe('StyleStage', () => {
             facadeSpec: expect.objectContaining({
               version: 1,
               presetId: 'industrial-loft',
+              roofFinish: 'green',
             }),
           }),
         },
