@@ -321,6 +321,14 @@ describe('SiteStage', () => {
     fireEvent.click(screen.getByRole('button', { name: '地图选址与截图' }));
     expect(screen.getByRole('dialog', { name: '地图选址与底图截取' })).toBeInTheDocument();
 
+    // 验证双路径切换与自定义图源输入可见
+    fireEvent.click(screen.getByRole('button', { name: '自定义图源' }));
+    expect(screen.getByLabelText('自定义瓦片模板')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '路线 2：本地地图截图导入' }));
+    expect(screen.getByRole('button', { name: '导入截图并保存选址' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('tab', { name: '路线 1：在线地图选点截屏' }));
     fireEvent.click(screen.getByRole('button', { name: '北京国贸' }));
     fireEvent.click(screen.getByRole('button', { name: '仅保存选址坐标' }));
 

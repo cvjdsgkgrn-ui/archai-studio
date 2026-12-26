@@ -2,16 +2,22 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   SiteMapProxyService,
   buildUpstreamTileUrl,
+  validateCustomTileTemplate,
 } from '../../packages/api/src/modules/site/site-map-proxy.service.js';
 
 describe('SiteMapProxyService', () => {
-  it('校验图源白名单与瓦片坐标范围，拒绝非法参数', async () => {
+  it('校验图源白名单、瓦片坐标范围与自定义模板 SSRF 防护', async () => {
     const svc = new SiteMapProxyService();
     await expect(svc.fetchTile('evil', '15', '10', '10')).rejects.toMatchObject({ statusCode: 400 });
     await expect(svc.fetchTile('osm', '25', '0', '0')).rejects.toMatchObject({ statusCode: 400 });
     await expect(svc.fetchTile('osm', '2', '4', '0')).rejects.toMatchObject({ statusCode: 400 });
     await expect(svc.fetchTile('osm', '2', '-1', '0')).rejects.toMatchObject({ statusCode: 400 });
     expect(() => buildUpstreamTileUrl('custom', 15, 1, 1, '')).toThrow();
+    expect(() => validateCustomTileTemplate(['https:', '', '127.0.0.1', '{z}', '{x}', '{y}.png'].join('/'), false)).toThrow();
+    expect(() => validateCustomTileTemplate(['https:', '', 'localhost', '{z}', '{x}', '{y}.png'].join('/'), false)).toThrow();
+    expect(() => validateCustomTileTemplate(['https:', '', '192.168.1.2', '{z}', '{x}', '{y}.png'].join('/'), false)).toThrow();
+    expect(() => validateCustomTileTemplate(['http:', '', 'tile.openstreetmap.org', '{z}', '{x}', '{y}.png'].join('/'), false)).toThrow();
+    expect(() => validateCustomTileTemplate(['https:', '', 'tile.openstreetmap.org', '{z}', '{x}.png'].join('/'), false)).toThrow();
     expect(buildUpstreamTileUrl('osm', 15, 1, 2)).toContain('/15/1/2.png');
     expect(buildUpstreamTileUrl('satellite', 15, 1, 2)).toContain('/15/2/1');
   });

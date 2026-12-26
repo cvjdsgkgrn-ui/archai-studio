@@ -91,6 +91,12 @@ export class SiteController {
     reply.status(200).send(asset);
   }
 
+  @Get('site-map/config')
+  @ApiOperation({ summary: '读取地图代理配置状态（是否已配置服务端自定义图源）' })
+  mapConfig() {
+    return this.mapProxy.getConfig();
+  }
+
   @Get('site-map/tile')
   @ApiOperation({ summary: '同源代理地图瓦片（消除浏览器 Canvas 截屏 CORS 限制并缓存）' })
   async mapTile(
@@ -98,9 +104,10 @@ export class SiteController {
     @Query('z') z: string | undefined,
     @Query('x') x: string | undefined,
     @Query('y') y: string | undefined,
+    @Query('template') template: string | undefined,
     @Res() reply: FastifyReply,
   ): Promise<void> {
-    const result = await this.mapProxy.fetchTile(source, z, x, y);
+    const result = await this.mapProxy.fetchTile(source, z, x, y, template);
     reply
       .header('Content-Type', result.contentType)
       .header('Cache-Control', 'public, max-age=86400')

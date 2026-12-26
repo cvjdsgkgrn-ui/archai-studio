@@ -73,18 +73,82 @@ const BUILTIN_PLACES: ReadonlyArray<{
   { name: '香港 · 中环', aliases: ['香港', '中环', 'hong kong'], lat: 22.2819, lng: 114.1581 },
 ];
 
+function isBlockedHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    h === 'localhost' ||
+    h === '0.0.0.0' ||
+    h === '::1' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (
+      a === 10 ||
+      a === 127 ||
+      a === 0 ||
+      (a === 169 && b === 254) ||
+      (a === 192 && b === 168) ||
+      (a === 172 && b >= 16 && b <= 31)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function validateCustomTileTemplate(
+  rawTemplate: string,
+  allowHttp = false,
+): string {
+  const tpl = rawTemplate.trim();
+  if (!tpl) {
+    throw badRequest('请先填写自定义瓦片 URL 模板，或在 .env 中配置 ARCHAI_MAP_TILE_URL');
+  }
+  if (tpl.length > 400) {
+    throw badRequest('自定义瓦片 URL 模板过长');
+  }
+  if (!tpl.includes('{z}') || !tpl.includes('{x}') || !tpl.includes('{y}')) {
+    throw badRequest('自定义瓦片模板必须包含 {z}、{x}、{y} 占位符');
+  }
+  const probe = tpl
+    .replaceAll('{z}', '15')
+    .replaceAll('{x}', '100')
+    .replaceAll('{y}', '100');
+  let parsed: URL;
+  try {
+    parsed = new URL(probe);
+  } catch {
+    throw badRequest('自定义瓦片 URL 模板格式不合法');
+  }
+  if (parsed.protocol !== 'https:' && !(allowHttp && parsed.protocol === 'http:')) {
+    throw badRequest('自定义瓦片图源仅支持 https:// 地址');
+  }
+  if (!allowHttp && isBlockedHost(parsed.hostname)) {
+    throw badRequest('自定义瓦片图源不允许指向本机或内网地址');
+  }
+  return tpl;
+}
+
 export function buildUpstreamTileUrl(
   source: MapTileSource,
   z: number,
   x: number,
   y: number,
-  customTemplate = process.env.ARCHAI_MAP_TILE_URL?.trim() || '',
+  customTemplate?: string,
 ): string {
   if (source === 'custom') {
-    if (!customTemplate || !/^https?:\/\//i.test(customTemplate)) {
-      throw badRequest('未配置自定义图源 ARCHAI_MAP_TILE_URL');
-    }
-    return customTemplate
+    const userTpl = customTemplate?.trim();
+    const envTpl = process.env.ARCHAI_MAP_TILE_URL?.trim() || '';
+    const validated = userTpl
+      ? validateCustomTileTemplate(userTpl, false)
+      : validateCustomTileTemplate(envTpl, true);
+    return validated
       .replaceAll('{z}', String(z))
       .replaceAll('{x}', String(x))
       .replaceAll('{y}', String(y));
@@ -100,11 +164,16 @@ export class SiteMapProxyService {
 
   constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch) {}
 
+  getConfig(): { hasEnvCustomTile: boolean } {
+    return { hasEnvCustomTile: Boolean(process.env.ARCHAI_MAP_TILE_URL?.trim()) };
+  }
+
   async fetchTile(
     sourceRaw: string | undefined,
     zRaw: string | undefined,
     xRaw: string | undefined,
     yRaw: string | undefined,
+    templateRaw?: string | undefined,
   ): Promise<MapTileResult> {
     const source = (sourceRaw ?? 'osm') as MapTileSource;
     if (!ALLOWED_SOURCES.has(source)) {
@@ -121,7 +190,8 @@ export class SiteMapProxyService {
       throw badRequest(`瓦片坐标 (x, y) 超出 z=${z} 合法范围 [0, ${maxTile}]`);
     }
 
-    const key = `${source}:${z}:${x}:${y}`;
+    const url = buildUpstreamTileUrl(source, z, x, y, templateRaw);
+    const key = `${source}:${url}`;
     const now = Date.now();
     const cached = this.cache.get(key);
     if (cached && cached.expiresAt > now) {
@@ -131,7 +201,6 @@ export class SiteMapProxyService {
     }
     if (cached) this.cache.delete(key);
 
-    const url = buildUpstreamTileUrl(source, z, x, y);
     let resp: Response;
     try {
       resp = await this.fetchImpl(url, {

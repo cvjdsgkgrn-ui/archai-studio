@@ -191,8 +191,24 @@ export const fileUrl = {
     `${BASE}/massings/${id}/facade.obj${style ? `?style=${style}` : ''}`,
   image: (id: number) => `${BASE}/images/${id}/file`,
   attachment: (id: number) => `${BASE}/attachments/${id}/file`,
-  siteMapTile: (source: 'osm' | 'satellite' | 'custom', z: number, x: number, y: number) =>
-    `${BASE}/site-map/tile?source=${encodeURIComponent(source)}&z=${z}&x=${x}&y=${y}`,
+  siteMapTile: (
+    source: 'osm' | 'satellite' | 'custom',
+    z: number,
+    x: number,
+    y: number,
+    customTemplate?: string,
+  ) => {
+    const params = new URLSearchParams({
+      source,
+      z: String(z),
+      x: String(x),
+      y: String(y),
+    });
+    if (source === 'custom' && customTemplate?.trim()) {
+      params.set('template', customTemplate.trim());
+    }
+    return `${BASE}/site-map/tile?${params.toString()}`;
+  },
 };
 
 export interface SiteMapSearchItem {
