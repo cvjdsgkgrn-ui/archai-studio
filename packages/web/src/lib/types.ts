@@ -131,6 +131,7 @@ export interface MassingBlock {
   levelId?: string;
   levelName?: string;
   polygon?: { x: number; y: number }[];
+  insets?: { n: number; s: number; e: number; w: number }[];
   rotDeg?: number;
   roof?: MassingRoof;
 }

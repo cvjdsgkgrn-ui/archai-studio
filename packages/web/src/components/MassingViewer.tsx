@@ -5,6 +5,7 @@
 import {
   buildFacade,
   footprintOf,
+  type BuildableRect,
   type FacadeStyle,
   type MassingBlock as CoreMassingBlock,
 } from '@archai/core';
@@ -31,6 +32,11 @@ import {
   type RenderStyle,
   type SolarTerm,
 } from '../lib/massing-env.js';
+import {
+  evaluateBlockCompliance,
+  formatComplianceBadge,
+  type BlockCompliance,
+} from '../lib/massing-compliance.js';
 import {
   buildPolygonRoofTriangles,
   buildRoofTriangles,
@@ -184,6 +190,8 @@ export function MassingViewer({
   siteD,
   siteBoundary = undefined,
   siteHoles = undefined,
+  buildableRect = null,
+  complianceById = undefined,
   fallbackSrc,
   selectedId: controlledSelectedId,
   onSelect,
@@ -210,6 +218,8 @@ export function MassingViewer({
   siteD: number;
   siteBoundary?: { x: number; y: number }[];
   siteHoles?: { x: number; y: number }[][];
+  buildableRect?: BuildableRect | null;
+  complianceById?: Record<string, BlockCompliance>;
   fallbackSrc: string;
   selectedId?: string | null;
   onSelect?: (id: string | null) => void;
@@ -283,6 +293,9 @@ export function MassingViewer({
     blocks,
     siteW,
     siteD,
+    siteBoundary,
+    siteHoles,
+    buildableRect,
     editable,
     editMode,
     snap,
@@ -296,6 +309,9 @@ export function MassingViewer({
     blocks,
     siteW,
     siteD,
+    siteBoundary,
+    siteHoles,
+    buildableRect,
     editable,
     editMode,
     snap,
@@ -597,17 +613,17 @@ export function MassingViewer({
       const dz = hitPoint.z - drag.startHit.z;
 
       let next = drag.startBlock;
+      let baseHint: string | null = null;
       if (drag.kind === 'move') {
         next = moveBlock(drag.startBlock, dx, dz, cur.siteW, cur.siteD, cur.snap);
-        setDragHint(`移动：基点 (${next.ox}, ${next.oy}) m`);
+        baseHint = `移动：基点 (${next.ox}, ${next.oy}) m`;
       } else if (drag.kind === 'push-pull') {
         const mode = e.shiftKey || drag.shiftKey ? 'floorH' : 'layers';
         next = pushPullBlockHeight(drag.startBlock, dy, mode);
-        setDragHint(
+        baseHint =
           mode === 'floorH'
             ? `调层高：${next.floorH} m × ${next.layers} 层（总高 ${blockTotalHeight(next)} m）`
-            : `推拉高度：${next.layers} 层 · 总高 ${blockTotalHeight(next)} m`,
-        );
+            : `推拉高度：${next.layers} 层 · 总高 ${blockTotalHeight(next)} m`;
       } else if (drag.kind.startsWith('resize:')) {
         const edge = drag.kind.slice('resize:'.length) as ResizeEdge;
         const rotRad = (normalizeRotDeg(drag.startBlock.rotDeg) * Math.PI) / 180;
@@ -615,7 +631,7 @@ export function MassingViewer({
         const localDz = dx * Math.sin(rotRad) + dz * Math.cos(rotRad);
         const delta = edge === 'east' || edge === 'west' ? localDx : localDz;
         next = resizeBlockEdge(drag.startBlock, edge, delta, cur.siteW, cur.siteD, cur.snap);
-        setDragHint(`缩放尺寸：${next.mW} × ${next.mD} m`);
+        baseHint = `缩放尺寸：${next.mW} × ${next.mD} m`;
       } else if (drag.kind.startsWith('vertex:')) {
         const vIdx = Number(drag.kind.slice('vertex:'.length));
         const rotRad = (normalizeRotDeg(drag.startBlock.rotDeg) * Math.PI) / 180;
@@ -635,7 +651,18 @@ export function MassingViewer({
           cur.snap,
         );
         const pt = next.polygon?.[vIdx];
-        if (pt) setDragHint(`移动顶点 #${vIdx + 1}：(${pt.x}, ${pt.y}) m`);
+        if (pt) baseHint = `移动顶点 #${vIdx + 1}：(${pt.x}, ${pt.y}) m`;
+      }
+      if (baseHint) {
+        const liveComp = evaluateBlockCompliance(next, {
+          siteW: cur.siteW,
+          siteD: cur.siteD,
+          siteBoundary: cur.siteBoundary,
+          siteHoles: cur.siteHoles,
+          buildableRect: cur.buildableRect,
+        });
+        const alert = formatComplianceBadge(liveComp);
+        setDragHint(alert ? `${baseHint} · ⚠ ${alert}` : baseHint);
       }
 
       if (next !== drag.latestBlock) {
@@ -899,12 +926,52 @@ export function MassingViewer({
       }
     }
 
+    const dangerHex = cssVar('--color-danger', '#e11d48');
+    const warningHex = cssVar('--color-warning', '#d97706');
+    const anySetbackBreach = Object.values(complianceById ?? {}).some((c) => c.outsideSetback);
+
+    // 退线可建区虚线框（仅在配置了有效退线且小于基地范围时绘制）
+    if (
+      buildableRect &&
+      buildableRect.w > 0 &&
+      buildableRect.d > 0 &&
+      (buildableRect.x > 0.01 ||
+        buildableRect.y > 0.01 ||
+        buildableRect.w < siteW - 0.01 ||
+        buildableRect.d < siteD - 0.01)
+    ) {
+      const rx0 = buildableRect.x;
+      const rz0 = buildableRect.y;
+      const rx1 = buildableRect.x + buildableRect.w;
+      const rz1 = buildableRect.y + buildableRect.d;
+      const rectGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(rx0, 0.055, rz0),
+        new THREE.Vector3(rx1, 0.055, rz0),
+        new THREE.Vector3(rx1, 0.055, rz1),
+        new THREE.Vector3(rx0, 0.055, rz1),
+      ]);
+      const rectMat = new THREE.LineDashedMaterial({
+        color: new THREE.Color(anySetbackBreach ? warningHex : '#b45309'),
+        dashSize: 0.7,
+        gapSize: 0.45,
+        transparent: true,
+        opacity: anySetbackBreach ? 0.95 : 0.75,
+      });
+      const rectLoop = new THREE.LineLoop(rectGeo, rectMat);
+      rectLoop.computeLineDistances();
+      runtime.siteOverlayGroup.add(rectLoop);
+    }
+
     const volHex = cssVar('--mass-volume', '#a3b9dc');
     const supHex = cssVar('--mass-support', '#c4b2df');
     const edgeHex = cssVar('--mass-edge', '#5f7899');
     const selectHex = cssVar('--mass-select', '#2563eb');
 
     for (const b of blocks) {
+      const comp = complianceById?.[b.id];
+      const isRedlineViolation = comp?.status === 'redline';
+      const isSetbackViolation = comp?.status === 'setback';
+      const alertHex = isRedlineViolation ? dangerHex : isSetbackViolation ? warningHex : null;
       const h = blockTotalHeight(b);
       const anchorX = b.ox + b.mW / 2;
       const anchorZ = b.oy + b.mD / 2;
@@ -918,12 +985,19 @@ export function MassingViewer({
         clipPivot.rotation.y = rotRad;
       }
 
+      const baseColorHex = alertHex
+        ? isRedlineViolation
+          ? '#fca5a5'
+          : '#fcd34d'
+        : b.kind === 'support'
+          ? supHex
+          : volHex;
       const volumeMaterial =
         renderStyle === 'wireframe'
           ? new THREE.MeshStandardMaterial({
-              color: new THREE.Color(b.kind === 'support' ? supHex : volHex),
+              color: new THREE.Color(alertHex ?? (b.kind === 'support' ? supHex : volHex)),
               transparent: true,
-              opacity: 0.14,
+              opacity: alertHex ? 0.24 : 0.14,
               roughness: 1,
               metalness: 0,
               depthWrite: false,
@@ -932,14 +1006,24 @@ export function MassingViewer({
             })
           : renderStyle === 'sketch'
             ? new THREE.MeshStandardMaterial({
-                color: new THREE.Color(b.kind === 'support' ? '#f3efe6' : '#fbfaf6'),
+                color: new THREE.Color(
+                  isRedlineViolation
+                    ? '#fee2e2'
+                    : isSetbackViolation
+                      ? '#fef3c7'
+                      : b.kind === 'support'
+                        ? '#f3efe6'
+                        : '#fbfaf6',
+                ),
                 roughness: 0.96,
                 metalness: 0,
                 clippingPlanes,
                 side: THREE.FrontSide,
               })
             : new THREE.MeshStandardMaterial({
-                color: new THREE.Color(b.kind === 'support' ? supHex : volHex),
+                color: new THREE.Color(baseColorHex),
+                emissive: new THREE.Color(alertHex ?? '#000000'),
+                emissiveIntensity: isRedlineViolation ? 0.2 : isSetbackViolation ? 0.15 : 0,
                 roughness: 0.86,
                 metalness: 0,
                 clippingPlanes,
@@ -947,9 +1031,9 @@ export function MassingViewer({
               });
 
       const edgeMaterial = new THREE.LineBasicMaterial({
-        color: new THREE.Color(renderStyle === 'sketch' ? '#1f2937' : edgeHex),
+        color: new THREE.Color(alertHex ?? (renderStyle === 'sketch' ? '#1f2937' : edgeHex)),
         transparent: true,
-        opacity: renderStyle === 'sketch' ? 0.88 : renderStyle === 'wireframe' ? 0.9 : 0.55,
+        opacity: alertHex ? 0.96 : renderStyle === 'sketch' ? 0.88 : renderStyle === 'wireframe' ? 0.9 : 0.55,
         clippingPlanes,
       });
 
@@ -1074,10 +1158,62 @@ export function MassingViewer({
         }
       }
 
+      // 越界体块在地面投影高亮红/橙边界环，便于在轴测和顶视下直观看清越界范围
+      if (alertHex) {
+        const baseFp = footprintOf(b, 0);
+        const loopPts =
+          baseFp.polygon && baseFp.polygon.length >= 3
+            ? baseFp.polygon.map((p) => new THREE.Vector3(p.x - anchorX, 0.065, p.y - anchorZ))
+            : [
+                new THREE.Vector3(baseFp.ox - anchorX, 0.065, baseFp.oy - anchorZ),
+                new THREE.Vector3(baseFp.ox + baseFp.w - anchorX, 0.065, baseFp.oy - anchorZ),
+                new THREE.Vector3(baseFp.ox + baseFp.w - anchorX, 0.065, baseFp.oy + baseFp.d - anchorZ),
+                new THREE.Vector3(baseFp.ox - anchorX, 0.065, baseFp.oy + baseFp.d - anchorZ),
+              ];
+        const footGeo = new THREE.BufferGeometry().setFromPoints(loopPts);
+        const footMat = new THREE.LineBasicMaterial({
+          color: new THREE.Color(alertHex),
+          transparent: true,
+          opacity: 0.95,
+        });
+        group.add(new THREE.LineLoop(footGeo, footMat));
+      }
+
+      // 退台收进层边界轻高亮（让分方向退台露台在 3D 视口里更清晰）
+      if (comp?.hasFormSetback && !alertHex) {
+        let stepY = b.baseElev;
+        const stepMat = new THREE.LineBasicMaterial({
+          color: new THREE.Color('#0284c7'),
+          transparent: true,
+          opacity: 0.8,
+          clippingPlanes,
+        });
+        for (let i = 0; i < b.layers; i += 1) {
+          const fh = b.heights?.[i] ?? b.floorH;
+          if (i > 0) {
+            const prevFp = footprintOf(b, i - 1);
+            const curFp = footprintOf(b, i);
+            if (curFp.area < prevFp.area - 0.1) {
+              const stepPts =
+                curFp.polygon && curFp.polygon.length >= 3
+                  ? curFp.polygon.map((p) => new THREE.Vector3(p.x - anchorX, stepY + 0.03, p.y - anchorZ))
+                  : [
+                      new THREE.Vector3(curFp.ox - anchorX, stepY + 0.03, curFp.oy - anchorZ),
+                      new THREE.Vector3(curFp.ox + curFp.w - anchorX, stepY + 0.03, curFp.oy - anchorZ),
+                      new THREE.Vector3(curFp.ox + curFp.w - anchorX, stepY + 0.03, curFp.oy + curFp.d - anchorZ),
+                      new THREE.Vector3(curFp.ox - anchorX, stepY + 0.03, curFp.oy + curFp.d - anchorZ),
+                    ];
+              group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(stepPts), stepMat));
+            }
+          }
+          stepY += fh;
+        }
+      }
+
       const floorMaterial = new THREE.LineBasicMaterial({
-        color: new THREE.Color(renderStyle === 'sketch' ? '#4b5563' : edgeHex),
+        color: new THREE.Color(alertHex ?? (renderStyle === 'sketch' ? '#4b5563' : edgeHex)),
         transparent: true,
-        opacity: renderStyle === 'wireframe' ? 0.65 : 0.4,
+        opacity: alertHex ? 0.72 : renderStyle === 'wireframe' ? 0.65 : 0.4,
         clippingPlanes,
       });
       const floors = new THREE.LineSegments(floorLines(b, h), floorMaterial);
@@ -1258,6 +1394,8 @@ export function MassingViewer({
     selectedId,
     siteBoundary,
     siteHoles,
+    buildableRect,
+    complianceById,
     editable,
     editMode,
     renderStyle,
@@ -1273,6 +1411,10 @@ export function MassingViewer({
   ]);
 
   const selected = blocks.find((b) => b.id === selectedId) ?? null;
+  const selectedCompliance = selected ? complianceById?.[selected.id] : undefined;
+  const selectedAlert = formatComplianceBadge(selectedCompliance);
+  const redlineAlerts = Object.values(complianceById ?? {}).filter((c) => c.status === 'redline').length;
+  const setbackAlerts = Object.values(complianceById ?? {}).filter((c) => c.status === 'setback').length;
 
   return (
     <div className="relative flex h-full min-h-[460px] flex-col lg:min-h-[540px]">
@@ -1320,17 +1462,34 @@ export function MassingViewer({
             </button>
           </div>
 
-          {dragHint ? (
-            <div className="pointer-events-none absolute left-2 top-2 rounded-lg border border-accent/40 bg-surface/95 px-2.5 py-1 text-[11px] font-medium text-ink shadow-card backdrop-blur">
-              {dragHint}
-            </div>
-          ) : editable && selected ? (
-            <div className="pointer-events-none absolute left-2 top-2 rounded-lg border border-line bg-surface/90 px-2.5 py-1 text-[10.5px] text-muted shadow-card backdrop-blur">
-              {editMode === 'vertex'
-                ? '拖动青球改轮廓顶点 · 点浅蓝圆盘在边中点加点'
-                : '蓝箭推拉层数（按住 Shift 调层高）· 橙盘平移 · 绿球调宽深'}
-            </div>
-          ) : null}
+          <div className="pointer-events-none absolute left-2 top-2 flex flex-col items-start gap-1.5">
+            {dragHint ? (
+              <div className="rounded-lg border border-accent/40 bg-surface/95 px-2.5 py-1 text-[11px] font-medium text-ink shadow-card backdrop-blur">
+                {dragHint}
+              </div>
+            ) : editable && selected ? (
+              <div className="rounded-lg border border-line bg-surface/90 px-2.5 py-1 text-[10.5px] text-muted shadow-card backdrop-blur">
+                {editMode === 'vertex'
+                  ? '拖动青球改轮廓顶点 · 点浅蓝圆盘在边中点加点'
+                  : '蓝箭推拉层数（按住 Shift 调层高）· 橙盘平移 · 绿球调宽深'}
+              </div>
+            ) : null}
+
+            {redlineAlerts > 0 || setbackAlerts > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {redlineAlerts > 0 ? (
+                  <span className="rounded-md border border-danger/40 bg-danger-soft/95 px-2 py-0.5 text-[10.5px] font-medium text-danger shadow-card backdrop-blur">
+                    ⚠ 越红线 {redlineAlerts} 块
+                  </span>
+                ) : null}
+                {setbackAlerts > 0 ? (
+                  <span className="rounded-md border border-warning/40 bg-warning-soft/95 px-2 py-0.5 text-[10.5px] font-medium text-warning shadow-card backdrop-blur">
+                    ⚠ 超退线 {setbackAlerts} 块
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
 
           {sunEnabled ? (
             <div className="pointer-events-none absolute bottom-2 right-2 rounded-lg border border-line bg-surface/90 px-2.5 py-1 text-[10.5px] text-muted shadow-card backdrop-blur">
@@ -1350,7 +1509,21 @@ export function MassingViewer({
                     多边形 · {selected.polygon.length} 顶点
                   </span>
                 ) : null}
+                {selectedCompliance?.hasFormSetback ? (
+                  <span className="rounded bg-accent-soft px-1 py-0.5 text-[9.5px] font-medium text-accent">
+                    退台
+                  </span>
+                ) : null}
               </div>
+              {selectedAlert ? (
+                <div
+                  className={`mt-0.5 text-[10.5px] font-medium ${
+                    selectedCompliance?.status === 'redline' ? 'text-danger' : 'text-warning'
+                  }`}
+                >
+                  ⚠ {selectedAlert}
+                </div>
+              ) : null}
               <div className="num mt-0.5 text-[10.5px] text-muted">
                 占地 {Math.round(footprintOf(selected, 0).area)} ㎡（框 {selected.mW}×{selected.mD} m）·{' '}
                 {selected.layers} 层 · 总高 {blockTotalHeight(selected).toFixed(1)} m · 体积{' '}

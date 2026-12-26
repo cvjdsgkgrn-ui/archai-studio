@@ -2,6 +2,7 @@ import { MetricStrip, Pane } from '../../../components/AdaptiveLayout.js';
 import { Button } from '../../../components/Button.js';
 import { Input, Label, Select } from '../../../components/Field.js';
 import type { MassingEditMode } from '../../../components/MassingViewer.js';
+import { formatComplianceBadge, type BlockCompliance } from '../../../lib/massing-compliance.js';
 import { blockTotalHeight, type computeLiveMetrics } from '../../../lib/massing-edit.js';
 import { normalizeRoof, normalizeRotDeg, ROOF_TYPES } from '../../../lib/massing-form.js';
 import type { Massing, MassingBlock, RoofType } from '../../../lib/types.js';
@@ -18,6 +19,7 @@ export interface MassingInspectorPaneProps {
   editMode: MassingEditMode;
   inspectorTab: 'inspector' | 'export';
   liveMetrics: ReturnType<typeof computeLiveMetrics>;
+  complianceById?: Record<string, BlockCompliance>;
   dirty?: boolean;
   onTabChange: (tab: 'inspector' | 'export') => void;
   onSelectBlock: (id: string | null) => void;
@@ -42,6 +44,7 @@ export function MassingInspectorPane({
   editMode,
   inspectorTab,
   liveMetrics,
+  complianceById,
   dirty,
   onTabChange,
   onSelectBlock,
@@ -54,6 +57,9 @@ export function MassingInspectorPane({
   onAskAgentCheck,
   onExportModel,
 }: MassingInspectorPaneProps) {
+  const selectedCompliance = selectedBlock ? complianceById?.[selectedBlock.id] : undefined;
+  const selectedAlert = formatComplianceBadge(selectedCompliance);
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <MetricStrip
@@ -112,12 +118,28 @@ export function MassingInspectorPane({
               id={`massing-block-select-${massing.id}`}
               value={selectedId ?? ''}
               onChange={(e) => onSelectBlock((e.target as HTMLSelectElement).value || null)}
-              options={draftBlocks.map((b) => ({
-                value: b.id,
-                label: `${b.label}（${b.mW}×${b.mD}m · ${b.layers}F）`,
-              }))}
+              options={draftBlocks.map((b) => {
+                const st = complianceById?.[b.id]?.status;
+                const prefix = st && st !== 'ok' ? '⚠ ' : '';
+                return {
+                  value: b.id,
+                  label: `${prefix}${b.label}（${b.mW}×${b.mD}m · ${b.layers}F）`,
+                };
+              })}
             />
           </div>
+
+          {selectedAlert ? (
+            <div
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                selectedCompliance?.status === 'redline'
+                  ? 'border-danger/35 bg-danger-soft text-danger'
+                  : 'border-warning/35 bg-warning-soft text-warning'
+              }`}
+            >
+              ⚠ {selectedAlert}
+            </div>
+          ) : null}
 
           {selectedBlock ? (
             <>

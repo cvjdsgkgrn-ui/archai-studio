@@ -12,12 +12,17 @@ import {
   useCreateMassing,
   useDeleteMassing,
   useMassings,
+  useProject,
   useSite,
   useUpdateMassing,
   useUploadAttachment,
   useZonings,
 } from '../../lib/queries.js';
 import { openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
+import {
+  evaluateMassingCompliance,
+  resolveMassingSetbacks,
+} from '../../lib/massing-compliance.js';
 import {
   blockTotalHeight,
   computeLiveMetrics,
@@ -50,12 +55,14 @@ function MassingWorkbenchCard({
   projectId,
   index,
   site,
+  project,
   onDelete,
 }: {
   massing: Massing;
   projectId: number;
   index: number;
   site: { boundary?: { x: number; y: number }[]; holes?: { x: number; y: number }[][] } | null;
+  project: { site?: string | null; brief?: string | null; site_data?: Record<string, unknown> } | null;
   onDelete: () => void;
 }) {
   const { notify } = useWorkspaceUi();
@@ -130,6 +137,21 @@ function MassingWorkbenchCard({
 
   const dirty = past.length > 0;
   const liveMetrics = useMemo(() => computeLiveMetrics(draftBlocks, siteArea), [draftBlocks, siteArea]);
+  const setbacks = useMemo(
+    () => resolveMassingSetbacks(project, siteW, siteD),
+    [project, siteW, siteD],
+  );
+  const compliance = useMemo(
+    () =>
+      evaluateMassingCompliance(draftBlocks, {
+        siteW,
+        siteD,
+        siteBoundary: site?.boundary,
+        siteHoles: site?.holes,
+        setbacks,
+      }),
+    [draftBlocks, siteW, siteD, site?.boundary, site?.holes, setbacks],
+  );
   const selectedBlock = draftBlocks.find((b) => b.id === selectedId) ?? null;
 
   const commitBlocks = (nextBlocks: MassingBlock[]) => {
@@ -394,7 +416,7 @@ function MassingWorkbenchCard({
       role="primary"
       eyebrow="体块工作台 · 3D 直接塑形 + 实时检查器"
       title={massing.name}
-      note={`${draftBlocks.length} 块 · ${massing.levels.length} 个 Level · GFA ${liveMetrics.gfa} ㎡ · 最高 ${liveMetrics.maxHeight} m · FAR ${liveMetrics.far} · 修订 ${massing.revision ?? 1}${dirty ? ' · 未保存' : ''}`}
+      note={`${draftBlocks.length} 块 · ${massing.levels.length} 个 Level · GFA ${liveMetrics.gfa} ㎡ · 最高 ${liveMetrics.maxHeight} m · FAR ${liveMetrics.far} · 修订 ${massing.revision ?? 1}${compliance.redlineCount ? ` · 越红线 ${compliance.redlineCount} 块` : ''}${compliance.setbackCount ? ` · 超退线 ${compliance.setbackCount} 块` : ''}${dirty ? ' · 未保存' : ''}`}
       actions={
         <>
           <Button
@@ -498,6 +520,8 @@ function MassingWorkbenchCard({
               siteD={siteD}
               siteBoundary={site?.boundary}
               siteHoles={site?.holes}
+              buildableRect={compliance.buildableRect}
+              complianceById={compliance.byId}
               fallbackSrc={fileUrl.massingAxo(massing.id)}
               selectedId={selectedId}
               onSelect={setSelectedId}
@@ -533,6 +557,7 @@ function MassingWorkbenchCard({
             editMode={editMode}
             inspectorTab={inspectorTab}
             liveMetrics={liveMetrics}
+            complianceById={compliance.byId}
             dirty={dirty}
             onTabChange={setInspectorTab}
             onSelectBlock={setSelectedId}
@@ -599,6 +624,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
   const massings = useMassings(projectId);
   const zonings = useZonings(projectId);
   const site = useSite(projectId);
+  const project = useProject(projectId);
   const create = useCreateMassing(projectId);
   const remove = useDeleteMassing(projectId);
   const [zoningId, setZoningId] = useState<string>('');
@@ -702,6 +728,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
             projectId={projectId}
             index={index}
             site={site.data ?? null}
+            project={project.data ?? null}
             onDelete={async () => {
               const ok = await askConfirm({
                 title: '删除体块',

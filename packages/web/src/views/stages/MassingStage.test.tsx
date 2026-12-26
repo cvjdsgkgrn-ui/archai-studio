@@ -46,6 +46,7 @@ const {
   useMassingsMock,
   useZoningsMock,
   useSiteMock,
+  useProjectMock,
   createMutateMock,
   updateMutateMock,
   deleteMutateMock,
@@ -54,6 +55,7 @@ const {
   useMassingsMock: vi.fn(),
   useZoningsMock: vi.fn(),
   useSiteMock: vi.fn(),
+  useProjectMock: vi.fn(),
   createMutateMock: vi.fn(),
   updateMutateMock: vi.fn(),
   deleteMutateMock: vi.fn(),
@@ -64,6 +66,7 @@ vi.mock('../../lib/queries.js', () => ({
   useMassings: useMassingsMock,
   useZonings: useZoningsMock,
   useSite: useSiteMock,
+  useProject: useProjectMock,
   useCreateMassing: () => ({ mutate: createMutateMock, isPending: false, error: null }),
   useUpdateMassing: () => ({ mutate: updateMutateMock, isPending: false, error: null, data: null }),
   useDeleteMassing: () => ({ mutate: deleteMutateMock, isPending: false, error: null }),
@@ -75,8 +78,23 @@ vi.mock('../../components/Notifications.js', () => ({
 }));
 
 vi.mock('../../components/MassingViewer.js', () => ({
-  MassingViewer: ({ blocks, editMode }: { blocks: Array<{ id: string }>; editMode?: string }) => (
-    <div data-testid="massing-viewer-mock" data-mode={editMode}>
+  MassingViewer: ({
+    blocks,
+    editMode,
+    complianceById,
+    buildableRect,
+  }: {
+    blocks: Array<{ id: string }>;
+    editMode?: string;
+    complianceById?: Record<string, { status: string }>;
+    buildableRect?: { w: number; d: number } | null;
+  }) => (
+    <div
+      data-testid="massing-viewer-mock"
+      data-mode={editMode}
+      data-b1-status={complianceById?.b1?.status ?? 'none'}
+      data-buildable={buildableRect ? `${buildableRect.w}x${buildableRect.d}` : 'none'}
+    >
       blocks:{blocks.length}
     </div>
   ),
@@ -96,6 +114,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   useMassingsMock.mockReturnValue({ data: [BASE_MASSING], isPending: false, error: null });
   useZoningsMock.mockReturnValue({ data: [{ id: 5, name: '分区方案 A' }] });
+  useProjectMock.mockReturnValue({ data: { site: '', brief: '', site_data: {} } });
   useSiteMock.mockReturnValue({
     data: {
       area: 2400,
@@ -233,5 +252,32 @@ describe('MassingStage', () => {
     expect(screen.getByText('属性检查器（1）')).toBeInTheDocument();
     expect(screen.queryByText(/服务端体块已更新至修订 r2/)).not.toBeInTheDocument();
     expect(notifyMock).toHaveBeenCalledWith({ tone: 'ok', title: '已切换到服务端修订 r2' });
+  });
+
+  it('体块触及退线或冲出红线时实时高亮并向 3D 视口与检查器传递告警', async () => {
+    useProjectMock.mockReturnValue({
+      data: {
+        site: '南侧退线 6m，东侧退线 4m',
+        brief: '',
+        site_data: {},
+      },
+    });
+    render(<MassingStage projectId={PROJECT_ID} />);
+
+    const viewer = await screen.findByTestId('massing-viewer-mock');
+    expect(viewer).toHaveAttribute('data-buildable', '56x34');
+    expect(viewer).toHaveAttribute('data-b1-status', 'ok');
+
+    // 把体块向南推到 oy=16（底边 16+20=36 > 可建南边 34），触发超退线告警
+    fireEvent.change(screen.getByLabelText('基点 Y (m)'), { target: { value: '16' } });
+    expect(viewer).toHaveAttribute('data-b1-status', 'setback');
+    expect(screen.getByText(/超出南侧退线 2 m/)).toBeInTheDocument();
+    expect(screen.getByText(/超退线 1 块/)).toBeInTheDocument();
+
+    // 继续推到 oy=22（底边 42 > 场地 40），升级为越红线告警
+    fireEvent.change(screen.getByLabelText('基点 Y (m)'), { target: { value: '22' } });
+    expect(viewer).toHaveAttribute('data-b1-status', 'redline');
+    expect(screen.getByText(/超出场地红线/)).toBeInTheDocument();
+    expect(screen.getByText(/越红线 1 块/)).toBeInTheDocument();
   });
 });
