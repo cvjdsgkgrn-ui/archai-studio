@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { subscribeAgentOpen } from '../../lib/agent-stage-prompts.js';
 import { CasesStage } from './CasesStage.js';
 
 const PROJECT_ID = 3;
@@ -49,20 +50,22 @@ beforeEach(() => {
 });
 
 describe('CasesStage', () => {
-  it('案例列表非空时渲染案例标题', () => {
+  it('案例列表非空时渲染案例标题与分类标签', () => {
     render(<CasesStage projectId={PROJECT_ID} />);
 
     expect(screen.getByText('某美术馆')).toBeInTheDocument();
     expect(screen.getByText('外形：整体盒子')).toBeInTheDocument();
+    expect(screen.getByText('功能：中庭串联')).toBeInTheDocument();
   });
 
-  it('列表为空时显示空态文案', () => {
+  it('列表为空时显示空态文案与 Agent 推荐入口', () => {
     useCasesMock.mockReturnValue({ data: [], isPending: false, error: null });
 
     render(<CasesStage projectId={PROJECT_ID} />);
 
     expect(screen.getByText('还没有案例。')).toBeInTheDocument();
     expect(screen.queryByText('某美术馆')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '让 Agent 推荐对标案例' })).toBeInTheDocument();
   });
 
   it('「添加案例」卡片与「添加」按钮存在', () => {
@@ -72,5 +75,31 @@ describe('CasesStage', () => {
 
     expect(screen.getByText('添加案例')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '添加' })).toBeInTheDocument();
+  });
+
+  it('支持通过顶部「提炼空间原型」与单卡「Agent 拆解」唤起 AgentDrawer', () => {
+    const onOpen = vi.fn();
+    const unsubscribe = subscribeAgentOpen(onOpen);
+    try {
+      render(<CasesStage projectId={PROJECT_ID} />);
+
+      fireEvent.click(screen.getByRole('button', { name: '提炼空间原型' }));
+      expect(onOpen).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('某美术馆'),
+        }),
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Agent 拆解' }));
+      expect(onOpen).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('拆解参考案例「某美术馆」'),
+        }),
+      );
+    } finally {
+      unsubscribe();
+    }
   });
 });
