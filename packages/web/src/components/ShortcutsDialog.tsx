@@ -1,5 +1,6 @@
 // 全局键盘快捷键一览弹窗（按 ? 打开）。
 import { useEffect } from 'react';
+import { ModalPortal } from './ModalPortal.js';
 import { useWorkspaceUi } from './Notifications.js';
 
 const SHORTCUTS = [
@@ -34,15 +35,16 @@ export function ShortcutsDialog() {
   if (!shortcutsOpen) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="shortcuts-dialog-title"
-      className="fixed inset-0 z-50 grid place-items-center bg-ink/40 p-4 backdrop-blur-[2px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setShortcutsOpen(false);
-      }}
-    >
+    <ModalPortal>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shortcuts-dialog-title"
+        className="fixed inset-0 z-[100] grid place-items-center bg-ink/40 p-4 backdrop-blur-[2px]"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) setShortcutsOpen(false);
+        }}
+      >
       <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-5 text-ink shadow-float">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -72,6 +74,7 @@ export function ShortcutsDialog() {
           ))}
         </ul>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

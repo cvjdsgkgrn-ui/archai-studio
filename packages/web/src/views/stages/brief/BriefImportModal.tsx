@@ -3,6 +3,7 @@ import type { ChangeEvent, ClipboardEvent } from 'react';
 import { Button } from '../../../components/Button.js';
 import { Input, Textarea } from '../../../components/Field.js';
 import { IconClose, IconUpload } from '../../../components/Icons.js';
+import { ModalPortal } from '../../../components/ModalPortal.js';
 import {
   extractBriefFile,
   getOcrStatus,
@@ -289,12 +290,13 @@ export function BriefImportModal({
   const nextBatchCount = hasMoreScanPages ? remainingEnd - remainingStart + 1 : 0;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-      aria-label="导入设计要求与智能拆解"
-    >
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="导入设计要求与智能拆解"
+      >
       <div className="flex max-h-[92vh] w-full max-w-[700px] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-line bg-surface-2/70 px-4 py-3">
           <div>
@@ -573,6 +575,7 @@ export function BriefImportModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

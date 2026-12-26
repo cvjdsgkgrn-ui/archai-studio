@@ -3,6 +3,7 @@ import type { ChangeEvent } from 'react';
 import { Button } from '../../../components/Button.js';
 import { Input, Label, Textarea } from '../../../components/Field.js';
 import { IconClose, IconUpload } from '../../../components/Icons.js';
+import { ModalPortal } from '../../../components/ModalPortal.js';
 import type { Case } from '../../../lib/types.js';
 import { normalizeCaseMeta } from './case-workbench.js';
 
@@ -78,12 +79,13 @@ export function CaseEditModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-      aria-label="编辑案例档案与结构化拆解"
-    >
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="编辑案例档案与结构化拆解"
+      >
       <div className="flex max-h-[90vh] w-full max-w-[660px] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-line bg-surface-2/70 px-4 py-3">
           <div>
@@ -242,6 +244,7 @@ export function CaseEditModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

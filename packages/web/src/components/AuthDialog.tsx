@@ -14,6 +14,7 @@ import { Button } from './Button.js';
 import { Callout } from './Callout.js';
 import { ErrorNote } from './ErrorNote.js';
 import { Input, Label } from './Field.js';
+import { ModalPortal } from './ModalPortal.js';
 import { type AuthTab, useWorkspaceUi } from './Notifications.js';
 
 const PRESET_GATEWAYS = [
@@ -185,15 +186,16 @@ export function AuthDialog() {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="auth-dialog-title"
-      className="fixed inset-0 z-50 grid place-items-center bg-ink/40 p-4 backdrop-blur-[2px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) closeAuth();
-      }}
-    >
+    <ModalPortal>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-dialog-title"
+        className="fixed inset-0 z-[100] grid place-items-center bg-ink/40 p-4 backdrop-blur-[2px]"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) closeAuth();
+        }}
+      >
       <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-5 text-ink shadow-float">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -490,6 +492,7 @@ export function AuthDialog() {
           {activeError ? <ErrorNote error={activeError} /> : null}
         </div>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

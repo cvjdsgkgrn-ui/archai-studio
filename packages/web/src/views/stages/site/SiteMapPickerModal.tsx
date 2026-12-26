@@ -4,6 +4,7 @@ import type { SiteLocation } from '@archai/core';
 import { Button } from '../../../components/Button.js';
 import { Input, Label } from '../../../components/Field.js';
 import { IconCamera, IconClose, IconMapPin, IconSearch } from '../../../components/Icons.js';
+import { ModalPortal } from '../../../components/ModalPortal.js';
 import {
   fileUrl,
   getSiteMapConfig,
@@ -466,29 +467,30 @@ export function SiteMapPickerModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-      aria-label="地图选址与底图截取"
-    >
-      <div className="flex w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
-        <div className="flex items-center justify-between border-b border-line bg-surface-2/70 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <IconMapPin size={15} className="text-accent" />
-            <div>
-              <h2 className="text-[13.5px] font-semibold text-ink">地图选址与底图导入</h2>
-              <p className="text-[11px] text-muted">
-                提供在线地图选点截屏（含自定义高速图源）与本地高清截图导入双路径，按需任选
-              </p>
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="地图选址与底图截取"
+      >
+        <div className="flex max-h-[92vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
+          <div className="flex shrink-0 items-center justify-between border-b border-line bg-surface-2/70 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <IconMapPin size={15} className="text-accent" />
+              <div>
+                <h2 className="text-[13.5px] font-semibold text-ink">地图选址与底图导入</h2>
+                <p className="text-[11px] text-muted">
+                  提供在线地图选点截屏（含自定义高速图源）与本地高清截图导入双路径，按需任选
+                </p>
+              </div>
             </div>
+            <Button size="sm" variant="ghost" aria-label="关闭地图选址" onClick={onClose}>
+              <IconClose size={14} />
+            </Button>
           </div>
-          <Button size="sm" variant="ghost" aria-label="关闭地图选址" onClick={onClose}>
-            <IconClose size={14} />
-          </Button>
-        </div>
 
-        <div className="grid gap-3 p-4">
+          <div className="grid gap-3 overflow-y-auto p-4">
           {/* 双路径主切换 */}
           <div
             className="grid grid-cols-2 gap-1.5 rounded-[10px] border border-line bg-surface-2/70 p-1"
@@ -859,6 +861,7 @@ export function SiteMapPickerModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

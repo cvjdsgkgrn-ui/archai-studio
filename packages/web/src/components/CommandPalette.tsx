@@ -7,6 +7,7 @@ import { api } from '../lib/api.js';
 import { useProjects, useSettings } from '../lib/queries.js';
 import { lastStage, navigate, type Route } from '../lib/router.js';
 import { applyTheme, type Theme } from '../lib/theme.js';
+import { ModalPortal } from './ModalPortal.js';
 import { useWorkspaceUi } from './Notifications.js';
 
 interface CommandItem {
@@ -159,15 +160,16 @@ export function CommandPalette({ route }: { route: Route }) {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="全局命令面板"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-ink/40 px-4 pt-[12vh] backdrop-blur-[2px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setPaletteOpen(false);
-      }}
-    >
+    <ModalPortal>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="全局命令面板"
+        className="fixed inset-0 z-[100] flex items-start justify-center bg-ink/40 px-4 pt-[12vh] backdrop-blur-[2px]"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) setPaletteOpen(false);
+        }}
+      >
       <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-surface shadow-float">
         <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
           <span className="text-xs font-semibold text-muted">⌘K</span>
@@ -258,6 +260,7 @@ export function CommandPalette({ route }: { route: Route }) {
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

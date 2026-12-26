@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from './Button.js';
+import { ModalPortal } from './ModalPortal.js';
 
 interface ConfirmOptions {
   title?: string;
@@ -49,32 +50,34 @@ function ConfirmDialog({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4 backdrop-blur-[1px]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
-    >
+    <ModalPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="archai-confirm-title"
-        className="w-full max-w-md rounded-xl border border-line-strong bg-surface p-5 text-ink shadow-float"
+        className="fixed inset-0 z-[100] grid place-items-center bg-black/45 p-4 backdrop-blur-[1px]"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onCancel();
+        }}
       >
-        <h2 id="archai-confirm-title" className="text-[14px] font-semibold text-ink">
-          {title}
-        </h2>
-        <p className="mt-2 whitespace-pre-line text-[12.5px] leading-relaxed text-muted">{message}</p>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button ref={cancelRef} size="sm" variant="secondary" onClick={onCancel}>
-            {cancelLabel}
-          </Button>
-          <Button size="sm" variant={tone} onClick={onConfirm}>
-            {confirmLabel}
-          </Button>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="archai-confirm-title"
+          className="w-full max-w-md rounded-xl border border-line-strong bg-surface p-5 text-ink shadow-float"
+        >
+          <h2 id="archai-confirm-title" className="text-[14px] font-semibold text-ink">
+            {title}
+          </h2>
+          <p className="mt-2 whitespace-pre-line text-[12.5px] leading-relaxed text-muted">{message}</p>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button ref={cancelRef} size="sm" variant="secondary" onClick={onCancel}>
+              {cancelLabel}
+            </Button>
+            <Button size="sm" variant={tone} onClick={onConfirm}>
+              {confirmLabel}
+            </Button>
+          </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }
 

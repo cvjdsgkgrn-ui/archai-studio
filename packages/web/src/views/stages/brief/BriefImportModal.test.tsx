@@ -63,9 +63,15 @@ describe('BriefImportModal — OCR 状态预检与长扫描 PDF 分段续识', (
     }));
 
     const onApply = vi.fn();
-    const { container } = render(
+    const { baseElement, container } = render(
       <BriefImportModal projectId={1} open onClose={vi.fn()} onApply={onApply} />,
     );
+
+    // 弹窗通过 ModalPortal 挂载到 document.body 顶层，避免被页面容器/抽屉遮挡
+    const dialog = screen.getByRole('dialog', { name: '导入设计要求与智能拆解' });
+    expect(dialog.parentElement).toBe(document.body);
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.className).toContain('z-[100]');
 
     // 1. 显示 macOS 原生离线 OCR 预检状态
     await waitFor(() => {
@@ -73,7 +79,7 @@ describe('BriefImportModal — OCR 状态预检与长扫描 PDF 分段续识', (
     });
 
     // 2. 上传 8 页扫描 PDF，首批自动识别第 1–5 页
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const input = baseElement.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input).toBeTruthy();
     const pdfFile = new File(['%PDF-1.4'], 'long-scan.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [pdfFile] } });

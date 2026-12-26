@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { ModalPortal } from './ModalPortal.js';
 
 export type ToastTone = 'info' | 'ok' | 'warn' | 'error';
 
@@ -185,33 +186,35 @@ export function WorkspaceUiProvider({ children }: { children: ReactNode }) {
     <WorkspaceUiContext.Provider value={value}>
       {children}
       {toasts.length ? (
-        <div
-          aria-live="polite"
-          className="pointer-events-none fixed bottom-20 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 sm:right-6"
-        >
-          {toasts.map((toast) => (
-            <div
-              key={toast.id}
-              className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs shadow-float ${TONE_CLASS[toast.tone]}`}
-            >
-              <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${DOT_CLASS[toast.tone]}`} />
-              <div className="min-w-0 flex-1">
-                <div className="font-medium leading-snug">{toast.title}</div>
-                {toast.detail ? (
-                  <div className="mt-0.5 text-[11px] leading-relaxed text-muted">{toast.detail}</div>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                aria-label="关闭通知"
-                onClick={() => dismissToast(toast.id)}
-                className="shrink-0 text-faint hover:text-ink"
+        <ModalPortal>
+          <div
+            aria-live="polite"
+            className="pointer-events-none fixed bottom-20 right-4 z-[110] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 sm:right-6"
+          >
+            {toasts.map((toast) => (
+              <div
+                key={toast.id}
+                className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs shadow-float ${TONE_CLASS[toast.tone]}`}
               >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
+                <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${DOT_CLASS[toast.tone]}`} />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium leading-snug">{toast.title}</div>
+                  {toast.detail ? (
+                    <div className="mt-0.5 text-[11px] leading-relaxed text-muted">{toast.detail}</div>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  aria-label="关闭通知"
+                  onClick={() => dismissToast(toast.id)}
+                  className="shrink-0 text-faint hover:text-ink"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        </ModalPortal>
       ) : null}
     </WorkspaceUiContext.Provider>
   );
