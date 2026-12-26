@@ -389,4 +389,61 @@ describe('S0 场地模块 · 端到端', () => {
     );
     expect(status).toBe(400);
   });
+
+  it('启用 ARCHAI_ADMIN_TOKEN 后，site-map/config、site-map/test 与 settings 写入受管理员鉴权保护', async () => {
+    const prev = process.env.ARCHAI_ADMIN_TOKEN;
+    process.env.ARCHAI_ADMIN_TOKEN = 'e2e-admin-secret';
+    try {
+      const cfg = await inject(app as NestFastifyApplication, 'GET', '/api/v1/site-map/config');
+      expect(cfg.status).toBe(200);
+      expect((cfg.body as { adminRequired: boolean }).adminRequired).toBe(true);
+
+      const lanTile = ['http:', '', '192.168.1.20:8080', 'tiles', '{z}', '{x}', '{y}.png'].join('/');
+      const noToken = await inject(app as NestFastifyApplication, 'PUT', '/api/v1/site-map/config', {
+        customTileUrl: lanTile,
+      });
+      expect(noToken.status).toBe(401);
+
+      const badToken = await inject(
+        app as NestFastifyApplication,
+        'PUT',
+        '/api/v1/site-map/config',
+        { customTileUrl: lanTile },
+        { 'x-archai-admin-token': 'wrong' },
+      );
+      expect(badToken.status).toBe(403);
+
+      const okSave = await inject(
+        app as NestFastifyApplication,
+        'PUT',
+        '/api/v1/site-map/config',
+        { customTileUrl: lanTile },
+        { 'x-archai-admin-token': 'e2e-admin-secret' },
+      );
+      expect(okSave.status).toBe(200);
+      expect((okSave.body as { activeSource: string }).activeSource).toBe('settings');
+
+      const testBlocked = await inject(app as NestFastifyApplication, 'POST', '/api/v1/site-map/test', {
+        source: 'custom',
+      });
+      expect(testBlocked.status).toBe(401);
+
+      const settingsBlocked = await inject(app as NestFastifyApplication, 'PUT', '/api/v1/settings', {
+        map: { customTileUrl: '' },
+      });
+      expect(settingsBlocked.status).toBe(401);
+
+      const settingsOk = await inject(
+        app as NestFastifyApplication,
+        'PUT',
+        '/api/v1/settings',
+        { map: { customTileUrl: '' } },
+        { authorization: 'Bearer e2e-admin-secret' },
+      );
+      expect(settingsOk.status).toBe(200);
+    } finally {
+      if (prev === undefined) delete process.env.ARCHAI_ADMIN_TOKEN;
+      else process.env.ARCHAI_ADMIN_TOKEN = prev;
+    }
+  });
 });

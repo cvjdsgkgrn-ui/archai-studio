@@ -22,6 +22,7 @@ type PickerRoute = 'online' | 'local';
 type TileStyle = 'osm' | 'satellite' | 'custom';
 
 const CUSTOM_TILE_STORAGE_KEY = 'archai_custom_map_tile_url';
+const ADMIN_TOKEN_SESSION_KEY = 'archai_admin_token';
 const TILE_SIZE = 256;
 const VIEW_W = 540;
 const VIEW_H = 320;
@@ -47,6 +48,24 @@ function saveCustomTileUrl(value: string): void {
     const trimmed = value.trim();
     if (trimmed) window.localStorage.setItem(CUSTOM_TILE_STORAGE_KEY, trimmed);
     else window.localStorage.removeItem(CUSTOM_TILE_STORAGE_KEY);
+  } catch {
+    /* 忽略隐私模式存储限制 */
+  }
+}
+
+function readSessionAdminToken(): string {
+  try {
+    return window.sessionStorage.getItem(ADMIN_TOKEN_SESSION_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSessionAdminToken(value: string): void {
+  try {
+    const trimmed = value.trim();
+    if (trimmed) window.sessionStorage.setItem(ADMIN_TOKEN_SESSION_KEY, trimmed);
+    else window.sessionStorage.removeItem(ADMIN_TOKEN_SESSION_KEY);
   } catch {
     /* 忽略隐私模式存储限制 */
   }
@@ -97,6 +116,8 @@ export function SiteMapPickerModal({
   const [customTileActive, setCustomTileActive] = useState(readSavedCustomTileUrl);
   const [customTileRevision, setCustomTileRevision] = useState(0);
   const [serverTileSource, setServerTileSource] = useState<'settings' | 'env' | 'none'>('none');
+  const [adminRequired, setAdminRequired] = useState(false);
+  const [adminToken, setAdminToken] = useState(readSessionAdminToken);
   const [savingCustomTile, setSavingCustomTile] = useState(false);
   const [testingCustomTile, setTestingCustomTile] = useState(false);
   const [localFile, setLocalFile] = useState<File | null>(null);
@@ -125,6 +146,7 @@ export function SiteMapPickerModal({
       .then((cfg) => {
         if (!active) return;
         setServerTileSource(cfg.activeSource);
+        setAdminRequired(Boolean(cfg.adminRequired));
         if (cfg.customTileUrl) {
           setCustomTileDraft(cfg.customTileUrl);
           setCustomTileActive('');
@@ -232,8 +254,10 @@ export function SiteMapPickerModal({
     setSavingCustomTile(true);
     setStatusMsg(null);
     try {
-      const cfg = await saveSiteMapConfig(next);
+      writeSessionAdminToken(adminToken);
+      const cfg = await saveSiteMapConfig(next, adminToken);
       setServerTileSource(cfg.activeSource);
+      setAdminRequired(Boolean(cfg.adminRequired));
       saveCustomTileUrl('');
       setCustomTileActive('');
       setCustomTileRevision((v) => v + 1);
@@ -243,6 +267,9 @@ export function SiteMapPickerModal({
           : '已清空本机自定义图源。',
       );
     } catch (err) {
+      if (err && typeof err === 'object' && 'status' in err && (err.status === 401 || err.status === 403)) {
+        setAdminRequired(true);
+      }
       setStatusMsg(err instanceof Error ? err.message : '保存本机图源失败');
     } finally {
       setSavingCustomTile(false);
@@ -253,7 +280,8 @@ export function SiteMapPickerModal({
     setTestingCustomTile(true);
     setStatusMsg(null);
     try {
-      const res = await testSiteMapTile('custom', customTileActive || undefined);
+      writeSessionAdminToken(adminToken);
+      const res = await testSiteMapTile('custom', customTileActive || undefined, adminToken);
       if (res.ok) {
         setStatusMsg(
           `图源连通正常（耗时 ${res.latencyMs} ms，样本瓦片 ${Math.round(((res.bytes ?? 0) / 1024) * 10) / 10} KB）。`,
@@ -262,6 +290,9 @@ export function SiteMapPickerModal({
         setStatusMsg(`图源连通失败：${res.error || '无法读取样本瓦片'}`);
       }
     } catch (err) {
+      if (err && typeof err === 'object' && 'status' in err && (err.status === 401 || err.status === 403)) {
+        setAdminRequired(true);
+      }
       setStatusMsg(err instanceof Error ? err.message : '连通测试失败');
     } finally {
       setTestingCustomTile(false);
@@ -603,6 +634,18 @@ export function SiteMapPickerModal({
                       {testingCustomTile ? '测试中…' : '测试连通'}
                     </Button>
                   </div>
+                  {adminRequired ? (
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        type="password"
+                        aria-label="管理员令牌"
+                        className="flex-1 text-[11px]"
+                        placeholder="服务端已启用管理员鉴权，请输入 ARCHAI_ADMIN_TOKEN（仅当前标签页有效）"
+                        value={adminToken}
+                        onChange={(e) => setAdminToken(e.target.value)}
+                      />
+                    </div>
+                  ) : null}
                   <p className="text-[10px] text-faint">
                     当前生效：{
                       serverTileSource === 'settings'
@@ -611,6 +654,7 @@ export function SiteMapPickerModal({
                           ? '服务端 .env（ARCHAI_MAP_TILE_URL）'
                           : '尚未配置自定义图源'
                     }
+                    {adminRequired ? ' · 已启用管理员鉴权' : ''}
                   </p>
                 </div>
               ) : null}

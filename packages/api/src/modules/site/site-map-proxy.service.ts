@@ -5,6 +5,7 @@
 //    - GET 查询参数透传的临时模板仅允许公网 HTTPS，防止未授权 GET SSRF；
 // 3. 地名搜索在 Nominatim 不可达或超时时自动降级到内置中国主要城市与地标索引。
 import { HttpError, badRequest } from '../../common/http-error.js';
+import { isAdminAuthRequired } from '../../common/admin-guard.js';
 
 export type MapTileSource = 'osm' | 'satellite' | 'custom';
 
@@ -25,6 +26,7 @@ export interface MapProxyConfigView {
   customTileUrl: string;
   hasEnvCustomTile: boolean;
   activeSource: 'settings' | 'env' | 'none';
+  adminRequired: boolean;
 }
 
 export interface MapSettingsStore {
@@ -197,6 +199,7 @@ export class SiteMapProxyService {
       customTileUrl: saved,
       hasEnvCustomTile,
       activeSource: saved ? 'settings' : hasEnvCustomTile ? 'env' : 'none',
+      adminRequired: isAdminAuthRequired(),
     };
   }
 

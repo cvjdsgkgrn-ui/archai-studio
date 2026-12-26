@@ -11,9 +11,11 @@ import {
   Put,
   Query,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
+import { AdminGuard } from '../../common/admin-guard.js';
 import type { SiteService } from './site.service.js';
 import type { SiteImportService, ImportDxfBody, ImportPdfBody, ImportSvgBody } from './site-import.service.js';
 import type { SiteMapProxyService } from './site-map-proxy.service.js';
@@ -99,13 +101,15 @@ export class SiteController {
   }
 
   @Put('site-map/config')
-  @ApiOperation({ summary: '保存本机自定义地图瓦片图源（持久化到 settings.json，支持内网/HTTP 自建图源）' })
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '保存本机自定义地图瓦片图源（需管理员鉴权，持久化到 settings.json）' })
   saveMapConfig(@Body() body: { customTileUrl?: string }) {
     return this.mapProxy.saveConfig(body?.customTileUrl);
   }
 
   @Post('site-map/test')
-  @ApiOperation({ summary: '测试指定地图图源或自定义瓦片模板的连通性与延迟' })
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '测试指定地图图源或自定义瓦片模板的连通性与延迟（需管理员鉴权）' })
   testMapTile(@Body() body: { source?: string; template?: string }) {
     return this.mapProxy.testTile(body?.source, body?.template);
   }

@@ -68,12 +68,18 @@ const OFFLINE_HINT = '连不上本地服务：确认本地服务（npm start / �
 
 async function request<T>(
   path: string,
-  options: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  options: {
+    method?: string;
+    body?: unknown;
+    signal?: AbortSignal;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<T> {
-  const { method = 'GET', body, signal } = options;
-  const init: RequestInit = { method, signal, headers: {} };
+  const { method = 'GET', body, signal, headers } = options;
+  const reqHeaders: Record<string, string> = { ...(headers ?? {}) };
+  const init: RequestInit = { method, signal, headers: reqHeaders };
   if (body !== undefined) {
-    (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
+    reqHeaders['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
 
@@ -98,9 +104,11 @@ import type { AgentStreamEvent } from './types.js';
 
 export const api = {
   get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
-  post: <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body }),
+  post: <T>(path: string, body: unknown = {}, headers?: Record<string, string>) =>
+    request<T>(path, { method: 'POST', body, headers }),
   patch: <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'PATCH', body }),
-  put: <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'PUT', body }),
+  put: <T>(path: string, body: unknown = {}, headers?: Record<string, string>) =>
+    request<T>(path, { method: 'PUT', body, headers }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 };
 
@@ -222,6 +230,7 @@ export interface SiteMapConfig {
   customTileUrl: string;
   hasEnvCustomTile: boolean;
   activeSource: 'settings' | 'env' | 'none';
+  adminRequired: boolean;
 }
 
 export interface SiteMapTestResult {
@@ -230,6 +239,11 @@ export interface SiteMapTestResult {
   bytes?: number;
   contentType?: string;
   error?: string;
+}
+
+function adminHeaders(adminToken?: string): Record<string, string> | undefined {
+  const token = adminToken?.trim();
+  return token ? { 'X-Archai-Admin-Token': token } : undefined;
 }
 
 export function searchSiteMap(query: string): Promise<{ results: SiteMapSearchItem[] }> {
@@ -242,15 +256,23 @@ export function getSiteMapConfig(): Promise<SiteMapConfig> {
   return api.get<SiteMapConfig>('/site-map/config');
 }
 
-export function saveSiteMapConfig(customTileUrl: string): Promise<SiteMapConfig> {
-  return api.put<SiteMapConfig>('/site-map/config', { customTileUrl });
+export function saveSiteMapConfig(
+  customTileUrl: string,
+  adminToken?: string,
+): Promise<SiteMapConfig> {
+  return api.put<SiteMapConfig>('/site-map/config', { customTileUrl }, adminHeaders(adminToken));
 }
 
 export function testSiteMapTile(
   source: 'osm' | 'satellite' | 'custom',
   template?: string,
+  adminToken?: string,
 ): Promise<SiteMapTestResult> {
-  return api.post<SiteMapTestResult>('/site-map/test', { source, template });
+  return api.post<SiteMapTestResult>(
+    '/site-map/test',
+    { source, template },
+    adminHeaders(adminToken),
+  );
 }
 
 /** 触发浏览器下载。用 <a download> 而不是 fetch+blob，省一次内存拷贝。 */
