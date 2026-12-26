@@ -254,30 +254,48 @@ describe('MassingStage', () => {
     expect(notifyMock).toHaveBeenCalledWith({ tone: 'ok', title: '已切换到服务端修订 r2' });
   });
 
-  it('体块触及退线或冲出红线时实时高亮并向 3D 视口与检查器传递告警', async () => {
-    useProjectMock.mockReturnValue({
-      data: {
-        site: '南侧退线 6m，东侧退线 4m',
-        brief: '',
-        site_data: {},
-      },
-    });
-    render(<MassingStage projectId={PROJECT_ID} />);
+  it('体块触及退线或冲出红线时实时高亮，并支持一键按超距唤起 Agent 退台纠偏', async () => {
+    const { subscribeAgentOpen } = await import('../../lib/agent-stage-prompts.js');
+    const spy = vi.fn();
+    const unsub = subscribeAgentOpen(spy);
+    try {
+      useProjectMock.mockReturnValue({
+        data: {
+          site: '南侧退线 6m，东侧退线 4m',
+          brief: '',
+          site_data: {},
+        },
+      });
+      render(<MassingStage projectId={PROJECT_ID} />);
 
-    const viewer = await screen.findByTestId('massing-viewer-mock');
-    expect(viewer).toHaveAttribute('data-buildable', '56x34');
-    expect(viewer).toHaveAttribute('data-b1-status', 'ok');
+      const viewer = await screen.findByTestId('massing-viewer-mock');
+      expect(viewer).toHaveAttribute('data-buildable', '56x34');
+      expect(viewer).toHaveAttribute('data-b1-status', 'ok');
 
-    // 把体块向南推到 oy=16（底边 16+20=36 > 可建南边 34），触发超退线告警
-    fireEvent.change(screen.getByLabelText('基点 Y (m)'), { target: { value: '16' } });
-    expect(viewer).toHaveAttribute('data-b1-status', 'setback');
-    expect(screen.getByText(/超出南侧退线 2 m/)).toBeInTheDocument();
-    expect(screen.getByText(/超退线 1 块/)).toBeInTheDocument();
+      // 把体块向南推到 oy=16（底边 16+20=36 > 可建南边 34），触发超退线告警
+      fireEvent.change(screen.getByLabelText('基点 Y (m)'), { target: { value: '16' } });
+      expect(viewer).toHaveAttribute('data-b1-status', 'setback');
+      expect(screen.getByText(/超出南侧退线 2 m/)).toBeInTheDocument();
+      expect(screen.getByText(/超退线 1 块/)).toBeInTheDocument();
 
-    // 继续推到 oy=22（底边 42 > 场地 40），升级为越红线告警
-    fireEvent.change(screen.getByLabelText('基点 Y (m)'), { target: { value: '22' } });
-    expect(viewer).toHaveAttribute('data-b1-status', 'redline');
-    expect(screen.getByText(/超出场地红线/)).toBeInTheDocument();
-    expect(screen.getByText(/越红线 1 块/)).toBeInTheDocument();
+      // 点击「一键退台纠偏」，自动携带超距与 massingId 唤起 AgentDrawer 并执行
+      fireEvent.click(screen.getByRole('button', { name: '一键退台纠偏' }));
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('南侧退台 2m'),
+        }),
+      );
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('id=b1');
+      expect(spy.mock.calls[0]?.[0]?.prompt).toContain('massingId=21');
+
+      // 继续推到 oy=22（底边 42 > 场地 40），升级为越红线告警
+      fireEvent.change(screen.getByLabelText('基点 Y (m)'), { target: { value: '22' } });
+      expect(viewer).toHaveAttribute('data-b1-status', 'redline');
+      expect(screen.getByText(/超出场地红线/)).toBeInTheDocument();
+      expect(screen.getByText(/越红线 1 块/)).toBeInTheDocument();
+    } finally {
+      unsub();
+    }
   });
 });

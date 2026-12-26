@@ -20,6 +20,7 @@ import {
 } from '../../lib/queries.js';
 import { openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
 import {
+  buildComplianceFixPrompt,
   evaluateMassingCompliance,
   resolveMassingSetbacks,
 } from '../../lib/massing-compliance.js';
@@ -595,6 +596,18 @@ function MassingWorkbenchCard({
                       `核验体块方案（massingId=${massing.id}）及体块「${selectedBlock.label}」是否越界或触及红线退线限制`,
                       { autoRun: true },
                     );
+                  }
+                : undefined
+            }
+            onAskAgentFixCompliance={
+              selectedBlock && compliance.byId[selectedBlock.id]?.status !== 'ok'
+                ? () => {
+                    const prompt = buildComplianceFixPrompt(
+                      selectedBlock,
+                      compliance.byId[selectedBlock.id],
+                      massing.id,
+                    );
+                    if (prompt) openAgentDrawerWithPrompt(prompt, { autoRun: true });
                   }
                 : undefined
             }

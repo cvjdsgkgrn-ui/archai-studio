@@ -283,5 +283,25 @@ describe('P5 Agent API', () => {
     };
     expect(checkBody.steps.some((s) => s.tool === 'check_constraints' && s.ok)).toBe(true);
     expect(checkBody.reply).toContain('红线与退线校核');
+
+    // 4. 一键按超距自动退台纠偏组合指令：先落库分方向退台（含 massingId），再复核红线退线
+    const fixRes = await inject(app as NestFastifyApplication, 'POST', '/api/v1/agent/run', {
+      projectId,
+      question: `对体块（id=${firstBlockId}，massingId=${massingId}）按超距自动退台纠偏：南侧退台 2m、东侧退台 1.5m，并重新核验红线退线合规`,
+      allowOfflineTools: true,
+    });
+    expect(fixRes.status).toBe(201);
+    const fixSteps = (
+      fixRes.body as { steps: { tool: string; args: Record<string, unknown>; ok: boolean }[] }
+    ).steps;
+    const formIdx = fixSteps.findIndex((s) => s.tool === 'save_massing_form');
+    const checkIdx = fixSteps.findIndex((s) => s.tool === 'check_constraints');
+    expect(formIdx).toBeGreaterThanOrEqual(0);
+    expect(checkIdx).toBeGreaterThan(formIdx);
+    expect(fixSteps[formIdx]?.ok).toBe(true);
+    expect(fixSteps[formIdx]?.args.massingId).toBe(massingId);
+    expect(fixSteps[formIdx]?.args.setbackS).toBe(2);
+    expect(fixSteps[formIdx]?.args.setbackE).toBe(1.5);
+    expect(fixSteps[checkIdx]?.ok).toBe(true);
   });
 });

@@ -30,6 +30,7 @@ export interface MassingInspectorPaneProps {
   onAskAgentSolar?: () => void;
   onAskAgentForm?: () => void;
   onAskAgentCheck?: () => void;
+  onAskAgentFixCompliance?: () => void;
   onExportModel: (format: 'glb' | 'gltf') => Promise<{ bytes: number; filename: string }>;
 }
 
@@ -55,6 +56,7 @@ export function MassingInspectorPane({
   onAskAgentSolar,
   onAskAgentForm,
   onAskAgentCheck,
+  onAskAgentFixCompliance,
   onExportModel,
 }: MassingInspectorPaneProps) {
   const selectedCompliance = selectedBlock ? complianceById?.[selectedBlock.id] : undefined;
@@ -131,13 +133,18 @@ export function MassingInspectorPane({
 
           {selectedAlert ? (
             <div
-              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
                 selectedCompliance?.status === 'redline'
                   ? 'border-danger/35 bg-danger-soft text-danger'
                   : 'border-warning/35 bg-warning-soft text-warning'
               }`}
             >
-              ⚠ {selectedAlert}
+              <span>⚠ {selectedAlert}</span>
+              {onAskAgentFixCompliance ? (
+                <Button size="sm" variant="secondary" onClick={onAskAgentFixCompliance}>
+                  一键退台纠偏
+                </Button>
+              ) : null}
             </div>
           ) : null}
 

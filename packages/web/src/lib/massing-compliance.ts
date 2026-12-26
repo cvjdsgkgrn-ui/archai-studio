@@ -19,6 +19,7 @@ export interface BlockCompliance {
   outsideRedline: boolean;
   outsideSetback: boolean;
   violatedSides: ViolationSide[];
+  overrunBySide: Partial<Record<ViolationSide, number>>;
   maxOverrunMeters: number;
   hasFormSetback: boolean;
 }
@@ -112,30 +113,41 @@ export function evaluateBlockCompliance(
   let maxRedlineOverrun = 0;
   let maxSetbackOverrun = 0;
   const sides = new Set<ViolationSide>();
+  const overrunBySide: Partial<Record<ViolationSide, number>> = {};
+  const recordSide = (side: ViolationSide, val: number) => {
+    if (val <= EPS) return;
+    sides.add(side);
+    const rounded = roundOverrun(val);
+    if (rounded > (overrunBySide[side] ?? 0)) overrunBySide[side] = rounded;
+  };
 
   for (let i = 0; i < layers; i += 1) {
     const pts = layerWorldPoints(block, i);
     for (const p of pts) {
+      const overBoxW = -p.x;
+      const overBoxE = p.x - ctx.siteW;
+      const overBoxN = -p.y;
+      const overBoxS = p.y - ctx.siteD;
       // 1) 场地红线检查（优先使用多边形场地含内洞，否则按矩形基地 [0, siteW]×[0, siteD]）
       if (hasPolygonSite) {
         if (!pointInSite(p, ctx.siteBoundary!, holes)) {
           outsideRedline = true;
-          const boxOver = Math.max(0, -p.x, p.x - ctx.siteW, -p.y, p.y - ctx.siteD);
+          const boxOver = Math.max(0, overBoxW, overBoxE, overBoxN, overBoxS);
           if (boxOver > maxRedlineOverrun) maxRedlineOverrun = boxOver;
+          recordSide('north', overBoxN);
+          recordSide('south', overBoxS);
+          recordSide('east', overBoxE);
+          recordSide('west', overBoxW);
         }
       } else {
-        const overW = -p.x;
-        const overE = p.x - ctx.siteW;
-        const overN = -p.y;
-        const overS = p.y - ctx.siteD;
-        const over = Math.max(overW, overE, overN, overS);
+        const over = Math.max(overBoxW, overBoxE, overBoxN, overBoxS);
         if (over > EPS) {
           outsideRedline = true;
           if (over > maxRedlineOverrun) maxRedlineOverrun = over;
-          if (overN > EPS) sides.add('north');
-          if (overS > EPS) sides.add('south');
-          if (overE > EPS) sides.add('east');
-          if (overW > EPS) sides.add('west');
+          recordSide('north', overBoxN);
+          recordSide('south', overBoxS);
+          recordSide('east', overBoxE);
+          recordSide('west', overBoxW);
         }
       }
 
@@ -149,10 +161,10 @@ export function evaluateBlockCompliance(
         if (over > EPS) {
           outsideSetback = true;
           if (over > maxSetbackOverrun) maxSetbackOverrun = over;
-          if (overN > EPS) sides.add('north');
-          if (overS > EPS) sides.add('south');
-          if (overE > EPS) sides.add('east');
-          if (overW > EPS) sides.add('west');
+          recordSide('north', overN);
+          recordSide('south', overS);
+          recordSide('east', overE);
+          recordSide('west', overW);
         }
       }
     }
@@ -174,6 +186,7 @@ export function evaluateBlockCompliance(
     outsideRedline,
     outsideSetback,
     violatedSides: [...sides],
+    overrunBySide,
     maxOverrunMeters: roundOverrun(outsideRedline ? Math.max(maxRedlineOverrun, maxSetbackOverrun) : maxSetbackOverrun),
     hasFormSetback,
   };
@@ -230,4 +243,26 @@ export function formatComplianceBadge(c: BlockCompliance | undefined): string | 
     return `超出场地红线${sideText ? `（${sideText}${overrunText}）` : overrunText ? `（${overrunText.trim()}）` : ''}`;
   }
   return `超出${sideText || '退线'}退线${overrunText}`;
+}
+
+const SIDE_ORDER: ViolationSide[] = ['north', 'south', 'east', 'west'];
+
+function ceilSetbackMeters(v: number): number {
+  return Math.max(0.5, Math.min(15, Math.ceil(v * 10) / 10));
+}
+
+/** 根据实时越界方向与超距，生成一键唤起 Agent 自动分方向退台纠偏的指令。 */
+export function buildComplianceFixPrompt(
+  block: Pick<MassingBlock, 'id' | 'label'>,
+  compliance: BlockCompliance | undefined,
+  massingId: number,
+): string | null {
+  if (!compliance || compliance.status === 'ok') return null;
+  const parts = SIDE_ORDER.filter((s) => (compliance.overrunBySide[s] ?? 0) > EPS).map(
+    (s) => `${SIDE_LABEL[s]}退台 ${ceilSetbackMeters(compliance.overrunBySide[s]!)}m`,
+  );
+  const actionText = parts.length
+    ? parts.join('、')
+    : `统一退台 ${ceilSetbackMeters(compliance.maxOverrunMeters || 1.5)}m`;
+  return `对体块「${block.label}」（id=${block.id}，massingId=${massingId}）按超距自动退台纠偏：${actionText}，并重新核验红线退线合规`;
 }

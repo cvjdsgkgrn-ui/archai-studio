@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MassingBlock } from './types.js';
 import {
+  buildComplianceFixPrompt,
   evaluateMassingCompliance,
   formatComplianceBadge,
   resolveMassingSetbacks,
@@ -115,5 +116,27 @@ describe('massing-compliance', () => {
     expect(res.byId.b1?.status).toBe('ok');
     expect(res.byId.b1?.hasFormSetback).toBe(true);
     expect(formatComplianceBadge(res.byId.b1)).toBeNull();
+    expect(buildComplianceFixPrompt({ id: 'b1', label: '主展厅' }, res.byId.b1, 21)).toBeNull();
+  });
+
+  it('按多方向超距生成可直接执行的 Agent 自动退台纠偏指令', () => {
+    const setbacks = resolveMassingSetbacks(
+      { site_data: { setbacks: { north: 5, south: 6, east: 4, west: 4 } } },
+      60,
+      40,
+    );
+    // 可建区 x=[4,56], y=[5,34]；体块东边到 57.3（超 1.3m），南边到 36.2（超 2.2m）
+    const res = evaluateMassingCompliance([makeBlock({ ox: 37.3, oy: 21.2, mW: 20, mD: 15 })], {
+      siteW: 60,
+      siteD: 40,
+      setbacks,
+    });
+    expect(res.byId.b1?.overrunBySide).toEqual({ east: 1.3, south: 2.2 });
+    const prompt = buildComplianceFixPrompt({ id: 'b1', label: '主展厅' }, res.byId.b1, 21);
+    expect(prompt).toContain('id=b1');
+    expect(prompt).toContain('massingId=21');
+    expect(prompt).toContain('南侧退台 2.2m');
+    expect(prompt).toContain('东侧退台 1.3m');
+    expect(prompt).toContain('红线退线合规');
   });
 });

@@ -606,30 +606,10 @@ export class AgentRunner {
     );
 
     const massingIdMatch = /massingId\s*=\s*(\d+)/i.exec(q);
-    if (/越界|退线|合规/.test(q) && massingIdMatch?.[1]) {
-      matched = true;
-      const cOut = await invoke('check_constraints', {
-        projectId: pid,
-        massingId: Number(massingIdMatch[1]),
-        setbacks: q,
-      });
-      if (cOut?.ok) {
-        const d = cOut.result as {
-          ok?: boolean;
-          movedOut?: number;
-          blocksOutOfBounds?: string[];
-          disclaimer?: string;
-        };
-        const statusText = d.ok
-          ? '未发现越界体块'
-          : `发现 ${d.movedOut ?? 0} 块越界（${(d.blocksOutOfBounds ?? []).join('、') || '见详情'}）`;
-        lines.push(`• 红线与退线校核：${statusText}（${d.disclaimer ?? '几何估算，不构成规范合规判定'}）。`);
-      }
-    }
-
     if (wantsFormEdit) {
       matched = true;
       const formArgs: Record<string, unknown> = { projectId: pid };
+      if (massingIdMatch?.[1]) formArgs.massingId = Number(massingIdMatch[1]);
       if (formIdMatch?.[1]) formArgs.blockId = formIdMatch[1];
       if (formRotMatch?.[1]) formArgs.rotDeg = Number(formRotMatch[1]);
       if (formRoofType) formArgs.roofType = formRoofType;
@@ -667,6 +647,27 @@ export class AgentRunner {
           const summary = (d.blocks ?? []).map((b) => `${b.label}(${b.layers}层/${b.mH}m)`).join('、');
           lines.push(`• ${d.massingId ? `已保存体块 #${d.massingId}` : '体块推导（未写库）'}：${summary}`);
         }
+      }
+    }
+
+    if (/越界|退线|合规/.test(q) && massingIdMatch?.[1]) {
+      matched = true;
+      const cOut = await invoke('check_constraints', {
+        projectId: pid,
+        massingId: Number(massingIdMatch[1]),
+        setbacks: q,
+      });
+      if (cOut?.ok) {
+        const d = cOut.result as {
+          ok?: boolean;
+          movedOut?: number;
+          blocksOutOfBounds?: string[];
+          disclaimer?: string;
+        };
+        const statusText = d.ok
+          ? '未发现越界体块'
+          : `发现 ${d.movedOut ?? 0} 块越界（${(d.blocksOutOfBounds ?? []).join('、') || '见详情'}）`;
+        lines.push(`• 红线与退线校核：${statusText}（${d.disclaimer ?? '几何估算，不构成规范合规判定'}）。`);
       }
     }
 
