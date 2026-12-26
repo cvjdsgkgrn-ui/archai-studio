@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Meta, Project, Zoning } from '../../lib/types.js';
 
@@ -7,6 +7,16 @@ vi.mock('../../components/ZoneCanvas.js', () => ({
   ZoneCanvas: () => <div data-testid="zone-canvas" />,
   zoneStyle: () => ({ fill: '#dbe1ea', line: '#9aa8bc' }),
 }));
+
+const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
+
+vi.mock('../../lib/router.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/router.js')>();
+  return {
+    ...actual,
+    navigate: navigateMock,
+  };
+});
 
 vi.mock('../../lib/queries.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/queries.js')>();
@@ -17,12 +27,14 @@ vi.mock('../../lib/queries.js', async (importOriginal) => {
     useZonings: vi.fn(),
     useMeta: vi.fn(),
     useCreateZoning: vi.fn(),
+    useCreateMassing: vi.fn(),
     useDeleteZoning: vi.fn(),
     useDuplicateZoning: vi.fn(),
   };
 });
 
 import {
+  useCreateMassing,
   useCreateZoning,
   useDeleteZoning,
   useDuplicateZoning,
@@ -123,9 +135,11 @@ function setZonings(zonings: Zoning[]) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.mocked(useProject).mockReturnValue(queryResult(project));
   vi.mocked(useMeta).mockReturnValue(queryResult(meta));
   vi.mocked(useCreateZoning).mockReturnValue(mutationResult());
+  vi.mocked(useCreateMassing).mockReturnValue(mutationResult());
   vi.mocked(useDeleteZoning).mockReturnValue(mutationResult());
   vi.mocked(useDuplicateZoning).mockReturnValue(mutationResult());
   setZonings([zoning]);
@@ -148,11 +162,23 @@ describe('ZoningStage', () => {
     expect(screen.queryByText('方案 A · 沿街展开')).not.toBeInTheDocument();
   });
 
-  it('主操作按钮存在', async () => {
+  it('主操作按钮存在，且支持从分区卡片一键生成体块并跳转到体块阶段', async () => {
+    const createMassingMutate = vi.fn((_body, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.();
+    });
+    vi.mocked(useCreateMassing).mockReturnValue({
+      ...(mutationResult() as Record<string, unknown>),
+      mutate: createMassingMutate,
+    } as never);
+
     render(<ZoningStage projectId={1} />);
 
     const button = await screen.findByRole('button', { name: '生成一版' });
     expect(button).toBeInTheDocument();
     expect(button).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '生成体块 →' }));
+    expect(createMassingMutate).toHaveBeenCalledWith({ zoning_id: 7 }, expect.any(Object));
+    expect(navigateMock).toHaveBeenCalledWith({ name: 'project', projectId: 1, stage: 'massing' });
   });
 });

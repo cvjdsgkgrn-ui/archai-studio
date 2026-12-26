@@ -10,8 +10,10 @@ import { Select } from '../../components/Field.js';
 import { useWorkspaceUi } from '../../components/Notifications.js';
 import {
   useCreateMassing,
+  useCreateZoning,
   useDeleteMassing,
   useMassings,
+  useOverview,
   useProject,
   useSite,
   useUpdateMassing,
@@ -634,14 +636,18 @@ function MassingWorkbenchCard({
 }
 
 export function MassingStage({ projectId }: { projectId: number }) {
+  const { notify } = useWorkspaceUi();
   const massings = useMassings(projectId);
   const zonings = useZonings(projectId);
   const site = useSite(projectId);
   const project = useProject(projectId);
+  const overview = useOverview(projectId);
   const create = useCreateMassing(projectId);
+  const createZoning = useCreateZoning(projectId);
   const remove = useDeleteMassing(projectId);
   const [zoningId, setZoningId] = useState<string>('');
   const [showInfo, setShowInfo] = useState(false);
+  const [syncingPipeline, setSyncingPipeline] = useState(false);
   const { askConfirm, dialog } = useConfirmDialog();
 
   const latestMassing = massings.data?.[0] ?? null;
@@ -652,13 +658,65 @@ export function MassingStage({ projectId }: { projectId: number }) {
   const areaMatch = areaKnown && siteAreaRounded === massingAreaRounded;
   const areaMismatch = areaKnown && siteAreaRounded !== massingAreaRounded;
 
+  const topSiteW =
+    Number(latestMassing?.rules.site?.width) || Number(project.data?.site_data?.width) || 80;
+  const topSiteD =
+    Number(latestMassing?.rules.site?.depth) || Number(project.data?.site_data?.depth) || 60;
+  const topSetbacks = useMemo(
+    () => resolveMassingSetbacks(project.data ?? null, topSiteW, topSiteD),
+    [project.data, topSiteW, topSiteD],
+  );
+
+  const staleMassing = overview.data?.stale?.massing;
+  const staleZoning = overview.data?.stale?.zoning;
+
   const blocksOutside = massings.data?.[0]
     ? massings.data[0].blocks.filter((b) => blockOutsideSite(b, site.data ?? null)).length
     : 0;
 
   const generate = () => {
-    create.mutate({ zoning_id: zoningId ? Number(zoningId) : null });
+    create.mutate(
+      { zoning_id: zoningId ? Number(zoningId) : null },
+      {
+        onSuccess: () => notify({ tone: 'ok', title: '已生成一版新体块' }),
+      },
+    );
   };
+
+  const generateFromLatestZoning = () => {
+    create.mutate(
+      { zoning_id: null },
+      {
+        onSuccess: () => notify({ tone: 'ok', title: '已按最新分区生成体块' }),
+      },
+    );
+  };
+
+  const syncZoningAndGenerateMassing = async () => {
+    setSyncingPipeline(true);
+    try {
+      const baseSiteData = { ...(project.data?.site_data ?? {}) } as Record<string, unknown>;
+      if (site.data && site.data.boundary.length >= 3) {
+        delete baseSiteData.width;
+        delete baseSiteData.depth;
+        delete baseSiteData.area;
+      }
+      const nextZoning = await createZoning.mutateAsync({
+        brief: project.data?.brief ?? '',
+        site: project.data?.site ?? '',
+        site_data: baseSiteData,
+        name: '',
+      });
+      await create.mutateAsync({ zoning_id: nextZoning.id });
+      notify({ tone: 'ok', title: '已同步最新分区并生成体块' });
+    } catch {
+      // 错误由 createZoning.error / create.error 原样展示
+    } finally {
+      setSyncingPipeline(false);
+    }
+  };
+
+  const busyGenerating = create.isPending || createZoning.isPending || syncingPipeline;
 
   return (
     <div className="grid w-full min-w-0 gap-3.5 [&>*]:min-w-0">
@@ -677,7 +735,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
                 ]}
               />
             </div>
-            <Button variant="primary" size="sm" onClick={generate} disabled={create.isPending}>
+            <Button variant="primary" size="sm" onClick={generate} disabled={busyGenerating}>
               {create.isPending ? '生成中…' : '生成体块'}
             </Button>
           </div>
@@ -702,6 +760,11 @@ export function MassingStage({ projectId }: { projectId: number }) {
                 ) : null}
               </>
             ) : null}
+            {topSetbacks ? (
+              <span className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">
+                退线 N{topSetbacks.north} S{topSetbacks.south} E{topSetbacks.east} W{topSetbacks.west} m
+              </span>
+            ) : null}
             <button
               type="button"
               onClick={() => setShowInfo((v) => !v)}
@@ -718,8 +781,35 @@ export function MassingStage({ projectId }: { projectId: number }) {
             把分区抬成米制体块（不选分区默认用最新一版）。层数、层高、GFA、容积率在 3D 拖动时前端实时预演，点击「保存体块」后由后端确定性校验并写入版本；分区删了也不会错——生成时已把基地快照写进 rules。
           </div>
         ) : null}
+        {createZoning.error ? <ErrorNote error={createZoning.error} /> : null}
         {create.error ? <ErrorNote error={create.error} /> : null}
       </div>
+
+      {staleMassing && massings.data && massings.data.length > 0 ? (
+        <Callout tone="warn" title="上游设计条件已更新，当前体块可能已过期">
+          <span>{staleMassing.reasons.join('；')}</span>
+          <span className="ml-2 inline-flex flex-wrap items-center gap-2 align-middle">
+            {staleZoning ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => void syncZoningAndGenerateMassing()}
+                disabled={busyGenerating}
+              >
+                {syncingPipeline ? '同步中…' : '先同步分区再生成体块'}
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant={staleZoning ? 'secondary' : 'primary'}
+              onClick={generateFromLatestZoning}
+              disabled={busyGenerating}
+            >
+              {create.isPending && !syncingPipeline ? '生成中…' : '按最新分区重新生成'}
+            </Button>
+          </span>
+        </Callout>
+      ) : null}
 
       {massings.isPending ? (
         <p className="py-8 text-center text-sm text-faint">读取中…</p>
@@ -728,9 +818,41 @@ export function MassingStage({ projectId }: { projectId: number }) {
       ) : massings.data.length === 0 ? (
         <Pane role="supporting">
           <Empty>
-            还没有体块。先有一版分区，再点上面的「生成体块」。
-            <p className="mt-1 text-[11px] text-muted">上一阶段：分区（第 5 阶段）先生成一版。</p>
-            <p className="mt-1 text-[11px] text-muted">生成后可以直接在 3D 中推拉塑形，并导出 OBJ / DXF / IFC。</p>
+            {(zonings.data?.length ?? 0) === 0 ? (
+              <>
+                <p>还没有体块，当前也没有功能分区。</p>
+                <p className="mt-1 text-[11px] text-muted">
+                  可以直接一键按任务书与场地条件生成分区并抬成 3D 体块，生成后即可推拉塑形与导出。
+                </p>
+                <div className="mt-3 flex justify-center">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void syncZoningAndGenerateMassing()}
+                    disabled={busyGenerating}
+                  >
+                    {syncingPipeline ? '生成中…' : '一键生成分区并抬体块'}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p>还没有体块。已有 {zonings.data?.length ?? 0} 版分区可直接抬成 3D 体块。</p>
+                <p className="mt-1 text-[11px] text-muted">
+                  生成后可以直接在 3D 中推拉塑形、核验红线退线，并导出 OBJ / DXF / IFC。
+                </p>
+                <div className="mt-3 flex justify-center">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={generateFromLatestZoning}
+                    disabled={busyGenerating}
+                  >
+                    {create.isPending ? '生成中…' : '立即由最新分区生成体块'}
+                  </Button>
+                </div>
+              </>
+            )}
           </Empty>
         </Pane>
       ) : (

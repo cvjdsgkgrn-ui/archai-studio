@@ -10,6 +10,7 @@ import { Input, Label } from '../../components/Field.js';
 import { useWorkspaceUi } from '../../components/Notifications.js';
 import { ZoneCanvas } from '../../components/ZoneCanvas.js';
 import {
+  useCreateMassing,
   useCreateZoning,
   useDeleteZoning,
   useDuplicateZoning,
@@ -19,7 +20,8 @@ import {
   useZonings,
 } from '../../lib/queries.js';
 import { download, fileUrl } from '../../lib/api.js';
-import type { Zone } from '../../lib/types.js';
+import { navigate } from '../../lib/router.js';
+import type { Zone, Zoning } from '../../lib/types.js';
 import { zoneRect } from '../../lib/zone-geometry.js';
 import { ZoneEditor } from './ZoneEditor.js';
 
@@ -72,12 +74,29 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   const zonings = useZonings(projectId);
   const meta = useMeta();
   const create = useCreateZoning(projectId);
+  const createMassing = useCreateMassing(projectId);
   const remove = useDeleteZoning(projectId);
   const duplicate = useDuplicateZoning(projectId);
   const [name, setName] = useState('');
   const [openId, setOpenId] = useState<number | null>(null);
+  const [liftingId, setLiftingId] = useState<number | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const { askConfirm, dialog } = useConfirmDialog();
+
+  const liftToMassing = (z: Zoning) => {
+    setLiftingId(z.id);
+    createMassing.mutate(
+      { zoning_id: z.id },
+      {
+        onSuccess: () => {
+          setLiftingId(null);
+          notify({ tone: 'ok', title: `已由分区「${z.name}」生成体块` });
+          navigate({ name: 'project', projectId, stage: 'massing' });
+        },
+        onError: () => setLiftingId(null),
+      },
+    );
+  };
 
   // 列表按最新一版在前，故第一项即最新版；只做只读比对，不触发额外请求。
   const latestZoning = zonings.data?.[0] ?? null;
@@ -232,6 +251,14 @@ export function ZoningStage({ projectId }: { projectId: number }) {
               note={`${z.zone_count} 个分区 · 基地 ${z.site_w}×${z.site_d} m · ${z.site_area} ㎡ · revision ${z.revision}`}
               actions={
                 <>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => liftToMassing(z)}
+                    disabled={createMassing.isPending}
+                  >
+                    {liftingId === z.id ? '生成中…' : '生成体块 →'}
+                  </Button>
                   <Button size="sm" onClick={() => download(fileUrl.zoningSvg(z.id), `zoning-${z.id}.svg`)}>
                     导出 SVG
                   </Button>
@@ -302,6 +329,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
           );
         })
       )}
+      {createMassing.error ? <ErrorNote error={createMassing.error} /> : null}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
       {duplicate.error ? <ErrorNote error={duplicate.error} /> : null}
       {dialog}

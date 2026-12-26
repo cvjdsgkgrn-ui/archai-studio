@@ -47,7 +47,10 @@ const {
   useZoningsMock,
   useSiteMock,
   useProjectMock,
+  useOverviewMock,
   createMutateMock,
+  createMutateAsyncMock,
+  createZoningMutateAsyncMock,
   updateMutateMock,
   deleteMutateMock,
   notifyMock,
@@ -56,7 +59,10 @@ const {
   useZoningsMock: vi.fn(),
   useSiteMock: vi.fn(),
   useProjectMock: vi.fn(),
+  useOverviewMock: vi.fn(),
   createMutateMock: vi.fn(),
+  createMutateAsyncMock: vi.fn(),
+  createZoningMutateAsyncMock: vi.fn(),
   updateMutateMock: vi.fn(),
   deleteMutateMock: vi.fn(),
   notifyMock: vi.fn(),
@@ -67,7 +73,18 @@ vi.mock('../../lib/queries.js', () => ({
   useZonings: useZoningsMock,
   useSite: useSiteMock,
   useProject: useProjectMock,
-  useCreateMassing: () => ({ mutate: createMutateMock, isPending: false, error: null }),
+  useOverview: useOverviewMock,
+  useCreateMassing: () => ({
+    mutate: createMutateMock,
+    mutateAsync: createMutateAsyncMock,
+    isPending: false,
+    error: null,
+  }),
+  useCreateZoning: () => ({
+    mutateAsync: createZoningMutateAsyncMock,
+    isPending: false,
+    error: null,
+  }),
   useUpdateMassing: () => ({ mutate: updateMutateMock, isPending: false, error: null, data: null }),
   useDeleteMassing: () => ({ mutate: deleteMutateMock, isPending: false, error: null }),
   useUploadAttachment: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -115,6 +132,9 @@ beforeEach(() => {
   useMassingsMock.mockReturnValue({ data: [BASE_MASSING], isPending: false, error: null });
   useZoningsMock.mockReturnValue({ data: [{ id: 5, name: '分区方案 A' }] });
   useProjectMock.mockReturnValue({ data: { site: '', brief: '', site_data: {} } });
+  useOverviewMock.mockReturnValue({ data: { stale: {} } });
+  createZoningMutateAsyncMock.mockResolvedValue({ id: 99 });
+  createMutateAsyncMock.mockResolvedValue({ id: 100 });
   useSiteMock.mockReturnValue({
     data: {
       area: 2400,
@@ -298,5 +318,47 @@ describe('MassingStage', () => {
     } finally {
       unsub();
     }
+  });
+
+  it('顶部展示规划退线摘要，上游过期时支持一键先同步分区再生成体块', async () => {
+    useProjectMock.mockReturnValue({
+      data: { site: '南侧退线 6m，东侧退线 4m', brief: '社区文化馆', site_data: {} },
+    });
+    useOverviewMock.mockReturnValue({
+      data: {
+        stale: {
+          zoning: { reasons: ['场地已更新'], upstream: ['site'] },
+          massing: { reasons: ['场地与分区已更新'], upstream: ['site', 'zoning'] },
+        },
+      },
+    });
+
+    render(<MassingStage projectId={PROJECT_ID} />);
+
+    expect(screen.getByText('退线 N0 S6 E4 W0 m')).toBeInTheDocument();
+    expect(screen.getByText('上游设计条件已更新，当前体块可能已过期')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '先同步分区再生成体块' }));
+    await vi.waitFor(() => {
+      expect(createZoningMutateAsyncMock).toHaveBeenCalledTimes(1);
+      expect(createMutateAsyncMock).toHaveBeenCalledWith({ zoning_id: 99 });
+    });
+  });
+
+  it('空态按是否有分区分别提供一键生成分区并抬体块或由最新分区生成体块', async () => {
+    useMassingsMock.mockReturnValue({ data: [], isPending: false, error: null });
+    useZoningsMock.mockReturnValue({ data: [] });
+
+    const { rerender } = render(<MassingStage projectId={PROJECT_ID} />);
+    fireEvent.click(screen.getByRole('button', { name: '一键生成分区并抬体块' }));
+    await vi.waitFor(() => {
+      expect(createZoningMutateAsyncMock).toHaveBeenCalledTimes(1);
+      expect(createMutateAsyncMock).toHaveBeenCalledWith({ zoning_id: 99 });
+    });
+
+    useZoningsMock.mockReturnValue({ data: [{ id: 5, name: '分区方案 A' }] });
+    rerender(<MassingStage projectId={PROJECT_ID} />);
+    fireEvent.click(screen.getByRole('button', { name: '立即由最新分区生成体块' }));
+    expect(createMutateMock).toHaveBeenCalledWith({ zoning_id: null }, expect.any(Object));
   });
 });
