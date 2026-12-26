@@ -1,10 +1,11 @@
 // 独立右侧浮动 Agent 弹窗（⌘J / Ctrl+J，Esc 收起）：
-// 与工作台彻底解耦，仅作为一个浮动弹窗存在，不占用工作台主界面任何格位。
+// 与工作台彻底解耦：默认只读隔离不写库、按实际写入工具精确刷新缓存、展开时隔离后台工作台快捷键。
 import { STAGES } from '@archai/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   getNextStepPrompts,
+  setAgentDrawerOpenState,
   subscribeAgentOpen,
   subscribeAgentToggle,
 } from '../lib/agent-stage-prompts.js';
@@ -24,6 +25,7 @@ import { AgentComposer } from '../views/agent/AgentComposer.js';
 import { AgentStepRow, formatAgentTrace } from './AgentTrace.js';
 import { Button } from './Button.js';
 import { ErrorNote } from './ErrorNote.js';
+import { IconClose, IconShieldCheck, IconShieldLock, IconSparkles } from './Icons.js';
 import { useWorkspaceUi } from './Notifications.js';
 
 const TOOL_TO_STAGE: Record<string, string> = {
@@ -51,6 +53,20 @@ const TOOL_TO_STAGE: Record<string, string> = {
   save_deepen_check: 'deepen',
 };
 
+/** 只有实际写库成功的工具才会触发对应工作台缓存刷新，彻底避免只读提问干扰工作台草稿。 */
+const WRITE_TOOL_QUERY_KEYS: Record<string, string[]> = {
+  save_brief: ['project', 'site'],
+  save_case: ['cases'],
+  save_debate: ['debates'],
+  save_zoning: ['zonings'],
+  save_massing: ['massings'],
+  save_massing_form: ['massings'],
+  save_style: ['styles'],
+  append_note: ['chain'],
+  save_asset: ['assets', 'attachments'],
+  save_deepen_check: ['deepen', 'deepen-checklist', 'deepen-history'],
+};
+
 export function AgentDrawer({
   projectId,
   stage,
@@ -73,8 +89,11 @@ export function AgentDrawer({
 
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState('');
-  const [allowWrite, setAllowWrite] = useState(true);
+  // 默认只读隔离模式：不主动改动工作台数据，需设计师显式开启「允许写入」才允许落库。
+  const [allowWrite, setAllowWrite] = useState(false);
   const [allowOfflineTools, setAllowOfflineTools] = useState(true);
+  const [writeHintNotice, setWriteHintNotice] = useState<string | null>(null);
+  const [lastSyncSummary, setLastSyncSummary] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [liveSteps, setLiveSteps] = useState<AgentStep[]>([]);
   const [streamError, setStreamError] = useState<unknown>(null);
@@ -87,6 +106,12 @@ export function AgentDrawer({
     [stage],
   );
 
+  // 广播开关状态，使后台工作台在 Agent 弹窗展开时自动隔离快捷键，且导航轨高亮当前状态。
+  useEffect(() => {
+    setAgentDrawerOpenState(open);
+    return () => setAgentDrawerOpenState(false);
+  }, [open]);
+
   // 切换项目时同步上下文并重置会话与流状态
   useEffect(() => {
     setPickedProject(projectId ? String(projectId) : '');
@@ -94,6 +119,8 @@ export function AgentDrawer({
     setLiveSteps([]);
     setStreamError(null);
     setPendingUserText(null);
+    setWriteHintNotice(null);
+    setLastSyncSummary(null);
   }, [projectId]);
 
   useEffect(() => {
@@ -105,25 +132,23 @@ export function AgentDrawer({
   const ai = tools.data?.ai;
   const aiBlocked = ai ? !ai.ready || ai.provider === 'mock' : false;
 
-  const invalidateProjectArtifacts = (pid: number | null) => {
-    if (!pid) return;
-    for (const key of [
-      'overview',
-      'site',
-      'zonings',
-      'massings',
-      'chain',
-      'cases',
-      'debates',
-      'styles',
-      'assets',
-      'attachments',
-      'project',
-      'deepen',
-      'deepen-checklist',
-      'deepen-history',
-    ]) {
+  const invalidateAffectedQueries = (pid: number | null, writtenTools: Set<string>) => {
+    if (!pid || writtenTools.size === 0) return;
+    const keys = new Set<string>(['overview']);
+    const stageLabels = new Set<string>();
+    for (const tool of writtenTools) {
+      for (const key of WRITE_TOOL_QUERY_KEYS[tool] ?? []) {
+        keys.add(key);
+      }
+      const stageKey = TOOL_TO_STAGE[tool];
+      const label = stageKey ? STAGES.find((s) => s.key === stageKey)?.label : null;
+      if (label) stageLabels.add(label);
+    }
+    for (const key of keys) {
       void qc.invalidateQueries({ queryKey: [key, pid] });
+    }
+    if (stageLabels.size > 0) {
+      setLastSyncSummary(`已同步工作台：${Array.from(stageLabels).join('、')}`);
     }
   };
 
@@ -154,9 +179,11 @@ export function AgentDrawer({
     setStreamError(null);
     setLiveSteps([]);
     setPendingUserText(clean);
+    setWriteHintNotice(null);
 
     const ac = new AbortController();
     abortRef.current = ac;
+    const writtenTools = new Set<string>();
 
     try {
       let sid = activeSessionId;
@@ -189,6 +216,9 @@ export function AgentDrawer({
         (evt) => {
           if (evt.type === 'step') {
             setLiveSteps((prev) => [...prev, evt.step]);
+            if (evt.step.ok && WRITE_TOOL_QUERY_KEYS[evt.step.tool]) {
+              writtenTools.add(evt.step.tool);
+            }
           } else if (evt.type === 'error') {
             setStreamError(new Error(evt.error));
           }
@@ -199,7 +229,9 @@ export function AgentDrawer({
       if (!promptOverride) setQuestion('');
       void qc.invalidateQueries({ queryKey: ['agentSessions'] });
       if (sid) void qc.invalidateQueries({ queryKey: ['agentSession', sid] });
-      if (allowWrite) invalidateProjectArtifacts(activeProjectId);
+      if (allowWrite && writtenTools.size > 0) {
+        invalidateAffectedQueries(activeProjectId, writtenTools);
+      }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setStreamError(err);
@@ -214,6 +246,8 @@ export function AgentDrawer({
 
   const submitPromptRef = useRef(submitPrompt);
   submitPromptRef.current = submitPrompt;
+  const allowWriteRef = useRef(allowWrite);
+  allowWriteRef.current = allowWrite;
 
   // 订阅独立弹窗开关（来自左侧导航轨 Agent 按钮或命令面板）
   useEffect(() => {
@@ -222,8 +256,13 @@ export function AgentDrawer({
 
   // 订阅工作台上下文直连（如 3D 体块检查器一键带选中体块参数唤起 Agent）
   useEffect(() => {
-    return subscribeAgentOpen(({ prompt, autoRun }) => {
+    return subscribeAgentOpen(({ prompt, autoRun, requiresWrite }) => {
       setOpen(true);
+      if (requiresWrite && !allowWriteRef.current) {
+        setWriteHintNotice('当前处于只读隔离模式，若需 Agent 直接写回工作台请开启上方「允许写入」。');
+      } else {
+        setWriteHintNotice(null);
+      }
       if (autoRun) {
         void submitPromptRef.current(prompt);
       } else {
@@ -232,13 +271,14 @@ export function AgentDrawer({
     });
   }, []);
 
-  // ⌘J / Ctrl+J 切换弹窗，Esc 收起弹窗
+  // ⌘J / Ctrl+J 切换弹窗，Esc 收起弹窗并阻止向工作台泄漏
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         setOpen((v) => !v);
       } else if (e.key === 'Escape' && open && !e.defaultPrevented) {
+        e.preventDefault();
         setOpen(false);
       }
     };
@@ -263,7 +303,7 @@ export function AgentDrawer({
           aria-label="打开 Agent 弹窗"
           className="inline-flex h-10 items-center gap-2 rounded-full border border-accent/40 bg-surface px-3.5 text-xs font-semibold text-ink shadow-float transition-all hover:-translate-y-0.5 hover:border-accent hover:text-accent"
         >
-          <span className="text-accent">✦</span>
+          <IconSparkles size={14} className="text-accent" />
           <span>Agent</span>
           <kbd className="hidden rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] font-normal text-faint sm:inline">
             ⌘J
@@ -281,8 +321,8 @@ export function AgentDrawer({
       {/* 弹窗顶栏：阶段上下文 + 新对话 + 收起 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2/60 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-xs font-semibold text-accent">
-            ✦
+          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+            <IconSparkles size={13} />
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -296,7 +336,7 @@ export function AgentDrawer({
             <div className="truncate text-[10.5px] text-muted">
               {aiBlocked
                 ? allowOfflineTools
-                  ? '离线确定性工具路由 · 可直接读写项目'
+                  ? '离线确定性工具路由 · 独立隔离层'
                   : '离线模式'
                 : `已接入 ${ai?.model ?? '模型'}`}
             </div>
@@ -318,12 +358,65 @@ export function AgentDrawer({
             aria-label="收起助手"
             title="收起（Esc 或 ⌘J）"
             onClick={() => setOpen(false)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-sm text-muted transition-colors hover:bg-surface hover:text-ink"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
           >
-            ×
+            <IconClose size={14} />
           </button>
         </div>
       </div>
+
+      {/* 工作台隔离状态栏：默认只读不写库，显式切换才授权同步工作台 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 bg-surface px-3.5 py-1.5 text-[10.5px]">
+        <div className="flex items-center gap-1.5 text-muted">
+          {allowWrite ? (
+            <IconShieldCheck size={13} className="text-warning" />
+          ) : (
+            <IconShieldLock size={13} className="text-success" />
+          )}
+          <span className={allowWrite ? 'font-medium text-warning' : 'font-medium text-success'}>
+            {allowWrite ? '已授权写入工作台' : '只读隔离模式'}
+          </span>
+          <span className="hidden text-faint sm:inline">
+            {allowWrite ? '· 写操作将精确同步对应阶段' : '· 不改动主画布与草稿'}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={allowWrite}
+          aria-label="切换工作台写入权限"
+          onClick={() => {
+            setAllowWrite((v) => !v);
+            setWriteHintNotice(null);
+          }}
+          className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+            allowWrite
+              ? 'border-warning/40 bg-warning-soft text-warning hover:border-warning'
+              : 'border-line bg-surface-2 text-muted hover:border-line-strong hover:text-ink'
+          }`}
+        >
+          {allowWrite ? '切回只读隔离' : '允许写入'}
+        </button>
+      </div>
+
+      {writeHintNotice ? (
+        <div className="border-b border-warning/30 bg-warning-soft/70 px-3.5 py-1.5 text-[10.5px] text-warning">
+          {writeHintNotice}
+        </div>
+      ) : null}
+
+      {lastSyncSummary ? (
+        <div className="flex items-center justify-between border-b border-success/25 bg-success-soft/60 px-3.5 py-1 text-[10.5px] text-success">
+          <span>{lastSyncSummary}</span>
+          <button
+            type="button"
+            onClick={() => setLastSyncSummary(null)}
+            className="text-[10px] opacity-75 hover:opacity-100"
+          >
+            知道了
+          </button>
+        </div>
+      ) : null}
 
       {/* 会话选择条（仅在已有多个历史会话时显示） */}
       {(sessions.data?.length ?? 0) > 1 ? (

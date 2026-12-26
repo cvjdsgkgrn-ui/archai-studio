@@ -114,10 +114,61 @@ describe('AgentDrawer 独立侧边弹窗', () => {
       expect.objectContaining({
         projectId: 1,
         stage: 'massing',
+        allowWrite: false,
         question: '核算体块「主展厅」（id=b1，总高 12m，北纬 32°）冬至日照影长',
       }),
       expect.any(Function),
       expect.any(AbortSignal),
     );
+  });
+
+  it('默认处于只读隔离模式，显式开启「允许写入」后才允许写库并精确同步受影响阶段', async () => {
+    mocks.streamAgent.mockImplementation(
+      async (
+        _req: unknown,
+        onEvent: (evt: {
+          type: string;
+          step?: { round: number; tool: string; ok: boolean; ms: number; summary: string };
+        }) => void,
+      ) => {
+        onEvent({
+          type: 'step',
+          step: { round: 1, tool: 'save_massing_form', ok: true, ms: 12, summary: '已更新体块' },
+        });
+      },
+    );
+    const qc = new QueryClient();
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={qc}>
+        <AgentDrawer projectId={1} stage="massing" />
+      </QueryClientProvider>,
+    );
+
+    // 1. 收到带 requiresWrite 的工作台指令时，保持只读隔离并给出授权提示
+    act(() => {
+      openAgentDrawerWithPrompt('一键平移纠偏', { autoRun: false, requiresWrite: true });
+    });
+    expect(screen.getByText('只读隔离模式')).toBeInTheDocument();
+    expect(screen.getByText(/当前处于只读隔离模式/)).toBeInTheDocument();
+
+    // 2. 显式开启「允许写入」并发送后，streamAgent 携带 allowWrite=true 且仅刷新 massings + overview
+    fireEvent.click(screen.getByRole('switch', { name: '切换工作台写入权限' }));
+    expect(screen.getByText('已授权写入工作台')).toBeInTheDocument();
+
+    await act(async () => {
+      openAgentDrawerWithPrompt('把主展厅向北平移 2m', { autoRun: true });
+    });
+
+    expect(mocks.streamAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ allowWrite: true }),
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+    const invalidatedKeys = invalidateSpy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey));
+    expect(invalidatedKeys).toContain(JSON.stringify(['massings', 1]));
+    expect(invalidatedKeys).toContain(JSON.stringify(['overview', 1]));
+    expect(invalidatedKeys).not.toContain(JSON.stringify(['cases', 1]));
+    expect(screen.getByText('已同步工作台：体块')).toBeInTheDocument();
   });
 });

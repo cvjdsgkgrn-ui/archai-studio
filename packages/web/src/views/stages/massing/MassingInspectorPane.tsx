@@ -1,6 +1,18 @@
 import { MetricStrip, Pane } from '../../../components/AdaptiveLayout.js';
 import { Button } from '../../../components/Button.js';
 import { Input, Label, Select } from '../../../components/Field.js';
+import {
+  IconAlertTriangle,
+  IconAlignCenterX,
+  IconAlignCenterY,
+  IconAlignEast,
+  IconAlignNorth,
+  IconAlignSouth,
+  IconAlignWest,
+  IconDistributeX,
+  IconDistributeY,
+  IconSparkles,
+} from '../../../components/Icons.js';
 import type { MassingEditMode } from '../../../components/MassingViewer.js';
 import { formatComplianceBadge, type BlockCompliance } from '../../../lib/massing-compliance.js';
 import {
@@ -218,21 +230,22 @@ export function MassingInspectorPane({
                   <div className="grid grid-cols-3 gap-1">
                     {(
                       [
-                        ['west', '西对齐'],
-                        ['centerX', '东西居中'],
-                        ['east', '东对齐'],
-                        ['north', '北对齐'],
-                        ['centerY', '南北居中'],
-                        ['south', '南对齐'],
+                        ['west', '西对齐', IconAlignWest],
+                        ['centerX', '东西居中', IconAlignCenterX],
+                        ['east', '东对齐', IconAlignEast],
+                        ['north', '北对齐', IconAlignNorth],
+                        ['centerY', '南北居中', IconAlignCenterY],
+                        ['south', '南对齐', IconAlignSouth],
                       ] as const
-                    ).map(([axis, label]) => (
+                    ).map(([axis, label, Icon]) => (
                       <button
                         key={axis}
                         type="button"
                         onClick={() => onAlignBlocks(axis)}
-                        className="rounded-md border border-line bg-surface px-1.5 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-surface px-1.5 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
                       >
-                        {label}
+                        <Icon size={11} className="text-muted" />
+                        <span>{label}</span>
                       </button>
                     ))}
                   </div>
@@ -241,23 +254,25 @@ export function MassingInspectorPane({
                       <button
                         type="button"
                         onClick={() => onDistributeBlocks('x')}
-                        className="rounded-md border border-line bg-surface px-2 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
                       >
-                        X 等距分布
+                        <IconDistributeX size={11} className="text-muted" />
+                        <span>X 等距分布</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => onDistributeBlocks('y')}
-                        className="rounded-md border border-line bg-surface px-2 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft/50"
                       >
-                        Y 等距分布
+                        <IconDistributeY size={11} className="text-muted" />
+                        <span>Y 等距分布</span>
                       </button>
                     </div>
                   ) : null}
                 </div>
               ) : (
                 <p className="text-[10px] text-faint">
-                  勾选 ≥2 块可对齐，≥3 块可等距分布（支持 ⌘Z 撤销）
+                  勾选 ≥2 块或在 3D 视口按住 Shift 点击可多选对齐（支持 ⌘Z 撤销）
                 </p>
               )}
             </div>
@@ -271,7 +286,10 @@ export function MassingInspectorPane({
                   : 'border-warning/35 bg-warning-soft text-warning'
               }`}
             >
-              <span>⚠ {selectedAlert}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <IconAlertTriangle size={12} />
+                <span>{selectedAlert}</span>
+              </span>
               {onAskAgentFixCompliance ? (
                 <Button size="sm" variant="secondary" onClick={onAskAgentFixCompliance}>
                   {selectedCompliance?.groundFloorViolation ? '一键平移纠偏' : '一键退台纠偏'}
@@ -516,7 +534,10 @@ export function MassingInspectorPane({
               {onAskAgentSolar || onAskAgentForm || onAskAgentCheck ? (
                 <div className="grid gap-1.5 rounded-lg border border-accent/25 bg-accent-soft/35 p-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-ink">✦ Agent 协同</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink">
+                      <IconSparkles size={12} className="text-accent" />
+                      <span>Agent 协同</span>
+                    </span>
                     {dirty ? (
                       <span className="text-[10px] text-warning">草稿未保存，写库前请先 ⌘S</span>
                     ) : (

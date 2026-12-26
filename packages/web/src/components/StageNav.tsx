@@ -7,6 +7,7 @@ import {
   STAGE_COUNT_KEY,
 } from '../lib/stage-groups.js';
 import type { StageStaleInfo } from '../lib/types.js';
+import { StageIcon } from './Icons.js';
 
 /** 圆点样式与提示语只由阶段状态决定，不参与任何进度判定。 */
 const DOT_CLASS: Record<StageStatus, string> = {
@@ -157,7 +158,14 @@ export function StageNav({
                           </span>
                         )}
 
-                        <span className="truncate font-medium">{stage.label}</span>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <StageIcon
+                            stageKey={stage.key}
+                            size={13}
+                            className={active ? 'text-accent' : 'text-faint'}
+                          />
+                          <span className="truncate font-medium">{stage.label}</span>
+                        </span>
 
                         <span className="flex items-center justify-end gap-1.5">
                           {itemCount !== null && itemCount > 0 ? (

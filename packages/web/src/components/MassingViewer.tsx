@@ -43,6 +43,7 @@ import {
   facadeQuadsToPositions,
   normalizeRotDeg,
 } from '../lib/massing-form.js';
+import { isAgentDrawerOpen } from '../lib/agent-stage-prompts.js';
 import { exportObjectAsGltf } from '../lib/massing-export.js';
 import type { MassingBlock } from '../lib/types.js';
 
@@ -195,6 +196,8 @@ export function MassingViewer({
   fallbackSrc,
   selectedId: controlledSelectedId,
   onSelect,
+  multiSelectedIds = undefined,
+  onToggleMultiSelect = undefined,
   editable = false,
   editMode = 'transform',
   snap = 0.5,
@@ -223,6 +226,8 @@ export function MassingViewer({
   fallbackSrc: string;
   selectedId?: string | null;
   onSelect?: (id: string | null) => void;
+  multiSelectedIds?: string[];
+  onToggleMultiSelect?: (id: string) => void;
   editable?: boolean;
   editMode?: MassingEditMode;
   snap?: SnapStep;
@@ -302,6 +307,7 @@ export function MassingViewer({
     renderStyle,
     selectedId,
     setSelected,
+    onToggleMultiSelect,
     onPreviewBlock,
     onCommitBlock,
   });
@@ -318,6 +324,7 @@ export function MassingViewer({
     renderStyle,
     selectedId,
     setSelected,
+    onToggleMultiSelect,
     onPreviewBlock,
     onCommitBlock,
   };
@@ -327,9 +334,10 @@ export function MassingViewer({
     runtimeRef.current?.applyView(kind);
   }, []);
 
-  // 1/2/3 切视角。
+  // 1/2/3 切视角（Agent 弹窗展开时隔离快捷键，避免误触后台视口）。
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isAgentDrawerOpen()) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -692,6 +700,10 @@ export function MassingViewer({
       setPointerFromEvent(e);
       const hit = ray.intersectObjects(runtime.blockMeshes, false)[0];
       const id = (hit?.object.userData.blockId as string | undefined) ?? null;
+      if (e.shiftKey && id && propsRef.current.onToggleMultiSelect) {
+        propsRef.current.onToggleMultiSelect(id);
+        return;
+      }
       propsRef.current.setSelected(id);
     };
 
@@ -1223,6 +1235,31 @@ export function MassingViewer({
       if (clipPivot) runtime.clipGroup.add(clipPivot);
     }
 
+    // 多选对齐辅助轮廓（除当前主选体块外的其它已多选体块）
+    if (multiSelectedIds && multiSelectedIds.length > 0) {
+      const multiOutlineMat = new THREE.LineBasicMaterial({
+        color: new THREE.Color('#0891b2'),
+        transparent: true,
+        opacity: 0.85,
+        clippingPlanes,
+      });
+      for (const mid of multiSelectedIds) {
+        if (mid === selectedId) continue;
+        const mb = blocks.find((x) => x.id === mid);
+        if (!mb) continue;
+        const mh = blockTotalHeight(mb);
+        const pivot = new THREE.Group();
+        pivot.position.set(mb.ox + mb.mW / 2, 0, mb.oy + mb.mD / 2);
+        pivot.rotation.y = (normalizeRotDeg(mb.rotDeg) * Math.PI) / 180;
+        const box = new THREE.BoxGeometry(mb.mW + 0.08, mh + 0.08, mb.mD + 0.08);
+        const wrap = new THREE.LineSegments(new THREE.EdgesGeometry(box), multiOutlineMat);
+        box.dispose();
+        wrap.position.set(0, mb.baseElev + mh / 2, 0);
+        pivot.add(wrap);
+        runtime.gizmoGroup.add(pivot);
+      }
+    }
+
     // 选中轮廓 + 可编辑 3D 推拉/移动/缩放/顶点手柄
     const selectedBlock = selectedId ? blocks.find((x) => x.id === selectedId) : null;
     if (selectedBlock) {
@@ -1392,6 +1429,7 @@ export function MassingViewer({
   }, [
     blocks,
     selectedId,
+    multiSelectedIds,
     siteBoundary,
     siteHoles,
     buildableRect,

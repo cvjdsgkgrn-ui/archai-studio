@@ -20,7 +20,8 @@ import {
   useUploadAttachment,
   useZonings,
 } from '../../lib/queries.js';
-import { openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
+import { IconCompare } from '../../components/Icons.js';
+import { isAgentDrawerOpen, openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
 import {
   buildComplianceFixPrompt,
   evaluateMassingCompliance,
@@ -381,6 +382,7 @@ function MassingWorkbenchCard({
   useEffect(() => {
     if (index !== 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isAgentDrawerOpen()) return;
       const cur = shortcutRef.current;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 's') {
@@ -565,6 +567,8 @@ function MassingWorkbenchCard({
               fallbackSrc={fileUrl.massingAxo(massing.id)}
               selectedId={selectedId}
               onSelect={setSelectedId}
+              multiSelectedIds={activeMultiIds}
+              onToggleMultiSelect={toggleMultiSelect}
               editable
               editMode={editMode}
               snap={snap}
@@ -652,7 +656,7 @@ function MassingWorkbenchCard({
                       compliance.byId[selectedBlock.id],
                       massing.id,
                     );
-                    if (prompt) openAgentDrawerWithPrompt(prompt, { autoRun: true });
+                    if (prompt) openAgentDrawerWithPrompt(prompt, { autoRun: true, requiresWrite: true });
                   }
                 : undefined
             }
@@ -734,7 +738,8 @@ function MassingSchemeCompareBar({
       note={`共 ${rows.length} 版体块 · 以最新版「${rows[0]?.massing.name ?? ''}」为 GFA 基准`}
       actions={
         <Button size="sm" variant="secondary" onClick={askAgentCompare}>
-          ✦ 让 Agent 对比方案
+          <IconCompare size={12} />
+          <span>✦ 让 Agent 对比方案</span>
         </Button>
       }
       bodyClassName="overflow-x-auto p-0"

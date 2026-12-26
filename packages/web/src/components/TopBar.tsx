@@ -3,6 +3,7 @@ import { STAGES } from '@archai/core';
 import { useHealth, useProject } from '../lib/queries.js';
 import { navigate, SETTINGS_SECTION_META, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
+import { IconBell, IconKeyboard, IconSearch } from './Icons.js';
 import { useWorkspaceUi } from './Notifications.js';
 
 /**
@@ -105,8 +106,9 @@ export function TopBar({ route }: { route: Route }) {
           onClick={() => setPaletteOpen(true)}
           aria-label="打开命令面板"
           title="命令面板与全局搜索 (⌘K)"
-          className="hidden h-7 items-center gap-2 rounded-full border border-line bg-surface px-2.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-ink md:inline-flex"
+          className="hidden h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-ink md:inline-flex"
         >
+          <IconSearch size={12} className="text-faint" />
           <span>搜索项目 / 阶段</span>
           <kbd className="rounded bg-surface-2 px-1 text-[9.5px] text-faint">⌘K</kbd>
         </button>
@@ -117,9 +119,9 @@ export function TopBar({ route }: { route: Route }) {
           onClick={() => setShortcutsOpen(true)}
           aria-label="快捷键说明"
           title="键盘快捷键 (?)"
-          className="hidden h-7 w-7 place-items-center rounded-full border border-line bg-surface text-[11px] font-medium text-muted hover:border-line-strong hover:text-ink sm:grid"
+          className="hidden h-7 w-7 place-items-center rounded-full border border-line bg-surface text-muted hover:border-line-strong hover:text-ink sm:grid"
         >
-          ?
+          <IconKeyboard size={13} />
         </button>
 
         {/* 通知中心 */}
@@ -133,17 +135,9 @@ export function TopBar({ route }: { route: Route }) {
               setBellOpen(next);
               if (next) markAllRead();
             }}
-            className="relative grid h-7 w-7 place-items-center rounded-full border border-line bg-surface text-[11px] text-muted hover:border-line-strong hover:text-ink"
+            className="relative grid h-7 w-7 place-items-center rounded-full border border-line bg-surface text-muted hover:border-line-strong hover:text-ink"
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M15 17H9m9-5a6 6 0 1 0-12 0c0 3.5-1.5 5-1.5 5h15S18 15.5 18 12Z"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <IconBell size={13} />
             {unread > 0 ? (
               <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-danger" />
             ) : null}

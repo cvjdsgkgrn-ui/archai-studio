@@ -443,4 +443,20 @@ describe('MassingStage', () => {
       unsub();
     }
   });
+
+  it('Agent 弹窗展开时隔离后台 3D 工作台快捷键，不误触发体块旋转或移动', async () => {
+    const { setAgentDrawerOpenState } = await import('../../lib/agent-stage-prompts.js');
+    try {
+      render(<MassingStage projectId={PROJECT_ID} />);
+      setAgentDrawerOpenState(true);
+      fireEvent.keyDown(window, { key: ']' });
+      expect(screen.getByLabelText('旋转角数值')).toHaveValue(0);
+
+      setAgentDrawerOpenState(false);
+      fireEvent.keyDown(window, { key: ']' });
+      expect(screen.getByLabelText('旋转角数值')).toHaveValue(5);
+    } finally {
+      setAgentDrawerOpenState(false);
+    }
+  });
 });

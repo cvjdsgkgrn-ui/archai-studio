@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { toggleAgentDrawer } from '../lib/agent-stage-prompts.js';
+import {
+  isAgentDrawerOpen,
+  subscribeAgentOpenState,
+  toggleAgentDrawer,
+} from '../lib/agent-stage-prompts.js';
 import { navigate, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
 import { useAuthSession, useLogoutAuth } from '../lib/queries.js';
@@ -54,6 +58,9 @@ const NAV_ITEMS: { name: 'projects' | 'settings'; label: string; icon: () => Rea
  */
 export function AppRail({ route }: { route: Route }) {
   const activeName = route.name === 'project' ? 'projects' : route.name;
+  const [agentOpen, setAgentOpen] = useState(isAgentDrawerOpen);
+
+  useEffect(() => subscribeAgentOpenState(setAgentOpen), []);
 
   return (
     <aside
@@ -110,9 +117,14 @@ export function AppRail({ route }: { route: Route }) {
       <button
         type="button"
         aria-label="Agent"
-        title="打开 / 收起 Agent 侧边弹窗（⌘J）"
+        aria-pressed={agentOpen}
+        title={agentOpen ? '收起 Agent 侧边弹窗（⌘J）' : '打开 Agent 侧边弹窗（⌘J）'}
         onClick={toggleAgentDrawer}
-        className="group mb-1 flex w-11 flex-col items-center justify-center gap-0.5 rounded-[10px] border border-line bg-surface py-2 text-accent shadow-sm transition-all duration-150 hover:border-accent hover:bg-accent-soft/70 sm:w-[54px]"
+        className={`group mb-1 flex w-11 flex-col items-center justify-center gap-0.5 rounded-[10px] border py-2 shadow-sm transition-all duration-150 sm:w-[54px] ${
+          agentOpen
+            ? 'border-accent bg-accent text-surface'
+            : 'border-line bg-surface text-accent hover:border-accent hover:bg-accent-soft/70'
+        }`}
       >
         <AgentIcon />
         <span className="hidden text-[9.5px] font-medium leading-none tracking-tight sm:block">

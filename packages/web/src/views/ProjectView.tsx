@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import { STAGES } from '@archai/core';
 import { Callout } from '../components/Callout.js';
 import { ErrorNote } from '../components/ErrorNote.js';
+import { IconPanelLeft } from '../components/Icons.js';
 import { PageHead } from '../components/PageHead.js';
 import { StageNav } from '../components/StageNav.js';
 import { StaleSyncButton } from '../components/StaleSyncButton.js';
@@ -105,15 +106,36 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
             title={known?.label ?? stage}
             description={known?.description}
             actions={
-              <button
-                type="button"
-                onClick={toggleNav}
-                title="切换阶段导航栏（⌘\）"
-                className="hidden h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[11px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink lg:inline-flex"
-              >
-                <span>{navPane.collapsed ? '展开阶段栏' : '收起阶段栏'}</span>
-                <kbd className="rounded bg-surface-2 px-1 text-[9.5px] text-faint">⌘\</kbd>
-              </button>
+              <div className="flex items-center gap-2">
+                {known && overview.data ? (
+                  overview.data.stale?.[stage] ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning-soft px-2.5 py-1 text-[10.5px] font-medium text-warning">
+                      <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                      待同步
+                    </span>
+                  ) : overview.data.stages?.[stage] === 'done' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success-soft px-2.5 py-1 text-[10.5px] font-medium text-success">
+                      <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                      已有产物
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10.5px] font-medium text-muted">
+                      <span className="h-1.5 w-1.5 rounded-full bg-faint" />
+                      进行中
+                    </span>
+                  )
+                ) : null}
+                <button
+                  type="button"
+                  onClick={toggleNav}
+                  title="切换阶段导航栏（⌘\）"
+                  className="hidden h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[11px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink lg:inline-flex"
+                >
+                  <IconPanelLeft size={13} />
+                  <span>{navPane.collapsed ? '展开阶段栏' : '收起阶段栏'}</span>
+                  <kbd className="rounded bg-surface-2 px-1 text-[9.5px] text-faint">⌘\</kbd>
+                </button>
+              </div>
             }
           />
 

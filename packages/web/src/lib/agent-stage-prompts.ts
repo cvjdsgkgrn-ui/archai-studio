@@ -233,12 +233,17 @@ type AgentToggleListener = () => void;
 interface AgentDrawerPromptRequest {
   prompt: string;
   autoRun?: boolean;
+  /** 显式标明该指令意图写入工作台数据，用于只读隔离模式下给出清晰授权提示。 */
+  requiresWrite?: boolean;
 }
 
 type AgentOpenListener = (request: AgentDrawerPromptRequest) => void;
+type AgentOpenStateListener = (open: boolean) => void;
 
 const toggleListeners = new Set<AgentToggleListener>();
 const openListeners = new Set<AgentOpenListener>();
+const openStateListeners = new Set<AgentOpenStateListener>();
+let agentDrawerOpen = false;
 let pendingHandoff: AgentHandoff | null = null;
 
 export function subscribeAgentToggle(listener: AgentToggleListener): () => void {
@@ -255,6 +260,26 @@ export function subscribeAgentOpen(listener: AgentOpenListener): () => void {
   };
 }
 
+/** 同步 Agent 浮层开关状态，用于隔离工作台快捷键并让侧边导航轨高亮当前状态。 */
+export function setAgentDrawerOpenState(open: boolean): void {
+  if (agentDrawerOpen === open) return;
+  agentDrawerOpen = open;
+  for (const listener of openStateListeners) {
+    listener(open);
+  }
+}
+
+export function isAgentDrawerOpen(): boolean {
+  return agentDrawerOpen;
+}
+
+export function subscribeAgentOpenState(listener: AgentOpenStateListener): () => void {
+  openStateListeners.add(listener);
+  return () => {
+    openStateListeners.delete(listener);
+  };
+}
+
 /** 切换右侧浮动 Agent 弹窗（不离开当前工作台页面）。 */
 export function toggleAgentDrawer(): void {
   for (const listener of toggleListeners) {
@@ -265,11 +290,12 @@ export function toggleAgentDrawer(): void {
 /** 原地展开右侧浮动 Agent 弹窗并预填（或立即执行）一段带上下文的指令。 */
 export function openAgentDrawerWithPrompt(
   prompt: string,
-  options: { autoRun?: boolean } = {},
+  options: { autoRun?: boolean; requiresWrite?: boolean } = {},
 ): void {
   const payload: AgentDrawerPromptRequest = {
     prompt,
     autoRun: options.autoRun === true,
+    requiresWrite: options.requiresWrite === true,
   };
   for (const listener of openListeners) {
     listener(payload);
