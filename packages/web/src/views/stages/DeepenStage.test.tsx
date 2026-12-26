@@ -43,14 +43,15 @@ const CHECKLIST = {
 const HISTORY = { ok: true, projectId: PROJECT_ID, runs: [] };
 
 // vi.mock 会被提升到 import 之前，桩函数得先用 vi.hoisted 建好。
-const { getMock, postMock } = vi.hoisted(() => ({
+const { getMock, postMock, patchMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
   postMock: vi.fn(),
+  patchMock: vi.fn(),
 }));
 
 vi.mock('../../lib/api.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/api.js')>();
-  return { ...actual, api: { get: getMock, post: postMock } };
+  return { ...actual, api: { get: getMock, post: postMock, patch: patchMock } };
 });
 
 /** 按 URL 尾段分派：三个接口前缀一样，只能从最长的那条往前比；查询串先剥掉再比。 */
@@ -63,6 +64,7 @@ function stubApi() {
     return Promise.reject(new Error(`没有打桩的 URL：${path}`));
   });
   postMock.mockResolvedValue({ ok: false, projectId: PROJECT_ID, note: '本用例不提交判定' });
+  patchMock.mockResolvedValue({ id: PROJECT_ID });
 }
 
 function renderStage() {
@@ -329,6 +331,47 @@ describe('DeepenStage', () => {
       expect(postMock).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/massings`, {
         zoning_id: 55,
       });
+    });
+  });
+
+  it('内置建筑平面图工作台：支持 GB/T 50104 剖切标高调整、画墙笔刷调高、放斜柱/侧拉柱并持久化保存', async () => {
+    const user = userEvent.setup();
+    renderStage();
+    await settle();
+
+    // 默认按 GB/T 50104 规范在 1F +1.20m 剖切
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.20 m）/)).toBeInTheDocument();
+
+    // 切换快捷剖切标高 +1.5m
+    await user.click(screen.getByRole('button', { name: '+1.5m' }));
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
+
+    // 切换至画墙笔刷，校验墙高输入框存在并可调整
+    await user.click(screen.getByRole('button', { name: '画墙笔刷' }));
+    const wallH = screen.getByLabelText('笔刷墙高');
+    expect(wallH).toBeInTheDocument();
+    await user.clear(wallH);
+    await user.type(wallH, '2.8');
+
+    // 切换至放柱模式，支持斜柱与侧拉柱
+    await user.click(screen.getByRole('button', { name: '放柱' }));
+    expect(screen.getByRole('button', { name: '斜柱' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '侧拉柱' })).toBeInTheDocument();
+
+    // 保存平面构件到项目 site_data.floorPlan
+    await user.click(screen.getByRole('button', { name: '保存平面构件' }));
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        `/projects/${PROJECT_ID}`,
+        expect.objectContaining({
+          site_data: expect.objectContaining({
+            floorPlan: expect.objectContaining({
+              version: 1,
+              cutOffsetM: 1.5,
+            }),
+          }),
+        }),
+      );
     });
   });
 });

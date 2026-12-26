@@ -14,6 +14,7 @@ import {
   useOverview,
   useProject,
   useSite,
+  useUpdateProject,
   useZonings,
 } from '../../lib/queries.js';
 import { navigate } from '../../lib/router.js';
@@ -31,6 +32,7 @@ import { DeepenChecklistPane } from './deepen/DeepenChecklistPane.js';
 import { DeepenHistoryPane } from './deepen/DeepenHistoryPane.js';
 import { DeepenInstructionPane } from './deepen/DeepenInstructionPane.js';
 import { DeepenToolbarPane } from './deepen/DeepenToolbarPane.js';
+import { FloorPlanStudio } from './deepen/FloorPlanStudio.js';
 
 /** 深化：说明、接口状态、回校判定与成果包下载。 */
 export function DeepenStage({ projectId }: { projectId: number }) {
@@ -42,6 +44,7 @@ export function DeepenStage({ projectId }: { projectId: number }) {
   const overview = useOverview(projectId);
   const createZoning = useCreateZoning(projectId);
   const createMassing = useCreateMassing(projectId);
+  const updateProject = useUpdateProject();
   const latestMassing = massings.data?.[0] ?? null;
 
   /** 柱网跨度（米），默认 8×8，与后端 core 的默认值一致。 */
@@ -212,6 +215,29 @@ export function DeepenStage({ projectId }: { projectId: number }) {
           ) : null}
           {createZoning.error ? <ErrorNote error={createZoning.error} /> : null}
           {createMassing.error ? <ErrorNote error={createMassing.error} /> : null}
+          <FloorPlanStudio
+            project={project.data}
+            latestMassing={latestMassing}
+            gridX={grid?.x ?? 8}
+            gridY={grid?.y ?? 8}
+            saving={updateProject.isPending}
+            onSaveFloorPlan={(floorPlan) => {
+              updateProject.mutate(
+                {
+                  id: projectId,
+                  patch: {
+                    site_data: {
+                      ...(project.data?.site_data ?? {}),
+                      floorPlan,
+                    },
+                  },
+                },
+                {
+                  onSuccess: () => notify({ tone: 'ok', title: '已保存平面剖切与参数化构件' }),
+                },
+              );
+            }}
+          />
           <DeepenInstructionPane
             isLoading={deepen.isLoading}
             read={deepen.data}

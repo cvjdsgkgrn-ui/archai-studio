@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import {
+  GB_DEFAULT_CUT_OFFSET_M,
+  buildInitialFloorPlanModel,
+  computeCutElevation,
+  deriveFloorLevels,
+  evaluateStairFloorMode,
+  evaluateWallCutStatus,
+  formatHorizontalAxisLabel,
+  formatVerticalAxisLabel,
+  generateAxesAndColumns,
+  type PlanStair,
+  type PlanWall,
+} from './floor-plan-model.js';
+import type { Massing } from './types.js';
+
+const sampleMassing: Massing = {
+  id: 1,
+  project_id: 1,
+  zoning_id: 1,
+  name: '文化馆草模',
+  blocks: [
+    {
+      id: 'b1',
+      label: '主展厅',
+      mW: 24,
+      mD: 16,
+      ox: 0,
+      oy: 0,
+      layers: 3,
+      floorH: 4.2,
+      heights: [4.5, 4.2, 4.2],
+      mH: 12.9,
+      baseElev: 0,
+      color: '#cbd8ec',
+      note: '',
+    },
+  ],
+  levels: [],
+  rules: {},
+  total_floor_area: 1152,
+  created_at: '2026-12-26T00:00:00Z',
+};
+
+describe('floor-plan-model', () => {
+  it('按 GB/T 50104 规范推导楼层标高与 +1.2m 默认水平剖切高度', () => {
+    const levels = deriveFloorLevels(sampleMassing);
+    expect(levels).toHaveLength(3);
+    expect(levels[0]).toEqual({ floor: 1, label: '1F', elev: 0, floorHeight: 4.5 });
+    expect(levels[1]).toEqual({ floor: 2, label: '2F', elev: 4.5, floorHeight: 4.2 });
+    expect(computeCutElevation(levels[0]!, GB_DEFAULT_CUT_OFFSET_M)).toBe(1.2);
+    expect(computeCutElevation(levels[1]!, GB_DEFAULT_CUT_OFFSET_M)).toBe(5.7);
+  });
+
+  it('按 GB/T 50104 生成轴号（字母轴自动跳过 I、O、Z）并在体块内落位柱网', () => {
+    expect(formatVerticalAxisLabel(0)).toBe('①');
+    expect(formatHorizontalAxisLabel(8)).toBe('J'); // 跳过 I
+    expect(formatHorizontalAxisLabel(13)).toBe('P'); // 跳过 O
+
+    const { axes, columns } = generateAxesAndColumns(sampleMassing, 8, 8, 3);
+    const vAxes = axes.filter((a) => a.orientation === 'vertical');
+    const hAxes = axes.filter((a) => a.orientation === 'horizontal');
+    // 24m / 8m -> 0, 8, 16, 24 (4 条轴线)；16m / 8m -> 0, 8, 16 (3 条轴线)
+    expect(vAxes).toHaveLength(4);
+    expect(hAxes).toHaveLength(3);
+    expect(columns).toHaveLength(12);
+    expect(columns[0]?.axisRef).toBe('①-A');
+  });
+
+  it('墙体高度联动剖切面：高于剖切面为 cut，低于剖切面的矮墙为 below-cut，跨层高墙可被上层剖切', () => {
+    const levels = deriveFloorLevels(sampleMassing);
+    const dwarfWall: PlanWall = {
+      id: 'w1',
+      floor: 1,
+      x1: 0,
+      y1: 0,
+      x2: 6,
+      y2: 0,
+      thicknessMm: 180,
+      height: 1.0,
+      kind: 'dwarf',
+    };
+    const doubleHeightWall: PlanWall = {
+      id: 'w2',
+      floor: 1,
+      x1: 0,
+      y1: 4,
+      x2: 6,
+      y2: 4,
+      thicknessMm: 240,
+      height: 8.4,
+      kind: 'bearing',
+    };
+
+    expect(evaluateWallCutStatus(dwarfWall, 1, 1.2, levels)).toBe('below-cut');
+    expect(evaluateWallCutStatus(dwarfWall, 1, 0.9, levels)).toBe('cut');
+    expect(evaluateWallCutStatus(doubleHeightWall, 1, 1.2, levels)).toBe('cut');
+    expect(evaluateWallCutStatus(doubleHeightWall, 2, 1.2, levels)).toBe('cut');
+    expect(evaluateWallCutStatus(doubleHeightWall, 3, 1.2, levels)).toBe('hidden');
+  });
+
+  it('楼梯间默认 1F 到顶层，缩选楼层后能正确输出首层/中间层/顶层/隐藏状态', () => {
+    const model = buildInitialFloorPlanModel(undefined, sampleMassing, 8, 8);
+    expect(model.stairs[0]?.startFloor).toBe(1);
+    expect(model.stairs[0]?.endFloor).toBe(3);
+
+    const partialStair: PlanStair = { ...model.stairs[0]!, startFloor: 1, endFloor: 2 };
+    expect(evaluateStairFloorMode(partialStair, 1)).toBe('start');
+    expect(evaluateStairFloorMode(partialStair, 2)).toBe('top');
+    expect(evaluateStairFloorMode(partialStair, 3)).toBe('hidden');
+  });
+});
