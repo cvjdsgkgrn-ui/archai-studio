@@ -13,13 +13,22 @@ import {
   useCreateAsset,
   useDeleteAsset,
   useDeleteAttachment,
+  useMassings,
   useMeta,
+  useProject,
+  useStyles,
   useUploadAttachment,
+  useZonings,
 } from '../../lib/queries.js';
+import { DeliverableCenterPane } from './assets/DeliverableCenterPane.js';
 
 /** 素材：登记的模型/图纸/参考，以及上传的附件（支持拖拽入库并一键交给 Agent 解析）。 */
 export function AssetsStage({ projectId }: { projectId: number }) {
   const { notify } = useWorkspaceUi();
+  const project = useProject(projectId);
+  const zonings = useZonings(projectId);
+  const massings = useMassings(projectId);
+  const styles = useStyles(projectId);
   const assets = useAssets(projectId);
   const attachments = useAttachments(projectId);
   const meta = useMeta();
@@ -76,6 +85,15 @@ export function AssetsStage({ projectId }: { projectId: number }) {
 
   return (
     <SinglePaneLayout>
+      <DeliverableCenterPane
+        projectId={projectId}
+        project={project.data}
+        zonings={zonings.data ?? []}
+        massings={massings.data ?? []}
+        styles={styles.data ?? []}
+        assets={assets.data ?? []}
+        attachments={attachments.data ?? []}
+      />
       <div className="grid items-stretch gap-4 lg:grid-cols-2">
         <Pane
           role="toolbar"

@@ -1,12 +1,27 @@
 import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { subscribeAgentOpen } from '../../lib/agent-stage-prompts.js';
 import { AssetsStage } from './AssetsStage.js';
 
 const uploadMutateAsync = vi.fn();
 const createMutate = vi.fn();
 
 vi.mock('../../lib/queries.js', () => ({
+  useProject: () => ({
+    data: {
+      id: 5,
+      name: '滨水文化中心',
+      site: '滨水公园东侧 4200㎡',
+      brief: '社区文化展厅与屋顶露台花园',
+      site_data: {},
+    },
+    isPending: false,
+    error: null,
+  }),
+  useZonings: () => ({ data: [], isPending: false, error: null }),
+  useMassings: () => ({ data: [], isPending: false, error: null }),
+  useStyles: () => ({ data: [], isPending: false, error: null }),
   useAssets: () => ({ data: [], isPending: false, error: null }),
   useAttachments: () => ({
     data: [
@@ -49,5 +64,28 @@ describe('AssetsStage', () => {
     await waitFor(() => {
       expect(uploadMutateAsync).toHaveBeenCalledWith(file);
     });
+  });
+
+  it('展示全链路成果交付完备度清单、一键打包按钮，并支持唤起 Agent 审校缺漏', () => {
+    const onOpen = vi.fn();
+    const unsubscribe = subscribeAgentOpen(onOpen);
+    try {
+      render(<AssetsStage projectId={5} />);
+
+      expect(screen.getByText(/全链路交付完备度/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '一键打包全链路成果（.ZIP）' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '导出说明书（.MD）' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '导出客装主材表（.CSV）' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '让 Agent 审校交付缺漏' }));
+      expect(onOpen).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoRun: true,
+          prompt: expect.stringContaining('滨水文化中心'),
+        }),
+      );
+    } finally {
+      unsubscribe();
+    }
   });
 });
