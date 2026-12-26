@@ -8,13 +8,15 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   Res,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import type { SiteService } from './site.service.js';
 import type { SiteImportService, ImportDxfBody, ImportPdfBody, ImportSvgBody } from './site-import.service.js';
-import { SITE_IMPORT_SVC, SITE_SVC } from './site.tokens.js';
+import type { SiteMapProxyService } from './site-map-proxy.service.js';
+import { SITE_IMPORT_SVC, SITE_MAP_PROXY_SVC, SITE_SVC } from './site.tokens.js';
 
 @ApiTags('sites')
 @Controller()
@@ -22,6 +24,7 @@ export class SiteController {
   constructor(
     @Inject(SITE_SVC) private readonly svc: SiteService,
     @Inject(SITE_IMPORT_SVC) private readonly imports: SiteImportService,
+    @Inject(SITE_MAP_PROXY_SVC) private readonly mapProxy: SiteMapProxyService,
   ) {}
 
   @Get('projects/:id/site')
@@ -86,5 +89,29 @@ export class SiteController {
       return;
     }
     reply.status(200).send(asset);
+  }
+
+  @Get('site-map/tile')
+  @ApiOperation({ summary: '同源代理地图瓦片（消除浏览器 Canvas 截屏 CORS 限制并缓存）' })
+  async mapTile(
+    @Query('source') source: string | undefined,
+    @Query('z') z: string | undefined,
+    @Query('x') x: string | undefined,
+    @Query('y') y: string | undefined,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const result = await this.mapProxy.fetchTile(source, z, x, y);
+    reply
+      .header('Content-Type', result.contentType)
+      .header('Cache-Control', 'public, max-age=86400')
+      .header('X-Map-Cache', result.cached ? 'HIT' : 'MISS')
+      .status(200)
+      .send(result.buffer);
+  }
+
+  @Get('site-map/search')
+  @ApiOperation({ summary: '服务端代理地名搜索（支持国内主要城市内置兜底）' })
+  mapSearch(@Query('q') q: string | undefined) {
+    return this.mapProxy.searchPlace(q);
   }
 }

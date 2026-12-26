@@ -3,6 +3,7 @@ import { SiteController } from './site.controller.js';
 import {
   siteAssetServiceProvider,
   siteImportServiceProvider,
+  siteMapProxyServiceProvider,
   siteMigrationServiceProvider,
   siteServiceProvider,
 } from './site.providers.js';
@@ -17,13 +18,14 @@ import { AttachmentModule } from '../attachment/attachment.module.js';
     siteAssetServiceProvider,
     siteImportServiceProvider,
     siteMigrationServiceProvider,
+    siteMapProxyServiceProvider,
   ],
   exports: [
     siteServiceProvider,
     siteAssetServiceProvider,
     siteImportServiceProvider,
     siteMigrationServiceProvider,
+    siteMapProxyServiceProvider,
   ],
 })
 export class SiteModule {}
-

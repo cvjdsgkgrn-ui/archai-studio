@@ -191,7 +191,22 @@ export const fileUrl = {
     `${BASE}/massings/${id}/facade.obj${style ? `?style=${style}` : ''}`,
   image: (id: number) => `${BASE}/images/${id}/file`,
   attachment: (id: number) => `${BASE}/attachments/${id}/file`,
+  siteMapTile: (source: 'osm' | 'satellite' | 'custom', z: number, x: number, y: number) =>
+    `${BASE}/site-map/tile?source=${encodeURIComponent(source)}&z=${z}&x=${x}&y=${y}`,
 };
+
+export interface SiteMapSearchItem {
+  lat: number;
+  lng: number;
+  displayName: string;
+  source: 'nominatim' | 'builtin';
+}
+
+export function searchSiteMap(query: string): Promise<{ results: SiteMapSearchItem[] }> {
+  return api.get<{ results: SiteMapSearchItem[] }>(
+    `/site-map/search?q=${encodeURIComponent(query)}`,
+  );
+}
 
 /** 触发浏览器下载。用 <a download> 而不是 fetch+blob，省一次内存拷贝。 */
 export function download(url: string, filename?: string): void {

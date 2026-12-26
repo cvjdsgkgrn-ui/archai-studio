@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { SiteLocation } from '@archai/core';
 import { Button } from '../../../components/Button.js';
 import { Input, Label } from '../../../components/Field.js';
-import { IconClose, IconMapPin, IconSearch } from '../../../components/Icons.js';
+import { IconCamera, IconClose, IconMapPin, IconSearch } from '../../../components/Icons.js';
+import { fileUrl, searchSiteMap, type SiteMapSearchItem } from '../../../lib/api.js';
 import {
   latLngToTile,
   mercatorMetersPerPixel,
@@ -28,10 +29,8 @@ function tileUrl(style: TileStyle, z: number, x: number, y: number): string {
   const n = 2 ** z;
   const wx = ((x % n) + n) % n;
   const wy = Math.max(0, Math.min(n - 1, y));
-  if (style === 'satellite') {
-    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${wy}/${wx}`;
-  }
-  return `https://tile.openstreetmap.org/${z}/${wx}/${wy}.png`;
+  // 走服务端同源代理接口，彻底避免浏览器 Canvas 截屏的 CORS 污染，并复用服务端瓦片缓存。
+  return fileUrl.siteMapTile(style, z, wx, wy);
 }
 
 export interface SiteMapPickerModalProps {
@@ -61,9 +60,11 @@ export function SiteMapPickerModal({
   const [address, setAddress] = useState(initialLocation?.address ?? '');
   const [style, setStyle] = useState<TileStyle>('osm');
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<SiteMapSearchItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; startTileX: number; startTileY: number } | null>(null);
   const draggedRef = useRef(false);
 
@@ -75,6 +76,7 @@ export function SiteMapPickerModal({
       setZoom(initialLocation.zoom ?? 17);
       setAddress(initialLocation.address ?? '');
     }
+    setSearchResults([]);
     setStatusMsg(null);
   }, [initialLocation, open]);
 
@@ -116,27 +118,38 @@ export function SiteMapPickerModal({
     address: address.trim() || undefined,
   };
 
+  const applySearchItem = (item: SiteMapSearchItem) => {
+    setLat(item.lat);
+    setLng(item.lng);
+    setAddress(item.displayName);
+    setSearchResults([]);
+    setStatusMsg(
+      item.source === 'builtin'
+        ? '在线地理编码超时，已通过内置城市地标索引定位。'
+        : null,
+    );
+  };
+
   const handleSearch = async () => {
     const q = searchQuery.trim();
     if (!q) return;
     setSearching(true);
     setStatusMsg(null);
+    setSearchResults([]);
     try {
-      const resp = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
-      );
-      if (!resp.ok) throw new Error('地理编码服务暂不可用');
-      const data = (await resp.json()) as Array<{ lat: string; lon: string; display_name?: string }>;
-      const first = data[0];
-      if (!first) {
-        setStatusMsg('未找到匹配地点，可直接输入经纬度或在地图上点击定位。');
+      const { results } = await searchSiteMap(q);
+      if (results.length === 0) {
+        setStatusMsg('未找到匹配地点，可直接输入经纬度、选快捷城市或在地图上点击定位。');
         return;
       }
-      setLat(Number(first.lat));
-      setLng(Number(first.lon));
-      setAddress(first.display_name?.slice(0, 120) ?? q);
+      if (results.length === 1) {
+        applySearchItem(results[0]!);
+      } else {
+        applySearchItem(results[0]!);
+        setSearchResults(results);
+      }
     } catch {
-      setStatusMsg('当前网络无法访问在线地名搜索，可直接输入经纬度或选下方快捷城市。');
+      setStatusMsg('地名搜索服务暂不可用，可直接输入经纬度、选快捷城市或导入本地截图。');
     } finally {
       setSearching(false);
     }
@@ -189,6 +202,26 @@ export function SiteMapPickerModal({
     }
   };
 
+  const handleLocalScreenshot = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCapturing(true);
+    setStatusMsg(null);
+    try {
+      await onCaptureMapLayer({
+        location: currentLocation,
+        file,
+        metersPerPixel: metersPerPx,
+      });
+      onClose();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : '本地截图导入失败');
+    } finally {
+      setCapturing(false);
+    }
+  };
+
   const handleCapture = async () => {
     setCapturing(true);
     setStatusMsg(null);
@@ -207,7 +240,6 @@ export function SiteMapPickerModal({
           (tile) =>
             new Promise<void>((resolve) => {
               const img = new Image();
-              img.crossOrigin = 'anonymous';
               img.onload = () => {
                 ctx.drawImage(img, tile.left, tile.top, TILE_SIZE, TILE_SIZE);
                 loadedCount += 1;
@@ -220,7 +252,7 @@ export function SiteMapPickerModal({
       );
 
       if (loadedCount === 0) {
-        // 离线或跨域受限时，仍保存选址并生成带经纬度网格的定位底图，保证流程不断链。
+        // 离线环境下仍生成带真实比例网格的定位底图，并允许随时用本地截图替换。
         ctx.strokeStyle = '#cbd5e1';
         ctx.lineWidth = 1;
         for (let x = 0; x <= VIEW_W; x += 45) {
@@ -262,8 +294,8 @@ export function SiteMapPickerModal({
     } catch (err) {
       setStatusMsg(
         err instanceof Error
-          ? `${err.message}；可先点击“仅保存选址坐标”再导入本地截图。`
-          : '地图截图受跨域限制，可先保存选址坐标再导入本地截图。',
+          ? `${err.message}；可直接点击“导入本地截图”或“仅保存选址坐标”。`
+          : '地图截图生成失败，可直接点击“导入本地截图”或“仅保存选址坐标”。',
       );
     } finally {
       setCapturing(false);
@@ -284,7 +316,7 @@ export function SiteMapPickerModal({
             <div>
               <h2 className="text-[13.5px] font-semibold text-ink">地图选址与底图截取</h2>
               <p className="text-[11px] text-muted">
-                点击或拖动地图定位项目场地，截图导入时自动按 Web Mercator 真实米制比例配准
+                瓦片经服务端同源代理与缓存（无 CORS 限制），截取后自动按 Web Mercator 真实米制配准
               </p>
             </div>
           </div>
@@ -332,6 +364,21 @@ export function SiteMapPickerModal({
             </div>
           </div>
 
+          {searchResults.length > 1 ? (
+            <div className="flex flex-wrap gap-1 text-[10.5px]">
+              {searchResults.map((item, idx) => (
+                <button
+                  key={`${item.lat}-${item.lng}-${idx}`}
+                  type="button"
+                  onClick={() => applySearchItem(item)}
+                  className="max-w-[260px] truncate rounded-md border border-line bg-surface-2 px-2 py-0.5 text-muted hover:border-accent hover:text-ink"
+                >
+                  {item.displayName}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted">
             <span>快捷锚点：</span>
             {QUICK_CITIES.map((city) => (
@@ -363,7 +410,6 @@ export function SiteMapPickerModal({
                 src={tile.url}
                 alt=""
                 draggable={false}
-                crossOrigin="anonymous"
                 className="pointer-events-none absolute max-w-none"
                 style={{ left: tile.left, top: tile.top, width: TILE_SIZE, height: TILE_SIZE }}
               />
@@ -448,28 +494,48 @@ export function SiteMapPickerModal({
             </p>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
-            <Button size="sm" variant="ghost" onClick={onClose}>
-              取消
-            </Button>
-            <Button
-              size="sm"
-              disabled={busy || capturing}
-              onClick={() => {
-                onSaveLocationOnly(currentLocation);
-                onClose();
-              }}
-            >
-              仅保存选址坐标
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={busy || capturing}
-              onClick={() => void handleCapture()}
-            >
-              {capturing ? '截取并配准中…' : '保存选址并截取为底图'}
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+            <div>
+              <input
+                ref={localFileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => void handleLocalScreenshot(e)}
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || capturing}
+                onClick={() => localFileInputRef.current?.click()}
+              >
+                <IconCamera size={12} />
+                <span>导入本地地图截图</span>
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="ghost" onClick={onClose}>
+                取消
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy || capturing}
+                onClick={() => {
+                  onSaveLocationOnly(currentLocation);
+                  onClose();
+                }}
+              >
+                仅保存选址坐标
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || capturing}
+                onClick={() => void handleCapture()}
+              >
+                {capturing ? '截取并配准中…' : '保存选址并截取为底图'}
+              </Button>
+            </div>
           </div>
         </div>
       </div>

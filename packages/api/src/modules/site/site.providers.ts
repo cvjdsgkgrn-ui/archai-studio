@@ -10,11 +10,13 @@ import { DB_HANDLE } from '../project/project.tokens.js';
 import type { ChainService } from '../project/chain.service.js';
 import { SiteAssetService } from './site-asset.service.js';
 import { SiteImportService } from './site-import.service.js';
+import { SiteMapProxyService } from './site-map-proxy.service.js';
 import { SiteMigrationService } from './site-migration.service.js';
 import { SiteService } from './site.service.js';
 import {
   SITE_ASSET_SVC,
   SITE_IMPORT_SVC,
+  SITE_MAP_PROXY_SVC,
   SITE_MIGRATION_SVC,
   SITE_SVC,
 } from './site.tokens.js';
@@ -48,4 +50,9 @@ export const siteMigrationServiceProvider: Provider = {
   useFactory: (db: BetterSQLite3Database<typeof schema>, assets: SiteAssetService) =>
     new SiteMigrationService(db, assets),
   inject: [DB_HANDLE, SITE_ASSET_SVC],
+};
+
+export const siteMapProxyServiceProvider: Provider = {
+  provide: SITE_MAP_PROXY_SVC,
+  useFactory: () => new SiteMapProxyService(),
 };
