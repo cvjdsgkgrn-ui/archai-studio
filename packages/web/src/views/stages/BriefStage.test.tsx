@@ -166,4 +166,81 @@ describe('BriefStage', () => {
       });
     });
   });
+
+  it('支持多业态模板叠加（城市更新 + 商业餐饮）并同步生成房间清单与正文', () => {
+    render(<BriefStage projectId={PROJECT_ID} />);
+
+    // 先套用第 2 张模板（城市更新 / 老厂房活化），再叠加第 5 张（复合商业 / 书店咖啡街区）
+    const applyBtns = screen.getAllByRole('button', { name: '套用' });
+    fireEvent.click(applyBtns[1]!);
+    const mergeBtns = screen.getAllByRole('button', { name: '+叠加业态' });
+    fireEvent.click(mergeBtns[4]!);
+
+    const briefBox = screen.getByLabelText(/设计任务/) as HTMLTextAreaElement;
+    expect(briefBox.value).toContain('多业态组合');
+    expect(briefBox.value).toContain('旧建活化主展厅 480㎡');
+    expect(briefBox.value).toContain('主力店（书店 / 买手） 360㎡');
+  });
+
+  it('自动承接第 1 阶段场地保留物与可改造物，并支持一键转入功能清单', () => {
+    useProjectMock.mockReturnValue({
+      data: {
+        ...PROJECT,
+        site_data: {
+          ...PROJECT.site_data,
+          features: [
+            { id: 'f-keep', kind: 'preserved', name: '红砖烟囱', x: 10, y: 10, note: '工业地标' },
+            { id: 'f-reno', kind: 'renovatable', name: '老厂房车间', x: 30, y: 20, note: '大跨桁架' },
+          ],
+        },
+      },
+    });
+    useSiteMock.mockReturnValue({
+      data: {
+        boundary: [
+          { x: 0, y: 0 },
+          { x: 60, y: 0 },
+          { x: 60, y: 40 },
+          { x: 0, y: 40 },
+        ],
+        area: 2400,
+      },
+    });
+    render(<BriefStage projectId={PROJECT_ID} />);
+
+    expect(screen.getByText('红砖烟囱')).toBeInTheDocument();
+    expect(screen.getByText('老厂房车间')).toBeInTheDocument();
+
+    const convertBtns = screen.getAllByRole('button', { name: '转入功能清单' });
+    fireEvent.click(convertBtns[1]!);
+
+    const briefBox = screen.getByLabelText(/设计任务/) as HTMLTextAreaElement;
+    expect(briefBox.value).toContain('老厂房车间活化空间');
+  });
+
+  it('通过「导入 / 粘贴设计要求」拆解房间与约束并持久化到 site_data.briefSpec', () => {
+    render(<BriefStage projectId={PROJECT_ID} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /导入 \/ 粘贴设计要求/ }));
+    const pasteBox = screen.getByLabelText('粘贴设计要求文本');
+    fireEvent.change(pasteBox, {
+      target: { value: '城市更新复合项目，包含精品客房 6间 每间40㎡、咖啡书店 180㎡，限高 16m。' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '替换为新任务书清单' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '保存任务书' }));
+    expect(mutateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: PROJECT_ID,
+        patch: expect.objectContaining({
+          site_data: expect.objectContaining({
+            briefSpec: expect.objectContaining({
+              constraints: expect.objectContaining({ maxHeight: 16 }),
+            }),
+          }),
+        }),
+      }),
+      expect.any(Object),
+    );
+  });
 });

@@ -445,3 +445,12 @@ export function IconTarget({ size = 13, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconUpload({ size = 13, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 15.5v-11M8 8.5 12 4.5l4 4" />
+      <path d="M4.5 18.5h15" />
+    </svg>
+  );
+}
