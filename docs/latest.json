@@ -1,27 +1,38 @@
 {
-  "version": "1.2.1",
-  "publishedAt": "2026-12-20T13:30:00Z",
+  "version": "1.3.0",
+  "publishedAt": "2026-12-27T07:00:00Z",
   "pageUrl": "https://archaistudio.cn/",
-  "notes": "v1.2.1：统一 1.2.1 版本标识，更新 macOS Apple Silicon、Windows x64 与 Windows ARM64 安装包。保留 Tauri v2 桌面壳、Agent 工作台与十阶段工具链。已知签名、平台验证边界及文件 SHA256 见 https://archaistudio.cn/release-1.2.1.md 。",
+  "url": "https://archaistudio.cn/",
+  "notes": "v1.3.0：大版本更新——十阶段工作台全面升级、3D 场地环境与形体渲染、成果审计与一键 ZIP；2026-12-27 重打底座：新增 OTA 热更新底座、模型自动扫描与深浅色一键切换等修复，并换用「悬挑屋顶 + 拱门 A 字」新图标重打三端安装包；更新 macOS Apple Silicon、Windows x64 与 Windows ARM64 安装包。已知签名与验证边界见 https://archaistudio.cn/release-1.3.0.md 。",
   "mac": {
-    "name": "ArchAI Studio-1.2.1-arm64.dmg",
-    "size": 86085745,
-    "sha256": "be63b564d5e27ec2a7738d4a34ce1f91f02545c8d95a3aef96e727055ada6515",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.2.1-arm64.dmg",
+    "name": "ArchAI Studio-1.3.0-arm64.dmg",
+    "size": 53337461,
+    "sha256": "722fa8c88eff4fd24c2c8663fa353afa59725ed64e2b75a05bd1b2412c68ba6b",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio-1.3.0-arm64.dmg",
     "arch": "arm64"
   },
   "win": {
-    "name": "ArchAI Studio Setup 1.2.1-x64.exe",
-    "size": 40690970,
-    "sha256": "0bfacb65c7ad8f1904827bbab1b37190e7a7a277e18ee5997515c065ca0fe2f1",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.1-x64.exe",
+    "name": "ArchAI Studio Setup 1.3.0-x64.exe",
+    "size": 29750421,
+    "sha256": "a80c57be379c22c58b62464ac84225eb35706ea5b00f4c984b922df8f83a43a7",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.3.0-x64.exe",
     "arch": "x64"
   },
   "winArm64": {
-    "name": "ArchAI Studio Setup 1.2.1-arm64.exe",
-    "size": 36051686,
-    "sha256": "961fb9aee646d13007d2dfbe4175518b455ca03d48289458c87289ff048e835c",
-    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.1-arm64.exe",
+    "name": "ArchAI Studio Setup 1.3.0-arm64.exe",
+    "size": 25911179,
+    "sha256": "fa95c6c45b9396d2b485923a6b3b75baa21d4076f8203f63bcca735b155705ce",
+    "url": "https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.3.0-arm64.exe",
     "arch": "arm64"
+  },
+  "hotUpdate": {
+    "version": "1.3.1",
+    "minShellVersion": "1.3.0",
+    "name": "hot-update-1.3.1.zip.gz",
+    "size": 4401813,
+    "sha256": "7133baef164c93a2d8ce2dbd95a0f31219cb88735ead108b0e01e0aeb1eef7ac",
+    "url": "https://archaistudio.cn/downloads/hot-update-1.3.1.zip.gz",
+    "notes": "修复 Agent 无法发起网络请求（补齐真实 HTTP 传输层）、新增 API 自动扫描模型、恢复顶栏深色模式快捷切换与左下角头像菜单层级修复",
+    "publishedAt": "2026-12-27T06:58:26.031Z"
   }
 }
