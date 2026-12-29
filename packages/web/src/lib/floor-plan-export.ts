@@ -5,11 +5,18 @@
 import type * as THREE from 'three';
 import {
   OPENING_KIND_META,
+  computeAxisDimensions,
   computeCutElevation,
   computePlanBounds,
+  evaluateBeamVisible,
   evaluateOpeningCutStatus,
+  evaluateRoomVisible,
+  evaluateSlabVoidVisible,
   evaluateStairFloorMode,
   evaluateWallCutStatus,
+  getBlockFloorPolygonWorld,
+  getSlabVoidCornersWorld,
+  roomAreaSqm,
   splitWallByCutOpenings,
   wallLengthM,
   type FloorLevelInfo,
@@ -23,6 +30,8 @@ export const EXPORT_GROUP_SUMMARY = [
   '02_Openings_门窗（分 Doors_门 / Windows_窗）',
   '03_Columns_结构柱（按方/圆/L/T/斜柱/侧拉柱子分组）',
   '04_Stairs_楼梯间',
+  '05_Beams_结构梁',
+  '06_SlabVoids_挑空护栏',
 ] as const;
 
 export const DXF_LAYER_SPECS = [
@@ -33,7 +42,11 @@ export const DXF_LAYER_SPECS = [
   { name: 'A-DOOR', color: 30 }, // 橙：门开启扇与圆弧
   { name: 'A-WIND', color: 4 }, // 青：窗三线与高窗
   { name: 'A-COLS', color: 5 }, // 蓝：结构柱与斜柱/侧拉柱
+  { name: 'A-BEAM', color: 6 }, // 洋红：结构梁投影
+  { name: 'A-VOID', color: 2 }, // 黄：楼板开洞/挑空
   { name: 'A-STAIR', color: 3 }, // 绿：楼梯间与踏步
+  { name: 'A-DIMS', color: 2 }, // 黄：轴线尺寸链标注
+  { name: 'A-ROOM', color: 7 }, // 白/黑：房间名称与面积标注
   { name: 'A-ANNO', color: 7 }, // 文字标注
 ] as const;
 
@@ -313,9 +326,14 @@ export function buildGroupedFloorPlanDxf(
 
   const entities: string[] = [];
 
-  // 1) A-MASS：体块外轮廓
+  // 1) A-MASS：体块外轮廓（按当前层真实多边形与旋转角输出）
   for (const b of massing?.blocks ?? []) {
-    entities.push(...dxfRect('A-MASS', b.ox, b.oy, b.mW, b.mD));
+    const poly = getBlockFloorPolygonWorld(b, Math.max(0, currentFloor - 1));
+    if (poly.length >= 3) {
+      entities.push(...dxfPolygon('A-MASS', poly.map((p) => [p.x, p.y] as [number, number])));
+    } else {
+      entities.push(...dxfRect('A-MASS', b.ox, b.oy, b.mW, b.mD));
+    }
   }
 
   // 2) A-GRID：轴网线与轴号圆圈
@@ -332,6 +350,43 @@ export function buildGroupedFloorPlanDxf(
       entities.push(dxfLine('A-GRID', xLeft + 0.9, axis.coord, xRight - 0.9, axis.coord));
       entities.push(dxfCircle('A-GRID', xLeft, axis.coord, 0.9));
       entities.push(dxfText('A-GRID', xLeft - 0.35, axis.coord + 0.3, 0.6, axis.label));
+    }
+  }
+
+  // 2.5) A-DIMS：GB/T 50104 轴线尺寸标注链（分跨 mm + 总长 mm）
+  const axisDims = computeAxisDimensions(model.axes);
+  if (axisDims.vertical.spans.length > 0) {
+    const dimY1 = bounds.minY - margin * 0.55 - 2.1;
+    const dimY2 = bounds.minY - margin * 0.55 - 3.6;
+    for (const seg of axisDims.vertical.spans) {
+      entities.push(dxfLine('A-DIMS', seg.start, dimY1, seg.end, dimY1));
+      entities.push(dxfLine('A-DIMS', seg.start, dimY1 - 0.3, seg.start, dimY1 + 0.3));
+      entities.push(dxfLine('A-DIMS', seg.end, dimY1 - 0.3, seg.end, dimY1 + 0.3));
+      entities.push(dxfText('A-DIMS', seg.mid - 0.6, dimY1 - 0.25, 0.45, String(seg.lengthMm)));
+    }
+    if (axisDims.vertical.total && axisDims.vertical.spans.length >= 2) {
+      const tot = axisDims.vertical.total;
+      entities.push(dxfLine('A-DIMS', tot.start, dimY2, tot.end, dimY2));
+      entities.push(dxfLine('A-DIMS', tot.start, dimY2 - 0.3, tot.start, dimY2 + 0.3));
+      entities.push(dxfLine('A-DIMS', tot.end, dimY2 - 0.3, tot.end, dimY2 + 0.3));
+      entities.push(dxfText('A-DIMS', tot.mid - 0.8, dimY2 - 0.25, 0.5, String(tot.lengthMm)));
+    }
+  }
+  if (axisDims.horizontal.spans.length > 0) {
+    const dimX1 = bounds.minX - margin * 0.55 - 2.1;
+    const dimX2 = bounds.minX - margin * 0.55 - 3.8;
+    for (const seg of axisDims.horizontal.spans) {
+      entities.push(dxfLine('A-DIMS', dimX1, seg.start, dimX1, seg.end));
+      entities.push(dxfLine('A-DIMS', dimX1 - 0.3, seg.start, dimX1 + 0.3, seg.start));
+      entities.push(dxfLine('A-DIMS', dimX1 - 0.3, seg.end, dimX1 + 0.3, seg.end));
+      entities.push(dxfText('A-DIMS', dimX1 - 1.4, seg.mid + 0.15, 0.45, String(seg.lengthMm)));
+    }
+    if (axisDims.horizontal.total && axisDims.horizontal.spans.length >= 2) {
+      const tot = axisDims.horizontal.total;
+      entities.push(dxfLine('A-DIMS', dimX2, tot.start, dimX2, tot.end));
+      entities.push(dxfLine('A-DIMS', dimX2 - 0.3, tot.start, dimX2 + 0.3, tot.start));
+      entities.push(dxfLine('A-DIMS', dimX2 - 0.3, tot.end, dimX2 + 0.3, tot.end));
+      entities.push(dxfText('A-DIMS', dimX2 - 1.6, tot.mid + 0.15, 0.5, String(tot.lengthMm)));
     }
   }
 
@@ -488,12 +543,31 @@ export function buildGroupedFloorPlanDxf(
     }
   }
 
-  // 6) A-STAIR：楼梯间（支持旋转角）
+  // 6) A-STAIR：楼梯间（完整支持双跑 / 剪刀梯 / 旋转楼梯与旋转角）
   for (const stair of model.stairs) {
     const mode = evaluateStairFloorMode(stair, currentFloor);
     if (mode === 'hidden') continue;
     const hw = stair.width / 2;
     const hd = stair.depth / 2;
+    if (stair.kind === 'spiral') {
+      const r = Math.max(0.5, Math.min(hw, hd));
+      entities.push(dxfCircle('A-STAIR', stair.x, stair.y, r));
+      entities.push(dxfCircle('A-STAIR', stair.x, stair.y, 0.18));
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        entities.push(
+          dxfLine(
+            'A-STAIR',
+            stair.x + Math.cos(ang) * 0.18,
+            stair.y + Math.sin(ang) * 0.18,
+            stair.x + Math.cos(ang) * r,
+            stair.y + Math.sin(ang) * r,
+          ),
+        );
+      }
+      entities.push(dxfText('A-ANNO', stair.x - 0.7, stair.y + r + 0.65, 0.42, 'SPIRAL'));
+      continue;
+    }
     const box: [number, number][] = [
       [-hw, -hd],
       [hw, -hd],
@@ -503,15 +577,55 @@ export function buildGroupedFloorPlanDxf(
     entities.push(
       ...dxfPolygon('A-STAIR', box.map(([lx, ly]) => rot2D(stair.x, stair.y, lx, ly, stair.rotDeg))),
     );
-    const [m1x, m1y] = rot2D(stair.x, stair.y, 0, -hd + 1.1, stair.rotDeg);
-    const [m2x, m2y] = rot2D(stair.x, stair.y, 0, hd - 1.1, stair.rotDeg);
+    const dividerStart = stair.kind === 'scissor' ? -hd : -hd + 1.1;
+    const dividerEnd = stair.kind === 'scissor' ? hd : hd - 1.1;
+    const [m1x, m1y] = rot2D(stair.x, stair.y, 0, dividerStart, stair.rotDeg);
+    const [m2x, m2y] = rot2D(stair.x, stair.y, 0, dividerEnd, stair.rotDeg);
     entities.push(dxfLine('A-STAIR', m1x, m1y, m2x, m2y));
-    for (let i = 0; i < 8; i++) {
-      const ly = -hd + 1.2 + ((stair.depth - 2.4) / 8) * i;
+    const stepCount = stair.kind === 'scissor' ? 10 : 8;
+    const treadStart = stair.kind === 'scissor' ? -hd + 0.4 : -hd + 1.2;
+    const treadSpan = stair.kind === 'scissor' ? stair.depth - 0.8 : stair.depth - 2.4;
+    for (let i = 0; i < stepCount; i++) {
+      const ly = treadStart + (treadSpan / stepCount) * i;
       const [p1x, p1y] = rot2D(stair.x, stair.y, -hw, ly, stair.rotDeg);
       const [p2x, p2y] = rot2D(stair.x, stair.y, hw, ly, stair.rotDeg);
       entities.push(dxfLine('A-STAIR', p1x, p1y, p2x, p2y));
     }
+  }
+
+  // 6.5) A-BEAM：结构梁双线投影
+  for (const bm of model.beams ?? []) {
+    if (!evaluateBeamVisible(bm, currentFloor)) continue;
+    const len = wallLengthM(bm);
+    if (len < 0.05) continue;
+    const halfW = Math.max(0.08, bm.widthMm / 2000);
+    const nx = -(bm.y2 - bm.y1) / len;
+    const ny = (bm.x2 - bm.x1) / len;
+    entities.push(
+      dxfLine('A-BEAM', bm.x1 + nx * halfW, bm.y1 + ny * halfW, bm.x2 + nx * halfW, bm.y2 + ny * halfW),
+      dxfLine('A-BEAM', bm.x1 - nx * halfW, bm.y1 - ny * halfW, bm.x2 - nx * halfW, bm.y2 - ny * halfW),
+    );
+  }
+
+  // 6.6) A-VOID：楼板洞口 / 挑空（GB/T 50104 矩形 + 对角交叉线）
+  for (const sv of model.slabVoids ?? []) {
+    if (!evaluateSlabVoidVisible(sv, currentFloor)) continue;
+    const corners = getSlabVoidCornersWorld(sv);
+    if (corners.length === 4) {
+      entities.push(...dxfPolygon('A-VOID', corners.map((p) => [p.x, p.y] as [number, number])));
+      entities.push(dxfLine('A-VOID', corners[0]!.x, corners[0]!.y, corners[2]!.x, corners[2]!.y));
+      entities.push(dxfLine('A-VOID', corners[1]!.x, corners[1]!.y, corners[3]!.x, corners[3]!.y));
+    }
+  }
+
+  // 6.7) A-ROOM：房间功能区与面积标注
+  for (const rm of model.rooms ?? []) {
+    if (!evaluateRoomVisible(rm, currentFloor)) continue;
+    const hw = Math.max(0.5, rm.width) / 2;
+    const hd = Math.max(0.5, rm.depth) / 2;
+    entities.push(...dxfRect('A-ROOM', rm.x - hw, rm.y - hd, hw * 2, hd * 2));
+    entities.push(dxfText('A-ROOM', rm.x - 1.2, rm.y - 0.2, 0.55, rm.name || '房间'));
+    entities.push(dxfText('A-ROOM', rm.x - 1.2, rm.y + 0.65, 0.42, `${roomAreaSqm(rm)}m2`));
   }
 
   // 7) A-ANNO：图签标注
@@ -548,14 +662,17 @@ export function buildGroupedFloorPlanDxf(
   ].join('\n');
 }
 
-/** 将 2D 分层 SVG 规范化序列化（补齐 xmlns 命名空间，兼容 Illustrator / Figma / 离屏光栅化）。 */
+/** 将 2D 分层 SVG 规范化序列化（自动剥离编辑辅助叠加层，并可选复位满幅 viewBox）。 */
 export function serializeLayeredSvg(
   svgEl: SVGSVGElement,
   dims?: { width: number; height: number },
+  fullViewBox?: string,
 ): string {
   const clone = svgEl.cloneNode(true) as SVGSVGElement;
+  clone.querySelectorAll('[data-editor-overlay="true"]').forEach((node) => node.remove());
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+  if (fullViewBox) clone.setAttribute('viewBox', fullViewBox);
   if (dims) {
     clone.setAttribute('width', String(dims.width));
     clone.setAttribute('height', String(dims.height));
@@ -602,15 +719,16 @@ async function loadSvgImage(serialized: string, timeoutMs = 8000): Promise<HTMLI
   }
 }
 
-/** 将 2D 分层 SVG 光栅化为 2400×1600 高清白底 PNG（带图签）并下载。 */
+/** 将 2D 分层 SVG 光栅化为 2400×1600 高清白底 PNG（带图签，自动剔除编辑手柄并复位满幅视野）。 */
 export async function exportSvgElementToPng(
   svgEl: SVGSVGElement,
   filename: string,
   titleText: string,
+  fullViewBox?: string,
 ): Promise<void> {
   const width = 2400;
   const height = 1600;
-  const serialized = serializeLayeredSvg(svgEl, { width, height: height - 96 });
+  const serialized = serializeLayeredSvg(svgEl, { width, height: height - 96 }, fullViewBox);
   const img = await loadSvgImage(serialized, 8000);
 
   const canvas = document.createElement('canvas');

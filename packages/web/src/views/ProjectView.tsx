@@ -16,6 +16,9 @@ import { STAGE_VIEWS } from './stages/registry.js';
 /** 使用画布 + 辅助检查器（1360px 宽标尺）的阶段；其余阶段使用 960px 单栏标尺。 */
 const WIDE_STAGES = new Set(['site', 'zoning', 'massing', 'deepen']);
 
+/** 自带专属上游串联同步提醒条的阶段；壳层不再重复渲染通用过期 Callout。 */
+const SELF_MANAGED_STALE_STAGES = new Set(['deepen']);
+
 /** 小屏没有侧栏，用一个原生下拉承接阶段切换；大屏不渲染它。 */
 function MobileStagePicker({ projectId, stage }: { projectId: number; stage: string }) {
   const layers = resolveStageLayers();
@@ -141,7 +144,7 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
 
           <UpstreamContextBar projectId={projectId} stage={stage} overview={overview.data} />
 
-          {overview.data?.stale?.[stage] ? (
+          {overview.data?.stale?.[stage] && !SELF_MANAGED_STALE_STAGES.has(stage) ? (
             <div className="mt-3">
               <Callout tone="warn" title="上游数据已更新，当前阶段产物待同步">
                 <span>

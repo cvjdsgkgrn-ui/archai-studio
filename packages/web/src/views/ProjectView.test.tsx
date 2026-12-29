@@ -130,4 +130,22 @@ describe('ProjectView 的阶段选择', () => {
     expect(screen.getByRole('link', { name: '查看 1. 场地' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'sync-massing' })).toBeInTheDocument();
   });
+
+  it('深化阶段自带过期同步条时，壳层保留待同步徽章但不重复渲染通用提醒条', () => {
+    mocks.useOverview.mockReturnValue({
+      data: {
+        project_id: 1,
+        stages: { site: 'done', massing: 'done', deepen: 'needs-human' },
+        stale: {
+          deepen: { reasons: ['上游体块已更新'], upstream: ['massing'] },
+        },
+      },
+      isPending: false,
+      error: null,
+    });
+    render(<ProjectView projectId={1} stage="deepen" />);
+
+    expect(screen.getByText('待同步')).toBeInTheDocument();
+    expect(screen.queryByText('上游数据已更新，当前阶段产物待同步')).not.toBeInTheDocument();
+  });
 });

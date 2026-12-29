@@ -90,7 +90,7 @@ export type HistoryRead = { ok: true; projectId: number; runs: HistoryRun[] };
  * 与 components/Field.tsx 中 Input 的 INPUT_BASE 同一套类，只去掉 w-full 并压矮高度：
  * 表格行内放不下 h-9 的整行输入框。Field.tsx 里的 INPUT_BASE 未导出，故在此镜像一份。
  */
-export const MEASURED_INPUT =
+const MEASURED_INPUT =
   'rounded-[8px] border border-line-strong bg-surface px-2.5 text-[13px] text-ink outline-none transition-colors placeholder:text-faint focus:border-accent focus:ring-2 focus:ring-accent/10 disabled:bg-surface-2 disabled:text-muted';
 
 /** pct 是相对百分比，abs 是绝对值，未知值原样显示。 */

@@ -210,4 +210,96 @@ describe('floor-plan-export', () => {
     expect(out).toContain('height="1504"');
     expect(out).toContain('03_Walls_墙体');
   });
+
+  it('DXF 支持 A-DIMS 轴线尺寸链、A-ROOM 房间面积、A-BEAM、A-VOID 与螺旋梯 CIRCLE 实体', () => {
+    const levels = deriveFloorLevels(sampleMassing);
+    const enriched: FloorPlanModel = {
+      ...sampleModel,
+      axes: [
+        { id: 'ax_v_1', label: '①', orientation: 'vertical', coord: 0 },
+        { id: 'ax_v_2', label: '②', orientation: 'vertical', coord: 8 },
+        { id: 'ax_h_1', label: 'A', orientation: 'horizontal', coord: 0 },
+        { id: 'ax_h_2', label: 'B', orientation: 'horizontal', coord: 6 },
+      ],
+      beams: [
+        {
+          id: 'bm1',
+          floor: 1,
+          x1: 0,
+          y1: 0,
+          x2: 8,
+          y2: 0,
+          widthMm: 300,
+          depthMm: 650,
+          kind: 'primary',
+        },
+      ],
+      slabVoids: [
+        {
+          id: 'sv1',
+          label: '中庭挑空',
+          x: 12,
+          y: 8,
+          width: 4,
+          depth: 4,
+          rotDeg: 0,
+          startFloor: 1,
+          endFloor: 2,
+        },
+      ],
+      rooms: [
+        {
+          id: 'rm1',
+          floor: 1,
+          name: '前厅',
+          x: 4,
+          y: 3,
+          width: 8,
+          depth: 6,
+        },
+      ],
+      stairs: [
+        {
+          id: 's_spiral',
+          label: '旋梯',
+          x: 18,
+          y: 10,
+          width: 4,
+          depth: 4,
+          rotDeg: 0,
+          kind: 'spiral',
+          startFloor: 1,
+          endFloor: 2,
+        },
+      ],
+    };
+    const dxf = buildGroupedFloorPlanDxf(sampleMassing, enriched, levels, 1);
+    expect(dxf).toContain('A-DIMS');
+    expect(dxf).toContain('\n8000\n');
+    expect(dxf).toContain('\n6000\n');
+    expect(dxf).toContain('A-ROOM');
+    expect(dxf).toContain('前厅');
+    expect(dxf).toContain('48m2');
+    expect(dxf).toContain('A-BEAM');
+    expect(dxf).toContain('A-VOID');
+    expect(dxf).toContain('SPIRAL');
+    expect(dxf).toContain('0\nCIRCLE\n8\nA-STAIR');
+  });
+
+  it('serializeLayeredSvg 支持传入 fullViewBox 并自动剥离 data-editor-overlay 编辑覆盖层', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '10 10 20 20');
+    const wallLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    wallLayer.setAttribute('id', '03_Walls_墙体');
+    const handle = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    handle.setAttribute('data-editor-overlay', 'true');
+    handle.setAttribute('id', 'temp-handle');
+    svg.appendChild(wallLayer);
+    svg.appendChild(handle);
+
+    const out = serializeLayeredSvg(svg, undefined, '-10 -10 80 60');
+    expect(out).toContain('viewBox="-10 -10 80 60"');
+    expect(out).toContain('03_Walls_墙体');
+    expect(out).not.toContain('temp-handle');
+  });
 });

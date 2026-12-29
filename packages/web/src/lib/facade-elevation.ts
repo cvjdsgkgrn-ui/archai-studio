@@ -5,7 +5,7 @@
 import {
   OPENING_KIND_META,
   buildInitialFloorPlanModel,
-  deriveFloorLevels,
+  resolveFloorLevels,
   wallLengthM,
   type FloorLevelInfo,
   type FloorPlanModel,
@@ -432,8 +432,8 @@ export function projectElevationView(
   view: ElevationView,
   spec: FacadeMaterialSpec,
 ): ElevationProjection {
-  const levels = deriveFloorLevels(massing);
   const plan = floorPlan ?? buildInitialFloorPlanModel(undefined, massing, 8, 8);
+  const levels = resolveFloorLevels(massing, plan.customLevels);
   const rawBlocks = resolveRawBlocks(massing, levels);
 
   const bb = getBlockBounds(rawBlocks);
@@ -618,8 +618,8 @@ export function projectRoofPlan(
   floorPlan: FloorPlanModel | null,
   spec: FacadeMaterialSpec,
 ): RoofPlanProjection {
-  const levels = deriveFloorLevels(massing);
   const plan = floorPlan ?? buildInitialFloorPlanModel(undefined, massing, 8, 8);
+  const levels = resolveFloorLevels(massing, plan.customLevels);
   const rawBlocks = resolveRawBlocks(massing, levels);
   const bb = getBlockBounds(rawBlocks);
 

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DeepenStage } from './DeepenStage.js';
@@ -79,8 +79,13 @@ function renderStage() {
   return { ...view, queryClient };
 }
 
-/** 清单落地后「提交判定」才挂出来，等它等于等三条 query 都跑完。 */
+/** 切换到「指令与回校」标签，等三条 query 落地且「提交判定」按钮挂出来。 */
 async function settle() {
+  const user = userEvent.setup();
+  const backcheckTab = screen.getByRole('tab', { name: /指令与回校/ });
+  if (backcheckTab.getAttribute('aria-selected') !== 'true') {
+    await user.click(backcheckTab);
+  }
   return screen.findByRole('button', { name: '提交判定' });
 }
 
@@ -337,9 +342,9 @@ describe('DeepenStage', () => {
   it('内置建筑平面图工作台：支持 GB/T 50104 剖切标高调整、画墙笔刷调高、放斜柱/侧拉柱并持久化保存', async () => {
     const user = userEvent.setup();
     renderStage();
-    await settle();
 
-    // 默认按 GB/T 50104 规范在 1F +1.20m 剖切
+    // 默认处于「平面建模」模式，按 GB/T 50104 规范在 1F +1.20m 剖切
+    expect(screen.getByRole('tab', { name: '平面建模' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.20 m）/)).toBeInTheDocument();
 
     // 切换快捷剖切标高 +1.5m
@@ -347,14 +352,15 @@ describe('DeepenStage', () => {
     expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
 
     // 切换至画墙笔刷，校验墙高输入框存在并可调整
-    await user.click(screen.getByRole('button', { name: '画墙笔刷' }));
+    const toolRail = screen.getByRole('navigation', { name: '绘图工具' });
+    await user.click(within(toolRail).getByRole('button', { name: '画墙笔刷' }));
     const wallH = screen.getByLabelText('笔刷墙高');
     expect(wallH).toBeInTheDocument();
     await user.clear(wallH);
     await user.type(wallH, '2.8');
 
     // 切换至放门窗模式，校验单开门/双开门/推拉门/常规窗/落地窗均可选
-    await user.click(screen.getByRole('button', { name: '放门窗' }));
+    await user.click(within(toolRail).getByRole('button', { name: '放门窗' }));
     expect(screen.getByRole('button', { name: '单开门' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '常规窗' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '落地窗' })).toBeInTheDocument();
@@ -363,13 +369,15 @@ describe('DeepenStage', () => {
     expect(screen.getByRole('button', { name: '2D + 3D 同步' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '3D 预览' })).toBeInTheDocument();
 
-    // 校验修改后可直接导出的分组模型与分图层图纸按钮全部就绪
-    expect(screen.getByRole('button', { name: '导出分组 .GLB' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '导出分组 .OBJ' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '导出分图层 .DXF（CAD）' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '导出分层 .SVG' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '导出 2D 高清图（PNG）' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '导出 3D 渲染图（PNG）' })).toBeInTheDocument();
+    // 打开统一「导出」下拉菜单，校验 6 项分组模型与分图层图纸导出按钮全部就绪
+    await user.click(screen.getByRole('button', { name: '导出' }));
+    expect(screen.getByRole('menuitem', { name: /导出分组 \.GLB/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /导出分组 \.OBJ/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /导出分图层 \.DXF（CAD）/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /导出分层 \.SVG/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /导出 2D 高清图（PNG）/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /导出 3D 渲染图（PNG）/ })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
 
     // 校验 2D SVG 包含完整语义分层组
     expect(document.getElementById('00_Grid_网格')).not.toBeNull();
@@ -405,7 +413,6 @@ describe('DeepenStage', () => {
     patchMock.mockRejectedValueOnce(new Error('模拟保存失败'));
     const user = userEvent.setup();
     renderStage();
-    await settle();
 
     // 初始撤销按钮禁用
     const undoBtn = screen.getByRole('button', { name: '撤销' });
@@ -424,14 +431,13 @@ describe('DeepenStage', () => {
     const saveBtn = screen.getByRole('button', { name: '保存平面构件' });
     await user.click(saveBtn);
 
-    expect(await screen.findByText(/保存失败：模拟保存失败/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/保存失败：模拟保存失败/)).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: '保存平面构件' })).toBeEnabled();
   });
 
   it('平面工作台支持重做栈与 ⌘Z / ⌘⇧Z / ⌘S 快捷键（输入框聚焦时不劫持撤销）', async () => {
     const user = userEvent.setup();
     renderStage();
-    await settle();
 
     const redoBtn = screen.getByRole('button', { name: '重做' });
     expect(redoBtn).toBeDisabled();
@@ -469,5 +475,123 @@ describe('DeepenStage', () => {
         }),
       );
     });
+  });
+
+  it('支持自定义楼层标高、结构梁、楼板开洞/挑空工具与 2D 缩放吸附控制', async () => {
+    const user = userEvent.setup();
+    renderStage();
+
+    // 校验左竖轨工具按钮、语义图层以及「快速建模」下拉里的批量生成动作
+    expect(screen.getByRole('button', { name: '画梁' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '楼板开洞 / 挑空' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '快速建模' }));
+    expect(screen.getByRole('menuitem', { name: /生成体块外墙/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /生成柱网主梁/ })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(document.getElementById('07_Beams_结构梁')).not.toBeNull();
+    expect(document.getElementById('08_SlabVoids_挑空洞口')).not.toBeNull();
+
+    // 切换画梁工具，确认梁参数条出现
+    await user.click(screen.getByRole('button', { name: '画梁' }));
+    expect(screen.getByLabelText('笔刷梁类型')).toBeInTheDocument();
+    expect(screen.getByLabelText('笔刷梁宽')).toBeInTheDocument();
+    expect(screen.getByLabelText('笔刷梁高')).toBeInTheDocument();
+
+    // 展开自定义标高面板并加一层
+    await user.click(screen.getByRole('button', { name: /自定义标高/ }));
+    expect(screen.getByLabelText('自定义当前层高')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '+ 加一层' }));
+    expect(screen.getByRole('button', { name: /4F/ })).toBeInTheDocument();
+  });
+
+  it('支持房间标注图层、GB/T 50104 轴线尺寸链、右侧检视坞图层开关与 Ctrl+D 复制构件', async () => {
+    const user = userEvent.setup();
+    renderStage();
+
+    // 新增语义图层与工具按钮
+    const toolRail = screen.getByRole('navigation', { name: '绘图工具' });
+    expect(within(toolRail).getByRole('button', { name: '房间标注' })).toBeInTheDocument();
+    expect(document.getElementById('02b_AxisDims_轴线尺寸')).not.toBeNull();
+    expect(document.getElementById('09_Rooms_房间标注')).not.toBeNull();
+    expect(document.getElementById('10_TitleBlock_指北比例')).not.toBeNull();
+
+    // 切换到右侧四合一检视坞「图层」标签切换「尺寸」，对应 <g> display: none
+    await user.click(screen.getByRole('tab', { name: '图层管理' }));
+    const dimsLayerBtn = screen.getByRole('button', { name: '尺寸' });
+    await user.click(dimsLayerBtn);
+    expect(document.getElementById('02b_AxisDims_轴线尺寸')).toHaveStyle({ display: 'none' });
+    await user.click(dimsLayerBtn);
+    expect(document.getElementById('02b_AxisDims_轴线尺寸')).not.toHaveStyle({ display: 'none' });
+
+    // 切回「属性」并点击「房间标注」工具放置房间，再测试编辑房间名与 Ctrl+D 复制
+    await user.click(screen.getByRole('tab', { name: '属性' }));
+    await user.click(within(toolRail).getByRole('button', { name: '房间标注' }));
+    const svg = screen.getByRole('img', { name: /1F 建筑平面剖切图/ });
+    svg.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 546,
+      width: 800,
+      height: 546,
+      toJSON: () => ({}),
+    });
+    await user.click(svg);
+
+    const nameInput = await screen.findByLabelText('编辑房间名称');
+    await user.clear(nameInput);
+    await user.type(nameInput, '主展厅');
+    expect(screen.getByText('主展厅')).toBeInTheDocument();
+
+    // 失焦后按 Ctrl+D 复制选中房间，房间数由 1 变为 2
+    nameInput.blur();
+    await user.keyboard('{Control>}d{/Control}');
+    await waitFor(() => {
+      expect(screen.getByLabelText('编辑房间名称')).toHaveValue('主展厅 副本');
+    });
+    expect(screen.getByText(/房间 2/)).toBeInTheDocument();
+  });
+
+  it('支持一键全楼建模、测距工具、右侧清单标签与回校摘要联动', async () => {
+    const user = userEvent.setup();
+    renderStage();
+
+    // 打开「快速建模」校验一键全楼建模与清空本层
+    await user.click(screen.getByRole('button', { name: '快速建模' }));
+    expect(screen.getByRole('menuitem', { name: /清空本层/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: /一键全楼建模/ }));
+    expect((await screen.findAllByText(/当前项目没有可用的上游体块轮廓/)).length).toBeGreaterThan(0);
+
+    // 切换到测距工具
+    await user.click(screen.getByRole('button', { name: '测距' }));
+    expect(screen.getByText(/点击两点精确量测距离/)).toBeInTheDocument();
+
+    // 切换右侧检视坞「清单」标签
+    await user.click(screen.getByRole('tab', { name: '构件清单' }));
+    expect(screen.getAllByText(/1F 统计/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/WWR/).length).toBeGreaterThan(0);
+
+    // 切换右侧检视坞「回校」标签，确认可一键跳到完整「指令与回校」视图
+    const dock = screen.getByRole('region', { name: '属性与检视坞' });
+    await user.click(within(dock).getByRole('tab', { name: /回校/ }));
+    await user.click(screen.getByRole('button', { name: /打开完整深化指令与回校清单/ }));
+    expect(await screen.findByRole('button', { name: '提交判定' })).toBeInTheDocument();
+  });
+
+  it('切换「指令与回校」再切回「平面建模」时保留未保存的平面改动', async () => {
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(screen.getByRole('button', { name: '+1.5m' }));
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: /指令与回校/ }));
+    expect(await screen.findByRole('button', { name: '提交判定' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: '平面建模' }));
+    expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存平面构件' })).toBeEnabled();
   });
 });

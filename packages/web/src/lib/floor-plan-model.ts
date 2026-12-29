@@ -1,9 +1,33 @@
+import { footprintOf } from '@archai/core';
 import type { Massing, MassingBlock, Project } from './types.js';
 
 export type WallKind = 'bearing' | 'partition' | 'shear' | 'glass' | 'dwarf';
 export type ColumnShape = 'square' | 'round' | 'l-shape' | 't-shape' | 'slanted' | 'tie';
 export type StairKind = 'double-flight' | 'scissor' | 'spiral';
 export type OpeningKind = 'door' | 'double-door' | 'sliding-door' | 'window' | 'french-window';
+export type BeamKind = 'primary' | 'secondary' | 'ring' | 'cantilever';
+
+export interface PlanRoom {
+  id: string;
+  floor: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  depth: number;
+  areaSqm?: number;
+  color?: string;
+}
+
+export type FloorPlanSelection =
+  | { type: 'wall'; id: string }
+  | { type: 'opening'; id: string }
+  | { type: 'column'; id: string }
+  | { type: 'stair'; id: string }
+  | { type: 'beam'; id: string }
+  | { type: 'slab-void'; id: string }
+  | { type: 'room'; id: string }
+  | null;
 
 export interface FloorLevelInfo {
   floor: number; // 1-based: 1F, 2F, ...
@@ -69,10 +93,39 @@ export interface PlanStair {
   y: number; // center y (meters)
   width: number; // meters, e.g. 3.6
   depth: number; // meters, e.g. 6.6
-  rotDeg: number; // 0 | 90 | 180 | 270
+  rotDeg: number; // 0 ~ 360 自由角度
   kind: StairKind;
   startFloor: number; // default 1
   endFloor: number; // default maxFloor
+}
+
+export interface PlanBeam {
+  id: string;
+  floor: number; // 所属楼层（梁位于该层顶板下，悬吊高度可微调）
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  widthMm: number; // 梁宽 mm，如 300
+  depthMm: number; // 梁高 mm，如 600
+  kind: BeamKind;
+  /** 梁顶相对本层顶板底的竖向偏移（米），0 表示紧贴楼板底，正值表示下挂 */
+  topOffsetM?: number;
+  label?: string;
+}
+
+export interface PlanSlabVoid {
+  id: string;
+  label: string;
+  x: number; // 洞口中心 X（米）
+  y: number; // 洞口中心 Y（米）
+  width: number; // 洞口宽（米）
+  depth: number; // 洞口深（米）
+  rotDeg: number; // 旋转角（度）
+  startFloor: number; // 开洞楼板起始层（如 2F 开洞形成 1F-2F 挑空）
+  endFloor: number;
+  /** 是否在洞口周边生成安全栏杆（默认 true） */
+  hasRailing?: boolean;
 }
 
 export interface FloorPlanModel {
@@ -81,22 +134,46 @@ export interface FloorPlanModel {
   cutOffsetM: number;
   gridX: number;
   gridY: number;
+  /** 用户自定义楼层标高表（未设置时自动从上游体块推导） */
+  customLevels?: FloorLevelInfo[];
   axes: AxisLine[];
   walls: PlanWall[];
   openings: PlanOpening[];
   columns: PlanColumn[];
   stairs: PlanStair[];
+  beams?: PlanBeam[];
+  slabVoids?: PlanSlabVoid[];
+  rooms?: PlanRoom[];
+}
+
+export const ROOM_COLOR_PRESETS: readonly { label: string; value: string }[] = [
+  { label: '展陈灰蓝', value: '#e0f2fe' },
+  { label: '办公暖灰', value: '#f1f5f9' },
+  { label: '门厅米黄', value: '#fef3c7' },
+  { label: '景观浅绿', value: '#dcfce7' },
+  { label: '后勤浅紫', value: '#ede9fe' },
+];
+
+export function evaluateRoomVisible(room: PlanRoom, currentFloor: number): boolean {
+  return room.floor === currentFloor;
+}
+
+export function roomAreaSqm(room: Pick<PlanRoom, 'width' | 'depth' | 'areaSqm'>): number {
+  if (typeof room.areaSqm === 'number' && room.areaSqm > 0) {
+    return Math.round(room.areaSqm * 10) / 10;
+  }
+  return Math.round(Math.max(0.5, room.width) * Math.max(0.5, room.depth) * 10) / 10;
 }
 
 export const WALL_KIND_META: Record<
   WallKind,
   { label: string; defaultThicknessMm: number; color: string; stroke: string }
 > = {
-  bearing: { label: '承重墙', defaultThicknessMm: 240, color: '#334155', stroke: '#0f172a' },
-  shear: { label: '剪力墙', defaultThicknessMm: 300, color: '#1e293b', stroke: '#020617' },
-  partition: { label: '内隔墙', defaultThicknessMm: 120, color: '#64748b', stroke: '#334155' },
+  bearing: { label: '承重墙', defaultThicknessMm: 240, color: '#e2e8f0', stroke: '#0f172a' },
+  shear: { label: '剪力墙', defaultThicknessMm: 300, color: '#cbd5e1', stroke: '#020617' },
+  partition: { label: '内隔墙', defaultThicknessMm: 120, color: '#f1f5f9', stroke: '#334155' },
   glass: { label: '玻璃幕墙', defaultThicknessMm: 150, color: '#38bdf8', stroke: '#0284c7' },
-  dwarf: { label: '矮墙 / 护栏', defaultThicknessMm: 180, color: '#94a3b8', stroke: '#475569' },
+  dwarf: { label: '矮墙 / 护栏', defaultThicknessMm: 180, color: '#e5e7eb', stroke: '#475569' },
 };
 
 export const OPENING_KIND_META: Record<
@@ -123,6 +200,16 @@ export const STAIR_KIND_META: Record<StairKind, { label: string }> = {
   'double-flight': { label: '双跑楼梯间' },
   scissor: { label: '剪刀楼梯间' },
   spiral: { label: '旋转楼梯' },
+};
+
+export const BEAM_KIND_META: Record<
+  BeamKind,
+  { label: string; defaultWidthMm: number; defaultDepthMm: number; color: string; stroke: string }
+> = {
+  primary: { label: '结构主梁', defaultWidthMm: 300, defaultDepthMm: 650, color: '#94a3b8', stroke: '#475569' },
+  secondary: { label: '次梁', defaultWidthMm: 220, defaultDepthMm: 450, color: '#cbd5e1', stroke: '#64748b' },
+  ring: { label: '圈梁 / 边梁', defaultWidthMm: 240, defaultDepthMm: 400, color: '#a8a29e', stroke: '#57534e' },
+  cantilever: { label: '悬挑梁', defaultWidthMm: 280, defaultDepthMm: 550, color: '#d97706', stroke: '#b45309' },
 };
 
 /** GB/T 50104 建筑平面图默认剖切高度：楼面标高 +1.20m（窗台之上、门窗洞口中部） */
@@ -187,6 +274,398 @@ export function deriveFloorLevels(massing: Massing | null): FloorLevelInfo[] {
   return levels;
 }
 
+/** 按楼层高度依次重算标高（保留首层起始标高，自动联动上层标高）。 */
+export function recomputeLevelElevations(levels: FloorLevelInfo[]): FloorLevelInfo[] {
+  if (levels.length === 0) return [];
+  const out: FloorLevelInfo[] = [];
+  let cursor = Math.round((Number(levels[0]?.elev) || 0) * 100) / 100;
+  levels.forEach((lv, idx) => {
+    const floorHeight = Math.max(2.0, Math.min(18.0, Math.round((Number(lv.floorHeight) || 3.9) * 100) / 100));
+    out.push({
+      floor: idx + 1,
+      label: lv.label?.trim() || `${idx + 1}F`,
+      elev: Math.round(cursor * 100) / 100,
+      floorHeight,
+    });
+    cursor += floorHeight;
+  });
+  return out;
+}
+
+/** 解析当前有效楼层表：若用户自定义了标高表则优先使用，否则从上游体块自动推导。 */
+export function resolveFloorLevels(
+  massing: Massing | null,
+  customLevels?: FloorLevelInfo[],
+): FloorLevelInfo[] {
+  if (Array.isArray(customLevels) && customLevels.length > 0) {
+    return recomputeLevelElevations(customLevels);
+  }
+  return deriveFloorLevels(massing);
+}
+
+/**
+ * 获取体块在指定楼层（0-based）的世界坐标轮廓多边形（完整支持多边形、退台与旋转角，
+ * 与体块工作台 MassingViewer 的旋转公式完全同源）。
+ */
+export function getBlockFloorPolygonWorld(
+  block: MassingBlock,
+  layerIndex: number,
+): { x: number; y: number }[] {
+  const safeLayer = Math.max(0, Math.min(Math.max(0, block.layers - 1), layerIndex));
+  const fp = footprintOf(block, safeLayer);
+  const rawPts: { x: number; y: number }[] =
+    fp.polygon && fp.polygon.length >= 3
+      ? fp.polygon.map((p) => ({ x: p.x, y: p.y }))
+      : [
+          { x: fp.ox, y: fp.oy },
+          { x: fp.ox + fp.w, y: fp.oy },
+          { x: fp.ox + fp.w, y: fp.oy + fp.d },
+          { x: fp.ox, y: fp.oy + fp.d },
+        ];
+
+  const rotDeg = Number(block.rotDeg) || 0;
+  if (Math.abs(rotDeg) < 1e-4) return rawPts;
+
+  const anchorX = block.ox + block.mW / 2;
+  const anchorZ = block.oy + block.mD / 2;
+  const rotRad = (rotDeg * Math.PI) / 180;
+  const cos = Math.cos(rotRad);
+  const sin = Math.sin(rotRad);
+  return rawPts.map((p) => {
+    const dx = p.x - anchorX;
+    const dz = p.y - anchorZ;
+    return {
+      x: Math.round((anchorX + dx * cos + dz * sin) * 1000) / 1000,
+      y: Math.round((anchorZ - dx * sin + dz * cos) * 1000) / 1000,
+    };
+  });
+}
+
+/** 获取矩形楼板洞口在世界坐标下的 4 个角点（支持旋转角）。 */
+export function getSlabVoidCornersWorld(v: PlanSlabVoid): { x: number; y: number }[] {
+  const hw = Math.max(0.4, v.width) / 2;
+  const hd = Math.max(0.4, v.depth) / 2;
+  const rad = ((Number(v.rotDeg) || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const local: [number, number][] = [
+    [-hw, -hd],
+    [hw, -hd],
+    [hw, hd],
+    [-hw, hd],
+  ];
+  return local.map(([lx, ly]) => ({
+    x: Math.round((v.x + lx * cos - ly * sin) * 1000) / 1000,
+    y: Math.round((v.y + lx * sin + ly * cos) * 1000) / 1000,
+  }));
+}
+
+/** 获取楼梯井在世界坐标下的轮廓多边形（旋转梯取 16 边形近似圆，矩形梯支持旋转角与安全内缩）。 */
+export function getStairCornersWorld(
+  stair: PlanStair,
+  insetM = 0,
+): { x: number; y: number }[] {
+  if (stair.kind === 'spiral') {
+    const r = Math.max(0.6, Math.min(stair.width, stair.depth) / 2 - insetM);
+    const pts: { x: number; y: number }[] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      pts.push({
+        x: Math.round((stair.x + Math.cos(a) * r) * 1000) / 1000,
+        y: Math.round((stair.y + Math.sin(a) * r) * 1000) / 1000,
+      });
+    }
+    return pts;
+  }
+  const hw = Math.max(0.4, stair.width / 2 - insetM);
+  const hd = Math.max(0.4, stair.depth / 2 - insetM);
+  const rad = ((Number(stair.rotDeg) || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const local: [number, number][] = [
+    [-hw, -hd],
+    [hw, -hd],
+    [hw, hd],
+    [-hw, hd],
+  ];
+  return local.map(([lx, ly]) => ({
+    x: Math.round((stair.x + lx * cos - ly * sin) * 1000) / 1000,
+    y: Math.round((stair.y + lx * sin + ly * cos) * 1000) / 1000,
+  }));
+}
+
+function pointToSegmentDist2D(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function minDistToPolygonEdges(
+  px: number,
+  py: number,
+  poly: { x: number; y: number }[],
+): number {
+  let minD = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const d = pointToSegmentDist2D(px, py, a.x, a.y, b.x, b.y);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+/**
+ * 二维多边形点包含判定（支持正/负容差）：
+ * - tol === 0：标准射线法判点在多边形内；
+ * - tol > 0：点在多边形内，或到任一边距离 <= tol；
+ * - tol < 0：点在多边形内，且到所有边距离 >= -tol（用于楼板开洞安全内缩）。
+ */
+export function pointInPolygon2D(
+  px: number,
+  py: number,
+  poly: { x: number; y: number }[],
+  tol = 0,
+): boolean {
+  if (poly.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i]!.x;
+    const yi = poly[i]!.y;
+    const xj = poly[j]!.x;
+    const yj = poly[j]!.y;
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  if (tol === 0) return inside;
+  if (tol > 0) return inside || minDistToPolygonEdges(px, py, poly) <= tol;
+  return inside && minDistToPolygonEdges(px, py, poly) >= -tol;
+}
+
+function segmentsIntersect2D(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): boolean {
+  const cross = (ux: number, uy: number, vx: number, vy: number) => ux * vy - uy * vx;
+  const d1 = cross(dx - cx, dy - cy, ax - cx, ay - cy);
+  const d2 = cross(dx - cx, dy - cy, bx - cx, by - cy);
+  const d3 = cross(bx - ax, by - ay, cx - ax, cy - ay);
+  const d4 = cross(bx - ax, by - ay, dx - ax, dy - ay);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  const eps = 1e-6;
+  if (Math.abs(d1) <= eps && pointToSegmentDist2D(ax, ay, cx, cy, dx, dy) <= eps) return true;
+  if (Math.abs(d2) <= eps && pointToSegmentDist2D(bx, by, cx, cy, dx, dy) <= eps) return true;
+  if (Math.abs(d3) <= eps && pointToSegmentDist2D(cx, cy, ax, ay, bx, by) <= eps) return true;
+  if (Math.abs(d4) <= eps && pointToSegmentDist2D(dx, dy, ax, ay, bx, by) <= eps) return true;
+  return false;
+}
+
+/** 判断两个二维多边形是否重叠（含包含与边相交），用于避免 Three.js 挖空洞口重叠退化。 */
+export function polygonsOverlap2D(
+  a: { x: number; y: number }[],
+  b: { x: number; y: number }[],
+): boolean {
+  if (a.length < 3 || b.length < 3) return false;
+  let aMinX = Infinity;
+  let aMaxX = -Infinity;
+  let aMinY = Infinity;
+  let aMaxY = -Infinity;
+  for (const p of a) {
+    if (p.x < aMinX) aMinX = p.x;
+    if (p.x > aMaxX) aMaxX = p.x;
+    if (p.y < aMinY) aMinY = p.y;
+    if (p.y > aMaxY) aMaxY = p.y;
+  }
+  let bMinX = Infinity;
+  let bMaxX = -Infinity;
+  let bMinY = Infinity;
+  let bMaxY = -Infinity;
+  for (const p of b) {
+    if (p.x < bMinX) bMinX = p.x;
+    if (p.x > bMaxX) bMaxX = p.x;
+    if (p.y < bMinY) bMinY = p.y;
+    if (p.y > bMaxY) bMaxY = p.y;
+  }
+  if (aMaxX < bMinX || bMaxX < aMinX || aMaxY < bMinY || bMaxY < aMinY) return false;
+
+  if (a.some((p) => pointInPolygon2D(p.x, p.y, b, 0))) return true;
+  if (b.some((p) => pointInPolygon2D(p.x, p.y, a, 0))) return true;
+
+  for (let i = 0; i < a.length; i++) {
+    const a1 = a[i]!;
+    const a2 = a[(i + 1) % a.length]!;
+    for (let j = 0; j < b.length; j++) {
+      const b1 = b[j]!;
+      const b2 = b[(j + 1) % b.length]!;
+      if (segmentsIntersect2D(a1.x, a1.y, a2.x, a2.y, b1.x, b1.y, b2.x, b2.y)) return true;
+    }
+  }
+  return false;
+}
+
+export interface AxisDimensionSegment {
+  start: number;
+  end: number;
+  lengthMm: number;
+  mid: number;
+}
+
+/** 计算 GB/T 50104 纵/横向轴线的分跨尺寸链（mm）与总长（mm）。 */
+export function computeAxisDimensions(axes: AxisLine[]): {
+  vertical: { spans: AxisDimensionSegment[]; total: AxisDimensionSegment | null };
+  horizontal: { spans: AxisDimensionSegment[]; total: AxisDimensionSegment | null };
+} {
+  const buildChain = (orientation: 'vertical' | 'horizontal') => {
+    const sorted = axes
+      .filter((a) => a.orientation === orientation)
+      .map((a) => a.coord)
+      .sort((a, b) => a - b);
+    const coords: number[] = [];
+    for (const c of sorted) {
+      const prev = coords[coords.length - 1];
+      if (prev === undefined || Math.abs(c - prev) >= 0.01) coords.push(c);
+    }
+    const spans: AxisDimensionSegment[] = [];
+    for (let i = 0; i < coords.length - 1; i++) {
+      const start = coords[i]!;
+      const end = coords[i + 1]!;
+      spans.push({
+        start,
+        end,
+        lengthMm: Math.round((end - start) * 1000),
+        mid: (start + end) / 2,
+      });
+    }
+    const total: AxisDimensionSegment | null =
+      coords.length >= 2
+        ? {
+            start: coords[0]!,
+            end: coords[coords.length - 1]!,
+            lengthMm: Math.round((coords[coords.length - 1]! - coords[0]!) * 1000),
+            mid: (coords[0]! + coords[coords.length - 1]!) / 2,
+          }
+        : null;
+    return { spans, total };
+  };
+
+  return {
+    vertical: buildChain('vertical'),
+    horizontal: buildChain('horizontal'),
+  };
+}
+
+export type PlanSnapKind = 'endpoint' | 'column' | 'axis' | 'midpoint' | 'wall-line';
+
+export interface PlanSnapResult {
+  x: number;
+  y: number;
+  kind: PlanSnapKind;
+}
+
+/**
+ * 按建筑制图优先级执行平面磁吸：
+ * endpoint（墙/梁端点）→ column（柱心）→ axis（轴线交点）→ midpoint（墙/梁中点）→ wall-line（墙线 T 形投影）。
+ */
+export function findBestPlanSnap(
+  rawX: number,
+  rawY: number,
+  opts: {
+    walls: PlanWall[];
+    beams: PlanBeam[];
+    columns: PlanColumn[];
+    axes: AxisLine[];
+    currentFloor: number;
+    tolerance: number;
+    excludeId?: string;
+  },
+): PlanSnapResult | null {
+  const { walls, beams, columns, axes, currentFloor, tolerance, excludeId } = opts;
+  if (tolerance <= 0) return null;
+
+  const floorWalls = walls.filter((w) => w.floor === currentFloor && w.id !== excludeId);
+  const floorBeams = beams.filter((b) => b.floor === currentFloor && b.id !== excludeId);
+
+  const pickNearest = (candidates: { x: number; y: number }[], maxDist: number) => {
+    let best: { x: number; y: number; dist: number } | null = null;
+    for (const c of candidates) {
+      const d = Math.hypot(rawX - c.x, rawY - c.y);
+      if (d <= maxDist && (!best || d < best.dist)) best = { x: c.x, y: c.y, dist: d };
+    }
+    return best;
+  };
+
+  // 1) endpoint
+  const endpoints: { x: number; y: number }[] = [];
+  for (const w of floorWalls) endpoints.push({ x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 });
+  for (const b of floorBeams) endpoints.push({ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y2 });
+  const epHit = pickNearest(endpoints, tolerance);
+  if (epHit) return { x: epHit.x, y: epHit.y, kind: 'endpoint' };
+
+  // 2) column
+  const colPts = columns
+    .filter((c) => c.id !== excludeId && currentFloor >= c.startFloor && currentFloor <= c.endFloor)
+    .map((c) => ({ x: c.x, y: c.y }));
+  const colHit = pickNearest(colPts, tolerance);
+  if (colHit) return { x: colHit.x, y: colHit.y, kind: 'column' };
+
+  // 3) axis intersection
+  const vAxes = axes.filter((a) => a.orientation === 'vertical');
+  const hAxes = axes.filter((a) => a.orientation === 'horizontal');
+  const axisPts: { x: number; y: number }[] = [];
+  for (const vx of vAxes) {
+    for (const hy of hAxes) axisPts.push({ x: vx.coord, y: hy.coord });
+  }
+  const axisHit = pickNearest(axisPts, tolerance);
+  if (axisHit) return { x: axisHit.x, y: axisHit.y, kind: 'axis' };
+
+  // 4) midpoint
+  const midPts: { x: number; y: number }[] = [];
+  for (const w of floorWalls) midPts.push({ x: (w.x1 + w.x2) / 2, y: (w.y1 + w.y2) / 2 });
+  for (const b of floorBeams) midPts.push({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+  const midHit = pickNearest(midPts, tolerance);
+  if (midHit) return { x: midHit.x, y: midHit.y, kind: 'midpoint' };
+
+  // 5) wall-line T-snap
+  const wallTol = tolerance * 0.75;
+  let bestWallPt: { x: number; y: number; dist: number } | null = null;
+  for (const w of floorWalls) {
+    const dx = w.x2 - w.x1;
+    const dy = w.y2 - w.y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.5) continue;
+    const t = ((rawX - w.x1) * dx + (rawY - w.y1) * dy) / (len * len);
+    const offset = t * len;
+    if (offset < 0.2 || offset > len - 0.2) continue;
+    const px = w.x1 + t * dx;
+    const py = w.y1 + t * dy;
+    const dist = Math.hypot(rawX - px, rawY - py);
+    if (dist <= wallTol && (!bestWallPt || dist < bestWallPt.dist)) {
+      bestWallPt = { x: Math.round(px * 100) / 100, y: Math.round(py * 100) / 100, dist };
+    }
+  }
+  if (bestWallPt) return { x: bestWallPt.x, y: bestWallPt.y, kind: 'wall-line' };
+
+  return null;
+}
+
 /** 计算水平剖切平面绝对标高（米）：level.elev + cutOffsetM */
 export function computeCutElevation(level: FloorLevelInfo, cutOffsetM: number): number {
   return Math.round((level.elev + cutOffsetM) * 100) / 100;
@@ -197,6 +676,16 @@ export function isBlockCutAtElevation(block: MassingBlock, cutZ: number): boolea
   const bottom = Number(block.baseElev) || 0;
   const top = bottom + Math.max(0.5, Number(block.mH) || 3.6);
   return cutZ >= bottom && cutZ <= top;
+}
+
+/** 判断楼板洞口/挑空是否在当前楼层可见 */
+export function evaluateSlabVoidVisible(slabVoid: PlanSlabVoid, currentFloor: number): boolean {
+  return currentFloor >= slabVoid.startFloor && currentFloor <= slabVoid.endFloor;
+}
+
+/** 判断梁体是否在当前楼层显示 */
+export function evaluateBeamVisible(beam: PlanBeam, currentFloor: number): boolean {
+  return beam.floor === currentFloor;
 }
 
 /** 判断墙体在当前楼层剖切面下的表达状态：被剖切 / 低于剖切面（可见投影） / 不在本层 */
@@ -391,16 +880,7 @@ export function evaluateStairFloorMode(
   return 'middle';
 }
 
-function pointInBlock(x: number, y: number, block: MassingBlock, tol = 0.25): boolean {
-  return (
-    x >= block.ox - tol &&
-    x <= block.ox + block.mW + tol &&
-    y >= block.oy - tol &&
-    y <= block.oy + block.mD + tol
-  );
-}
-
-/** 根据体块轮廓与 X/Y 柱网跨度自动生成规范建筑轴线与轴交点柱网 */
+/** 根据体块轮廓与 X/Y 柱网跨度自动生成规范建筑轴线与轴交点柱网（适配多边形与旋转角） */
 export function generateAxesAndColumns(
   massing: Massing | null,
   gridX: number,
@@ -410,16 +890,20 @@ export function generateAxesAndColumns(
   const gx = Math.max(3, Math.min(24, Number(gridX) || 8));
   const gy = Math.max(3, Math.min(24, Number(gridY) || 8));
   const blocks = massing?.blocks ?? [];
+  const blockPolys = blocks.map((b) => getBlockFloorPolygonWorld(b, 0));
 
   let minX = 4;
   let maxX = 44;
   let minY = 4;
   let maxY = 32;
-  if (blocks.length > 0) {
-    minX = Math.min(...blocks.map((b) => b.ox));
-    maxX = Math.max(...blocks.map((b) => b.ox + b.mW));
-    minY = Math.min(...blocks.map((b) => b.oy));
-    maxY = Math.max(...blocks.map((b) => b.oy + b.mD));
+  if (blockPolys.length > 0) {
+    const allPts = blockPolys.flat();
+    if (allPts.length > 0) {
+      minX = Math.min(...allPts.map((p) => p.x));
+      maxX = Math.max(...allPts.map((p) => p.x));
+      minY = Math.min(...allPts.map((p) => p.y));
+      maxY = Math.max(...allPts.map((p) => p.y));
+    }
   }
 
   const xCoords: number[] = [];
@@ -459,9 +943,29 @@ export function generateAxesAndColumns(
     for (let yi = 0; yi < yCoords.length; yi++) {
       const x = xCoords[xi]!;
       const y = yCoords[yi]!;
-      const inside =
-        blocks.length === 0 || blocks.some((b) => pointInBlock(x, y, b, 0.35));
+      const matchingBlocks = blocks.filter((_, bIdx) =>
+        pointInPolygon2D(x, y, blockPolys[bIdx]!, 0.35),
+      );
+      const inside = blockPolys.length === 0 || matchingBlocks.length > 0;
       if (!inside) continue;
+      const colMaxFloor =
+        matchingBlocks.length > 0
+          ? Math.max(
+              1,
+              Math.min(
+                Math.max(1, maxFloor),
+                ...matchingBlocks.map((b) => Math.max(1, Math.round(Number(b.layers) || 1))),
+              ),
+            )
+          : Math.max(1, maxFloor);
+      // 取所有包含该柱点的体块中最高层数（避免阶梯体块矮裙房的黑柱悬空戳穿屋面）
+      const resolvedEndFloor =
+        matchingBlocks.length > 0
+          ? Math.min(
+              Math.max(1, maxFloor),
+              Math.max(...matchingBlocks.map((b) => Math.max(1, Math.round(Number(b.layers) || 1)))),
+            )
+          : colMaxFloor;
       columns.push({
         id: `col_${colIdx++}`,
         x,
@@ -472,12 +976,376 @@ export function generateAxesAndColumns(
         depthMm: 600,
         rotDeg: 0,
         startFloor: 1,
-        endFloor: Math.max(1, maxFloor),
+        endFloor: resolvedEndFloor,
       });
     }
   }
 
   return { axes, columns };
+}
+
+/** 按当前楼层的体块外轮廓一键生成外围承重墙（完整贴合多边形、退台与旋转角）。 */
+export function generateExteriorWallsFromMassing(
+  massing: Massing | null,
+  floor: number,
+  floorHeight: number,
+  existingCount = 0,
+): PlanWall[] {
+  const blocks = massing?.blocks ?? [];
+  const walls: PlanWall[] = [];
+  let seq = existingCount + 1;
+  const ts = Date.now().toString(36);
+  const h = Math.max(0.5, Math.round(floorHeight * 100) / 100);
+
+  for (const b of blocks) {
+    if (floor > b.layers) continue;
+    const poly = getBlockFloorPolygonWorld(b, floor - 1);
+    if (poly.length < 3) continue;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const c = poly[(i + 1) % poly.length]!;
+      if (Math.hypot(c.x - a.x, c.y - a.y) < 0.4) continue;
+      walls.push({
+        id: `wall_ext_${ts}_${seq++}`,
+        floor,
+        x1: Math.round(a.x * 100) / 100,
+        y1: Math.round(a.y * 100) / 100,
+        x2: Math.round(c.x * 100) / 100,
+        y2: Math.round(c.y * 100) / 100,
+        thicknessMm: 240,
+        height: h,
+        kind: 'bearing',
+      });
+    }
+  }
+  return walls;
+}
+
+/** 按当前楼层可见柱网一键生成双向结构主梁（沿 X/Y 轴连接相邻结构柱）。 */
+export function generateBeamsFromColumns(
+  columns: PlanColumn[],
+  floor: number,
+  existingCount = 0,
+): PlanBeam[] {
+  const active = columns.filter((c) => floor >= c.startFloor && floor <= c.endFloor);
+  if (active.length < 2) return [];
+
+  const beams: PlanBeam[] = [];
+  let seq = existingCount + 1;
+  const ts = Date.now().toString(36);
+  const tol = 0.25;
+
+  // 按 Y 分组生成水平主梁
+  const rows: PlanColumn[][] = [];
+  for (const col of active) {
+    const row = rows.find((r) => Math.abs(r[0]!.y - col.y) <= tol);
+    if (row) row.push(col);
+    else rows.push([col]);
+  }
+  for (const row of rows) {
+    row.sort((a, b) => a.x - b.x);
+    for (let i = 0; i < row.length - 1; i++) {
+      const a = row[i]!;
+      const b = row[i + 1]!;
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      if (dist < 0.5 || dist > 26) continue;
+      beams.push({
+        id: `beam_auto_${ts}_${seq++}`,
+        floor,
+        x1: a.x,
+        y1: a.y,
+        x2: b.x,
+        y2: b.y,
+        widthMm: 300,
+        depthMm: 650,
+        kind: 'primary',
+        topOffsetM: 0,
+      });
+    }
+  }
+
+  // 按 X 分组生成纵向主梁
+  const cols: PlanColumn[][] = [];
+  for (const col of active) {
+    const grp = cols.find((g) => Math.abs(g[0]!.x - col.x) <= tol);
+    if (grp) grp.push(col);
+    else cols.push([col]);
+  }
+  for (const grp of cols) {
+    grp.sort((a, b) => a.y - b.y);
+    for (let i = 0; i < grp.length - 1; i++) {
+      const a = grp[i]!;
+      const b = grp[i + 1]!;
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      if (dist < 0.5 || dist > 26) continue;
+      beams.push({
+        id: `beam_auto_${ts}_${seq++}`,
+        floor,
+        x1: a.x,
+        y1: a.y,
+        x2: b.x,
+        y2: b.y,
+        widthMm: 300,
+        depthMm: 650,
+        kind: 'primary',
+        topOffsetM: 0,
+      });
+    }
+  }
+
+  return beams;
+}
+
+/**
+ * 一键生成整栋建筑基础围护与结构骨架：
+ * - 每层按体块真实多边形生成外围承重墙；
+ * - 首层最长外墙居中开 1 扇双开主入口门；
+ * - 各层长度 >= 4.5m 的外墙按 ~4.5m 节律自动布置常规窗（避开主入口门）；
+ * - 按柱网自动生成每层结构主梁。
+ */
+export function generateFullBuildingShell(
+  massing: Massing | null,
+  levels: FloorLevelInfo[],
+  columns: PlanColumn[],
+): { walls: PlanWall[]; openings: PlanOpening[]; beams: PlanBeam[] } {
+  const walls: PlanWall[] = [];
+  const openings: PlanOpening[] = [];
+  const beams: PlanBeam[] = [];
+  const ts = Date.now().toString(36);
+  let opSeq = 1;
+
+  for (const lv of levels) {
+    const floorWalls = generateExteriorWallsFromMassing(
+      massing,
+      lv.floor,
+      lv.floorHeight,
+      walls.length,
+    );
+    walls.push(...floorWalls);
+
+    // 挑选首层最长外墙居中设双开主入口门
+    let entryWallId: string | null = null;
+    let entryCenterOffset = -1;
+    if (lv.floor === 1 && floorWalls.length > 0) {
+      let longest = floorWalls[0]!;
+      let longestLen = wallLengthM(longest);
+      for (const w of floorWalls) {
+        const l = wallLengthM(w);
+        if (l > longestLen) {
+          longest = w;
+          longestLen = l;
+        }
+      }
+      if (longestLen >= 3.0) {
+        entryWallId = longest.id;
+        entryCenterOffset = longestLen / 2;
+        const doorW = Math.min(2.0, Math.round((longestLen - 1.0) * 100) / 100);
+        const doorH = Math.min(2.4, Math.round((longest.height - 0.3) * 100) / 100);
+        openings.push(
+          clampOpeningToWall(
+            {
+              id: `op_shell_${ts}_${opSeq++}`,
+              wallId: longest.id,
+              kind: 'double-door',
+              offsetM: entryCenterOffset,
+              widthM: doorW,
+              heightM: doorH,
+              sillHeightM: 0,
+              swingDir: 1,
+            },
+            longest,
+          ),
+        );
+      }
+    }
+
+    // 沿各层外墙按 ~4.5m 节律自动布置常规窗（避开主入口门与转角端垛）
+    for (const w of floorWalls) {
+      const len = wallLengthM(w);
+      if (len < 4.5 || w.height < 2.6) continue;
+      const winCount = Math.max(1, Math.floor((len - 2.4) / 4.5));
+      for (let i = 0; i < winCount; i++) {
+        const offsetM =
+          winCount === 1
+            ? len / 2
+            : 1.2 + ((len - 2.4) * (i + 0.5)) / winCount;
+        if (w.id === entryWallId && Math.abs(offsetM - entryCenterOffset) < 2.15) continue;
+        openings.push(
+          clampOpeningToWall(
+            {
+              id: `op_shell_${ts}_${opSeq++}`,
+              wallId: w.id,
+              kind: 'window',
+              offsetM: Math.round(offsetM * 100) / 100,
+              widthM: 1.8,
+              heightM: 1.5,
+              sillHeightM: 0.9,
+              swingDir: 1,
+            },
+            w,
+          ),
+        );
+      }
+    }
+
+    beams.push(...generateBeamsFromColumns(columns, lv.floor, beams.length));
+  }
+
+  return { walls, openings, beams };
+}
+
+/** 将一段墙体从几何中点拆成两段独立墙体，并自动把宿主门窗按偏移归属重绑定。 */
+export function splitWallAtMidpoint(
+  wall: PlanWall,
+  openings: PlanOpening[],
+): { wallA: PlanWall; wallB: PlanWall; openings: PlanOpening[] } {
+  const len = Math.max(0.2, wallLengthM(wall));
+  const halfLen = len / 2;
+  const mx = Math.round(((wall.x1 + wall.x2) / 2) * 100) / 100;
+  const my = Math.round(((wall.y1 + wall.y2) / 2) * 100) / 100;
+  const ts = Date.now().toString(36);
+
+  const wallA: PlanWall = {
+    ...wall,
+    id: `${wall.id}_a_${ts}`,
+    x2: mx,
+    y2: my,
+  };
+  const wallB: PlanWall = {
+    ...wall,
+    id: `${wall.id}_b_${ts}`,
+    x1: mx,
+    y1: my,
+  };
+
+  const nextOpenings: PlanOpening[] = [];
+  for (const op of openings) {
+    if (op.wallId !== wall.id) {
+      nextOpenings.push(op);
+      continue;
+    }
+    if (op.offsetM < halfLen) {
+      nextOpenings.push(clampOpeningToWall({ ...op, wallId: wallA.id }, wallA));
+    } else {
+      nextOpenings.push(
+        clampOpeningToWall({ ...op, wallId: wallB.id, offsetM: op.offsetM - halfLen }, wallB),
+      );
+    }
+  }
+
+  return { wallA, wallB, openings: nextOpenings };
+}
+
+/** 在指定墙体的最宽空闲实墙段居中插入一扇指定类型的门/窗，无足够净宽时返回 null。 */
+export function createCenteredOpeningOnWall(
+  wall: PlanWall,
+  existingOpenings: PlanOpening[],
+  kind: OpeningKind,
+): PlanOpening | null {
+  const len = wallLengthM(wall);
+  const meta = OPENING_KIND_META[kind];
+  if (len < 0.7) return null;
+
+  const occupied: [number, number][] = existingOpenings
+    .filter((o) => o.wallId === wall.id)
+    .map((o) => [Math.max(0, o.offsetM - o.widthM / 2), Math.min(len, o.offsetM + o.widthM / 2)]);
+  occupied.sort((a, b) => a[0] - b[0]);
+
+  const gaps: [number, number][] = [];
+  let cursor = 0.08;
+  for (const [s, e] of occupied) {
+    if (s - 0.08 > cursor) gaps.push([cursor, s - 0.08]);
+    cursor = Math.max(cursor, e + 0.08);
+  }
+  if (len - 0.08 > cursor) gaps.push([cursor, len - 0.08]);
+
+  let bestGap: [number, number] | null = null;
+  for (const g of gaps) {
+    if (!bestGap || g[1] - g[0] > bestGap[1] - bestGap[0]) bestGap = g;
+  }
+  if (!bestGap || bestGap[1] - bestGap[0] < 0.55) return null;
+
+  const availW = bestGap[1] - bestGap[0];
+  const widthM = Math.max(0.5, Math.min(meta.defaultWidthM, Math.round(availW * 100) / 100));
+  const offsetM = Math.round(((bestGap[0] + bestGap[1]) / 2) * 100) / 100;
+
+  return clampOpeningToWall(
+    {
+      id: `op_q_${Date.now().toString(36)}_${existingOpenings.length + 1}`,
+      wallId: wall.id,
+      kind,
+      offsetM,
+      widthM,
+      heightM: meta.defaultHeightM,
+      sillHeightM: meta.defaultSillM,
+      swingDir: 1,
+    },
+    wall,
+  );
+}
+
+export interface FloorPlanStats {
+  wallCount: number;
+  wallTotalLengthM: number;
+  wallElevationAreaSqm: number;
+  openingCount: number;
+  openingAreaSqm: number;
+  wwrPct: number;
+  columnCount: number;
+  beamCount: number;
+  roomCount: number;
+  roomTotalAreaSqm: number;
+  stairCount: number;
+  slabVoidCount: number;
+}
+
+/** 汇总当前楼层的核心建筑指标（墙长、开洞面积、窗墙比 WWR、房间面积与构件数）。 */
+export function computeFloorPlanStats(
+  model: FloorPlanModel,
+  currentFloor: number,
+  levels: FloorLevelInfo[],
+): FloorPlanStats {
+  const floorWalls = model.walls.filter(
+    (w) => evaluateWallCutStatus(w, currentFloor, model.cutOffsetM, levels) !== 'hidden',
+  );
+  const floorWallIds = new Set(floorWalls.map((w) => w.id));
+  const wallTotalLengthM =
+    Math.round(floorWalls.reduce((sum, w) => sum + wallLengthM(w), 0) * 100) / 100;
+  const wallElevationAreaSqm =
+    Math.round(floorWalls.reduce((sum, w) => sum + wallLengthM(w) * w.height, 0) * 10) / 10;
+
+  const floorOpenings = (model.openings ?? []).filter((o) => floorWallIds.has(o.wallId));
+  const openingAreaSqm =
+    Math.round(floorOpenings.reduce((sum, o) => sum + o.widthM * o.heightM, 0) * 10) / 10;
+  const wwrPct =
+    wallElevationAreaSqm > 0
+      ? Math.round((openingAreaSqm / wallElevationAreaSqm) * 1000) / 10
+      : 0;
+
+  const floorRooms = (model.rooms ?? []).filter((r) => evaluateRoomVisible(r, currentFloor));
+  const roomTotalAreaSqm =
+    Math.round(floorRooms.reduce((sum, r) => sum + roomAreaSqm(r), 0) * 10) / 10;
+
+  return {
+    wallCount: floorWalls.length,
+    wallTotalLengthM,
+    wallElevationAreaSqm,
+    openingCount: floorOpenings.length,
+    openingAreaSqm,
+    wwrPct,
+    columnCount: model.columns.filter(
+      (c) => currentFloor >= c.startFloor && currentFloor <= c.endFloor,
+    ).length,
+    beamCount: (model.beams ?? []).filter((b) => evaluateBeamVisible(b, currentFloor)).length,
+    roomCount: floorRooms.length,
+    roomTotalAreaSqm,
+    stairCount: model.stairs.filter(
+      (s) => currentFloor >= s.startFloor && currentFloor <= s.endFloor,
+    ).length,
+    slabVoidCount: (model.slabVoids ?? []).filter((sv) =>
+      evaluateSlabVoidVisible(sv, currentFloor),
+    ).length,
+  };
 }
 
 /** 初始化或从 project.site_data.floorPlan 恢复平面图参数模型 */
@@ -500,11 +1368,15 @@ export function buildInitialFloorPlanModel(
       cutOffsetM: Number(saved.cutOffsetM) || GB_DEFAULT_CUT_OFFSET_M,
       gridX: Number(saved.gridX) || Number(gridX) || 8,
       gridY: Number(saved.gridY) || Number(gridY) || 8,
+      customLevels: Array.isArray(saved.customLevels) && saved.customLevels.length > 0 ? saved.customLevels : undefined,
       axes: Array.isArray(saved.axes) ? saved.axes : [],
       walls: saved.walls,
       openings: Array.isArray(saved.openings) ? saved.openings : [],
       columns: saved.columns,
       stairs: saved.stairs,
+      beams: Array.isArray(saved.beams) ? saved.beams : [],
+      slabVoids: Array.isArray(saved.slabVoids) ? saved.slabVoids : [],
+      rooms: Array.isArray(saved.rooms) ? saved.rooms : [],
     };
   }
 
@@ -543,6 +1415,9 @@ export function buildInitialFloorPlanModel(
     openings: [],
     columns,
     stairs,
+    beams: [],
+    slabVoids: [],
+    rooms: [],
   };
 }
 
@@ -551,8 +1426,11 @@ export function computePlanBounds(massing: Massing | null, model: FloorPlanModel
   const xs: number[] = [];
   const ys: number[] = [];
   for (const b of massing?.blocks ?? []) {
-    xs.push(b.ox, b.ox + b.mW);
-    ys.push(b.oy, b.oy + b.mD);
+    const poly = getBlockFloorPolygonWorld(b, 0);
+    for (const p of poly) {
+      xs.push(p.x);
+      ys.push(p.y);
+    }
   }
   for (const a of model.axes) {
     if (a.orientation === 'vertical') xs.push(a.coord);
@@ -561,6 +1439,18 @@ export function computePlanBounds(massing: Massing | null, model: FloorPlanModel
   for (const w of model.walls) {
     xs.push(w.x1, w.x2);
     ys.push(w.y1, w.y2);
+  }
+  for (const bm of model.beams ?? []) {
+    xs.push(bm.x1, bm.x2);
+    ys.push(bm.y1, bm.y2);
+  }
+  for (const sv of model.slabVoids ?? []) {
+    xs.push(sv.x - sv.width / 2, sv.x + sv.width / 2);
+    ys.push(sv.y - sv.depth / 2, sv.y + sv.depth / 2);
+  }
+  for (const rm of model.rooms ?? []) {
+    xs.push(rm.x - rm.width / 2, rm.x + rm.width / 2);
+    ys.push(rm.y - rm.depth / 2, rm.y + rm.depth / 2);
   }
   if (xs.length === 0 || ys.length === 0) {
     return { minX: 0, maxX: 50, minY: 0, maxY: 40, width: 50, height: 40 };
@@ -579,7 +1469,7 @@ export function computePlanBounds(massing: Massing | null, model: FloorPlanModel
   };
 }
 
-/** 墙段长度（米） */
+/** 墙段 / 梁段长度（米） */
 export function wallLengthM(wall: Pick<PlanWall, 'x1' | 'y1' | 'x2' | 'y2'>): number {
   return Math.round(Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) * 100) / 100;
 }

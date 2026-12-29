@@ -20,7 +20,7 @@ import {
 } from './floor-plan-export.js';
 import {
   buildInitialFloorPlanModel,
-  deriveFloorLevels,
+  resolveFloorLevels,
   type FloorPlanModel,
 } from './floor-plan-model.js';
 import type {
@@ -206,7 +206,7 @@ export function buildDesignDossierMarkdown(ctx: FullChainDeliverableContext): st
   const latestStyle = styles[0] ?? null;
   const spec = buildInitialFacadeSpec(project, latestStyle);
   const plan = buildInitialFloorPlanModel(project, latestMassing, 8, 8);
-  const levels = deriveFloorLevels(latestMassing);
+  const levels = resolveFloorLevels(latestMassing, plan.customLevels);
   const southProj = projectElevationView(latestMassing, plan, 'south', spec);
   const roofProj = projectRoofPlan(latestMassing, plan, spec);
 
@@ -286,7 +286,7 @@ export function buildDeliverableFiles(
   const latestStyle = styles[0] ?? null;
   const spec = buildInitialFacadeSpec(project, latestStyle);
   const plan = buildInitialFloorPlanModel(project, latestMassing, 8, 8);
-  const levels = deriveFloorLevels(latestMassing);
+  const levels = resolveFloorLevels(latestMassing, plan.customLevels);
 
   const files: DeliverableFileEntry[] = [];
 
