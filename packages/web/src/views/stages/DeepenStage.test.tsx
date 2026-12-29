@@ -58,6 +58,9 @@ vi.mock('../../lib/api.js', async (importOriginal) => {
 function stubApi() {
   getMock.mockImplementation((path: string) => {
     const pathname = path.split('?')[0] ?? path;
+    if (pathname.endsWith('/deepen/worker-status')) {
+      return Promise.resolve({ ok: false, enabled: false, note: 'Windows Worker 未启用' });
+    }
     if (pathname.endsWith('/deepen/check-history')) return Promise.resolve(HISTORY);
     if (pathname.endsWith('/deepen/checklist')) return Promise.resolve(CHECKLIST);
     if (pathname.endsWith('/deepen')) return Promise.resolve(DEEPEN);

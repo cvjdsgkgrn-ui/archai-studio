@@ -315,10 +315,35 @@ export class ProjectRepository {
     return stale;
   }
 
+  /** 最近一次模型读回/Worker 回校是否触发 needs-human（未恢复前锁定深化三态）。 */
+  private latestDeepenEscalation(projectId: number): 'needs-human' | 'done' | null {
+    try {
+      const rows = this.db.all(
+        sql`SELECT payload FROM backcheck_runs WHERE project_id = ${projectId} ORDER BY id DESC LIMIT 10`,
+      ) as Array<{ payload: string }>;
+      for (const row of rows) {
+        let parsed: Record<string, unknown> | null = null;
+        try {
+          parsed = JSON.parse(row.payload) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (parsed?.kind !== 'model-readback' && parsed?.kind !== 'worker-run') continue;
+        const esc = parsed.escalation as Record<string, unknown> | undefined;
+        if (esc?.stageStatus === 'needs-human') return 'needs-human';
+        if (esc?.stageStatus === 'done') return 'done';
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * 每阶段的「完成」口径：改这里等于改全站显示，前端只读 stages 的状态值。
    * 与 stages.ts 里的 done 描述一一对应，改动时两边一起改。
-   * 当上游场地/任务书/分区/体块发生更新且下游尚未同步时，下游状态降级为 'needs-human'。
+   * 当上游场地/任务书/分区/体块发生更新且下游尚未同步时，下游状态降级为 'needs-human'；
+   * 若最近一次模型读回/Worker 回校触发转人工，则深化阶段保持 'needs-human' 直至重新回校通过。
    */
   stageDone(
     project: Project,
@@ -329,6 +354,14 @@ export class ProjectRepository {
     const statusOf = (key: string, ok: boolean): StageStatus =>
       !ok ? 'pending' : stale[key] ? 'needs-human' : 'done';
     const massingDone = Number(counts.massings_filled) > 0;
+    const baseDeepen = statusOf('deepen', massingDone);
+    const escalated = massingDone ? this.latestDeepenEscalation(Number(project.id)) : null;
+    const deepenStatus: StageStatus =
+      baseDeepen === 'pending'
+        ? 'pending'
+        : escalated === 'needs-human'
+          ? 'needs-human'
+          : baseDeepen;
     return {
       site: statusOf('site', Number(counts.sites_with_boundary) > 0),
       brief: statusOf('brief', Boolean(String(project.brief ?? '').trim())),
@@ -339,8 +372,7 @@ export class ProjectRepository {
       style: statusOf('style', Number(counts.styles_filled) > 0),
       chain: statusOf('chain', Number(counts.chain) > 0),
       assets: statusOf('assets', Number(counts.assets) > 0),
-      // 有体块就能生成深化指令，所以深化随体块完成而完成；上游过期或需重回校时为 needs-human。
-      deepen: statusOf('deepen', massingDone),
+      deepen: deepenStatus,
     };
   }
 

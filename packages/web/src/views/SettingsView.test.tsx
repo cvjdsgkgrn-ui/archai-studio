@@ -34,6 +34,11 @@ vi.mock('../lib/queries.js', () => ({
     isPending: false,
     error: null,
   }),
+  useSettings: () => ({
+    data: undefined,
+    isPending: false,
+    error: null,
+  }),
 }));
 
 const SAMPLE_SETTINGS = {

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Pane } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
 import { Callout } from '../../components/Callout.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
+import { Input, Label } from '../../components/Field.js';
 import { api } from '../../lib/api.js';
-import { useMeta } from '../../lib/queries.js';
+import { useMeta, useSettings } from '../../lib/queries.js';
 import type { Health } from '../../lib/types.js';
 
 export interface HotUpdateInfo {
@@ -55,6 +57,80 @@ export function SettingsSystemSection({
   onUpdateResultChange: (next: UpdateCheckResult | null) => void;
 }) {
   const meta = useMeta();
+  const settingsQuery = useSettings();
+  const queryClient = useQueryClient();
+  const [bcAreaPct, setBcAreaPct] = useState('5');
+  const [bcHeightPct, setBcHeightPct] = useState('5');
+  const [bcCoveragePct, setBcCoveragePct] = useState('5');
+  const [bcElevMm, setBcElevMm] = useState('50');
+  const [bcRedrawPct, setBcRedrawPct] = useState('30');
+  const [workerEnabled, setWorkerEnabled] = useState(false);
+  const [workerUrl, setWorkerUrl] = useState('http://192.168.31.89:8765');
+  const [workerTimeoutMs, setWorkerTimeoutMs] = useState('60000');
+  const [workerTokenInput, setWorkerTokenInput] = useState('');
+  const [workerHasToken, setWorkerHasToken] = useState(false);
+  const [deepenCfgSaving, setDeepenCfgSaving] = useState(false);
+  const [deepenCfgNote, setDeepenCfgNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    const raw = settingsQuery.data as
+      | {
+          backcheck?: {
+            areaPct?: number;
+            heightPct?: number;
+            coveragePct?: number;
+            elevationMm?: number;
+            redrawPct?: number;
+          };
+          worker?: { enabled?: boolean; url?: string; timeoutMs?: number; hasToken?: boolean };
+        }
+      | undefined;
+    if (!raw) return;
+    if (raw.backcheck) {
+      setBcAreaPct(String(raw.backcheck.areaPct ?? 5));
+      setBcHeightPct(String(raw.backcheck.heightPct ?? 5));
+      setBcCoveragePct(String(raw.backcheck.coveragePct ?? 5));
+      setBcElevMm(String(raw.backcheck.elevationMm ?? 50));
+      setBcRedrawPct(String(raw.backcheck.redrawPct ?? 30));
+    }
+    if (raw.worker) {
+      setWorkerEnabled(Boolean(raw.worker.enabled));
+      setWorkerUrl(String(raw.worker.url || 'http://192.168.31.89:8765'));
+      setWorkerTimeoutMs(String(raw.worker.timeoutMs ?? 60000));
+      setWorkerHasToken(Boolean(raw.worker.hasToken));
+    }
+  }, [settingsQuery.data]);
+
+  const saveDeepenConfig = async (clearToken = false) => {
+    setDeepenCfgSaving(true);
+    setDeepenCfgNote(null);
+    try {
+      const workerPatch: Record<string, unknown> = {
+        enabled: workerEnabled,
+        url: workerUrl.trim(),
+        timeoutMs: Number(workerTimeoutMs) || 60000,
+      };
+      if (clearToken) workerPatch.token = '';
+      else if (workerTokenInput.trim()) workerPatch.token = workerTokenInput.trim();
+      await api.put('/settings', {
+        backcheck: {
+          areaPct: Number(bcAreaPct),
+          heightPct: Number(bcHeightPct),
+          coveragePct: Number(bcCoveragePct),
+          elevationMm: Number(bcElevMm),
+          redrawPct: Number(bcRedrawPct),
+        },
+        worker: workerPatch,
+      });
+      setWorkerTokenInput('');
+      await queryClient.invalidateQueries({ queryKey: ['settings'] });
+      setDeepenCfgNote(clearToken ? '已清除 Worker 令牌并保存' : '已保存回校容差与 Worker 设置');
+    } catch (err) {
+      setDeepenCfgNote(err instanceof Error ? `保存失败：${err.message}` : '保存失败');
+    } finally {
+      setDeepenCfgSaving(false);
+    }
+  };
   const [copied, setCopied] = useState(false);
   const [updBusy, setUpdBusy] = useState(false);
   const [hotStatus, setHotStatus] = useState<HotUpdateStatus | null>(null);
@@ -281,6 +357,125 @@ export function SettingsSystemSection({
             <p className="text-xs text-muted">已是最新版本（{updateResult.current}）</p>
           )
         ) : null}
+      </Pane>
+
+      <Pane
+        role="primary"
+        eyebrow="深化回校"
+        title="深化回校容差与 Windows Worker"
+        note="五项容差自动夹紧；Worker 令牌仅存入本机 secrets.json (0600)，不回显"
+        bodyClassName="grid gap-3 p-4"
+      >
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+          <div>
+            <Label>面积 (%)</Label>
+            <Input
+              aria-label="回校面积容差"
+              type="number"
+              value={bcAreaPct}
+              onChange={(e) => setBcAreaPct(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label>层高 (%)</Label>
+            <Input
+              aria-label="回校层高容差"
+              type="number"
+              value={bcHeightPct}
+              onChange={(e) => setBcHeightPct(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label>覆盖率 (%)</Label>
+            <Input
+              aria-label="回校覆盖率容差"
+              type="number"
+              value={bcCoveragePct}
+              onChange={(e) => setBcCoveragePct(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label>标高 (±mm)</Label>
+            <Input
+              aria-label="回校标高容差"
+              type="number"
+              value={bcElevMm}
+              onChange={(e) => setBcElevMm(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label>需重画上限 (%)</Label>
+            <Input
+              aria-label="回校需重画上限"
+              type="number"
+              value={bcRedrawPct}
+              onChange={(e) => setBcRedrawPct(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-2.5 border-t border-line pt-3 sm:grid-cols-3">
+          <div className="sm:col-span-2">
+            <Label>Worker 地址（仅允许 10.10.0.0/24、192.168.0.0/16、127.0.0.1）</Label>
+            <Input
+              aria-label="Windows Worker 地址"
+              value={workerUrl}
+              onChange={(e) => setWorkerUrl(e.target.value)}
+              placeholder="http://192.168.31.89:8765"
+            />
+          </div>
+          <div>
+            <Label>超时 (ms)</Label>
+            <Input
+              aria-label="Windows Worker 超时"
+              type="number"
+              value={workerTimeoutMs}
+              onChange={(e) => setWorkerTimeoutMs(e.target.value)}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <Label>Bearer 令牌</Label>
+            <Input
+              aria-label="Windows Worker 令牌"
+              type="password"
+              value={workerTokenInput}
+              onChange={(e) => setWorkerTokenInput(e.target.value)}
+              placeholder={workerHasToken ? '已配置（留空保持原值）' : '填写 Worker 启动令牌'}
+            />
+          </div>
+          <label className="flex items-end gap-2 pb-2 text-xs text-ink">
+            <input
+              type="checkbox"
+              checked={workerEnabled}
+              onChange={(e) => setWorkerEnabled(e.target.checked)}
+            />
+            启用 Windows Worker 派发
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] text-muted">{deepenCfgNote ?? ''}</span>
+          <div className="flex items-center gap-2">
+            {workerHasToken ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={deepenCfgSaving}
+                onClick={() => void saveDeepenConfig(true)}
+              >
+                清除令牌
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={deepenCfgSaving}
+              onClick={() => void saveDeepenConfig(false)}
+            >
+              {deepenCfgSaving ? '保存中…' : '保存深化配置'}
+            </Button>
+          </div>
+        </div>
       </Pane>
 
       <Callout tone="info" title="阶段与维度表">

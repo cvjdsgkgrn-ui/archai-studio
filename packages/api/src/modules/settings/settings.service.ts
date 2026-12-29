@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import path from 'node:path';
 import type { AppPaths } from '../../config.js';
 import { HttpError, badRequest } from '../../common/http-error.js';
+import { DEFAULT_BACKCHECK_THRESHOLDS, clampBackcheckThresholds } from '@archai/core';
 
 export const SETTINGS_DEFAULTS = {
   ai: {
@@ -52,6 +53,14 @@ export const SETTINGS_DEFAULTS = {
     useReferenceImage: true,
     reuseAiKey: false,
     timeoutMs: 90000,
+  },
+  // 六项判据回校容差（#47）：非法值由 clampBackcheckThresholds 夹紧，不原样落盘。
+  backcheck: { ...DEFAULT_BACKCHECK_THRESHOLDS },
+  // Windows 外部建模 Worker 连接配置（#42）：token 单独进 secrets.json，绝不回显。
+  worker: {
+    enabled: false,
+    url: 'http://192.168.31.89:8765',
+    timeoutMs: 60000,
   },
 };
 
@@ -161,6 +170,13 @@ export class SettingsService {
     if (process.env.ARCHAI_ACCOUNT_TOKEN) return process.env.ARCHAI_ACCOUNT_TOKEN.trim();
     const secrets = readJson(this.paths.secrets, {});
     return typeof secrets.accountToken === 'string' ? secrets.accountToken.trim() : '';
+  }
+
+  /** Windows 建模 Worker 令牌：环境变量优先，其次 secrets.json（0600），绝不回显。 */
+  workerToken(): string {
+    if (process.env.ARCHAI_WORKER_TOKEN) return process.env.ARCHAI_WORKER_TOKEN.trim();
+    const secrets = readJson(this.paths.secrets, {});
+    return typeof secrets.workerToken === 'string' ? secrets.workerToken.trim() : '';
   }
 
   /** 本机稳定标识（用于激活码绑定），首次读取时生成并写入 settings.json。 */
@@ -307,6 +323,22 @@ export class SettingsService {
       }
       allowed.imageGen = next;
     }
+    if (isPlainObject(patch.backcheck)) {
+      const curBc = (current.backcheck ?? SETTINGS_DEFAULTS.backcheck) as Json;
+      const mergedInput = { ...curBc, ...patch.backcheck };
+      allowed.backcheck = clampBackcheckThresholds(mergedInput) as unknown as Json;
+    }
+    if (isPlainObject(patch.worker)) {
+      const w = patch.worker;
+      const curW = (current.worker ?? SETTINGS_DEFAULTS.worker) as Json;
+      const next: Json = {};
+      if (w.enabled !== undefined) next.enabled = Boolean(w.enabled);
+      if (w.url !== undefined) next.url = asString(w.url, curW.url, 300) || curW.url;
+      if (w.timeoutMs !== undefined) {
+        next.timeoutMs = Math.min(300000, Math.max(3000, Number(w.timeoutMs) || 60000));
+      }
+      allowed.worker = next;
+    }
 
     const next = merge(current, allowed);
     writeJson(this.paths.settings, next, 0o600);
@@ -350,6 +382,17 @@ export class SettingsService {
         writeJson(this.paths.secrets, secrets, 0o600);
       }
     }
+    if (isPlainObject(patch.worker) && Object.hasOwn(patch.worker, 'token')) {
+      const value = patch.worker.token;
+      const secrets = readJson(this.paths.secrets, {});
+      if (value === null || value === '') {
+        delete secrets.workerToken;
+        writeJson(this.paths.secrets, secrets, 0o600);
+      } else if (typeof value === 'string' && value !== '***' && !value.startsWith('***')) {
+        secrets.workerToken = value.trim();
+        writeJson(this.paths.secrets, secrets, 0o600);
+      }
+    }
     return this.publicView();
   }
 
@@ -359,9 +402,12 @@ export class SettingsService {
     const gateway = (s.gateway ?? {}) as Json;
     const account = (s.account ?? {}) as Json;
     const imageGen = (s.imageGen ?? SETTINGS_DEFAULTS.imageGen) as Json;
+    const backcheck = clampBackcheckThresholds((s.backcheck ?? SETTINGS_DEFAULTS.backcheck) as Json);
+    const worker = (s.worker ?? SETTINGS_DEFAULTS.worker) as Json;
     // 无论 AI 配置从哪来，密钥永远不出现在响应里，只回一个 hasKey 布尔值。
     const { apiKey: _omit, ...aiPublic } = ai;
     const { apiKey: _omitIg, ...imageGenPublic } = imageGen;
+    const { token: _omitWt, ...workerPublic } = worker;
     return {
       ai: { ...aiPublic, hasKey: Boolean(this.apiKey()) },
       gateway: { ...gateway, hasKey: Boolean(this.gatewayKey()) },
@@ -370,6 +416,8 @@ export class SettingsService {
       style: s.style,
       map: s.map,
       imageGen: { ...imageGenPublic, hasKey: Boolean(this.imageGenApiKey()) },
+      backcheck,
+      worker: { ...workerPublic, hasToken: Boolean(this.workerToken()) },
     };
   }
 

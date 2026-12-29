@@ -29,6 +29,7 @@ import {
   type HistoryRead,
 } from './deepen/deepen-types.js';
 import { DeepenChecklistPane } from './deepen/DeepenChecklistPane.js';
+import { DeepenExternalPane } from './deepen/DeepenExternalPane.js';
 import { DeepenHistoryPane } from './deepen/DeepenHistoryPane.js';
 import { DeepenInstructionPane } from './deepen/DeepenInstructionPane.js';
 import { DeepenToolbarPane, type DeepenStageTab } from './deepen/DeepenToolbarPane.js';
@@ -312,6 +313,7 @@ export function DeepenStage({ projectId }: { projectId: number }) {
                 }
                 onJumpToMassing={jumpToMassing}
               />
+              <DeepenExternalPane projectId={projectId} hasMassing={hasMassing} />
             </div>
           }
           supporting={

@@ -24,26 +24,33 @@ if (argv.includes('--help')) {
   process.exit(0);
 }
 
-let DeepenInstructionSchema;
-try {
-  // 直接吃 TS 源码而不是 dist：dist 是生成物，忘记 build 时它会悄悄比 src 旧，
-  // 校验结果跟着一次构建漂移是最难查的一类错。
-  ({ DeepenInstructionSchema } = await import('../packages/core/src/schemas/deepen.ts'));
-} catch (err) {
-  console.error(`deepen-export: 加载 schema 失败：${err.message}`);
-  console.error(
-    `  需要 Node ≥ 22.18（当前 ${process.version}）：类型剥离默认开启，才能直接 import .ts。`,
-  );
+const check = argv.includes('--check');
+const fromBridge = argv.includes('--from-bridge');
+const positional = argv.filter((a) => !a.startsWith('--'));
+const unknownFlags = argv.filter((a) => a.startsWith('--') && a !== '--check' && a !== '--from-bridge');
+
+if (unknownFlags.length > 0 || positional.length !== 1) {
+  console.error('用法: node scripts/deepen-export.mjs <file.json> [--from-bridge] [--check]');
+  console.error('      node scripts/deepen-export.mjs --help   # 看完整用法、参数与示例');
   process.exit(2);
 }
 
-const check = argv.includes('--check');
-const positional = argv.filter((a) => !a.startsWith('--'));
-const unknownFlags = argv.filter((a) => a.startsWith('--') && a !== '--check');
-
-if (unknownFlags.length > 0 || positional.length !== 1) {
-  console.error('用法: node scripts/deepen-export.mjs <file.json> [--check]');
-  console.error('      node scripts/deepen-export.mjs --help   # 看完整用法、参数与示例');
+let DeepenInstructionSchema;
+let fromPythonShape;
+try {
+  // 默认模式直接吃 TS 源码而不是 dist（deepen.ts 无相对 .js 依赖）；
+  // --from-bridge 需要经由 deepen-adapter.ts（内部 import ./deepen.js），因此按需走编译产物 dist。
+  ({ DeepenInstructionSchema } = await import('../packages/core/src/schemas/deepen.ts'));
+  if (fromBridge) {
+    ({ fromPythonShape } = await import('../packages/core/dist/schemas/deepen-adapter.js'));
+  }
+} catch (err) {
+  console.error(`deepen-export: 加载 schema 失败：${err.message}`);
+  console.error(
+    fromBridge
+      ? '  --from-bridge 需要先执行 npm run build -w @archai/core。'
+      : `  需要 Node ≥ 22.18（当前 ${process.version}）：类型剥离默认开启，才能直接 import .ts。`,
+  );
   process.exit(2);
 }
 
@@ -66,7 +73,17 @@ try {
   process.exit(1);
 }
 
-const result = DeepenInstructionSchema.safeParse(input);
+let candidate = input;
+if (fromBridge) {
+  try {
+    candidate = fromPythonShape(input);
+  } catch (err) {
+    console.error(`deepen-export: ${file} 转换 bridge 几何形态失败：${err.message}`);
+    process.exit(1);
+  }
+}
+
+const result = DeepenInstructionSchema.safeParse(candidate);
 if (!result.success) {
   const issues = result.error.issues;
   console.error(`deepen-export: ${file} 不符合 archai-deepen/1（${issues.length} 处）：`);
