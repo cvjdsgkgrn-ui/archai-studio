@@ -1,6 +1,8 @@
 # 深化链路：massing → deepen schema → JSON → SketchUp → 回校
 
-本文只记录现状：一条深化指令从哪里来、经过哪些文件、在哪一步断掉。契约字段以 `packages/core/src/schemas/deepen.ts` 为准，本文不新增或修改字段。
+> **现状更新（2026-12-29）**：下表中的断点 1–3 与 6 已全部打通并完成真实端到端验证——`@archai/core` 新增 `buildDeepenGeometry` / `renderDeepenGeometryMarkdown` / `fromPythonShape` 导出 / `evaluateModelBackcheck`（六项判据两列对照）/ `evaluateEscalation`（双阈值与连续 2 轮熔断）；`scripts/deepen-export.mjs` 支持 `--from-bridge`；`archai_export` 同步落盘 `<stem>.deepen.json`；Mac API 新增 `GET /deepen/geometry`、`POST /deepen/verify-model`、`GET /deepen/worker-status`、`POST /deepen/dispatch`（窄客户端 `worker-client.ts` 与 `net-guard.ts` 隔离）；Windows 侧 `bridge/worker/win_worker.py` 已在 `C:\ArchAI-Worker\.venv` 实测跑通（见 [deepen-pilot-report.md](deepen-pilot-report.md)）；SketchUp Pro 2022 Ruby 2.7 插件（`bridge/sketchup/archai_deepen/`）已安装并通过 `ruby -c`，但需在已登录桌面会话打开 `SketchUp.exe` 后实测 GUI 建组与读回。
+
+本文记录历史架构与现状：一条深化指令从哪里来、经过哪些文件、各环节状态。契约字段以 `packages/core/src/schemas/deepen.ts` 与 `deepen-geometry.ts` 为准。
 
 状态记号：**已实现** = 有代码、有测试或可跑入口；**部分实现** = 两端各自有代码但没接成一条链，或缺关键出口；**未实现** = 仓库里没有可执行代码，只有调研或设计。
 

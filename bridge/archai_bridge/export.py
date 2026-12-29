@@ -485,7 +485,9 @@ def to_3dm(deepen: dict, path):
         layer = r3.Layer()
         layer.Name = name
         layer.Color = color
-        layers[name] = model.Layers.Add(layer)
+        idx = model.Layers.Add(layer)
+        # rhino3dm 9.x 的 Layers.Add 返回 None 而非索引，需回落到当前末位索引。
+        layers[name] = idx if isinstance(idx, int) else (len(model.Layers) - 1)
 
     for c in deepen["components"]:
         ox, oy, oz = c["origin"][0] / MM, c["origin"][1] / MM, c["origin"][2] / MM

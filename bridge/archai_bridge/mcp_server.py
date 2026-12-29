@@ -81,6 +81,9 @@ def archai_export(project_id: int, formats: str = "all", stem: str = "") -> str:
         path = out / f"{name}.3dm"
         export_mod.to_3dm(doc, path)
         made["3dm"] = {"path": str(path), "bytes": path.stat().st_size}
+    deepen_json = out / f"{name}.deepen.json"
+    deepen_json.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    made["deepen"] = {"path": str(deepen_json), "bytes": deepen_json.stat().st_size}
     md = out / f"{name}.deepen.md"
     md.write_text(deepen_mod.render_markdown(doc), encoding="utf-8")
     made["markdown"] = {"path": str(md), "bytes": md.stat().st_size}
