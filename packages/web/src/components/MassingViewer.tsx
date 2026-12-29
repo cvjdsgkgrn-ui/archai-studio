@@ -78,7 +78,10 @@ const KEY_TO_PRESET: Record<string, ViewPreset> = {
 
 const cssVar = (name: string, fallback: string): string => {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
+  if (!v) return fallback;
+  // three.Color 只识别 6 位 hex，不识别 Tailwind/LightningCSS 压出的 8 位 #rrggbbaa
+  if (/^#[0-9a-fA-F]{8}$/.test(v)) return v.slice(0, 7);
+  return v;
 };
 
 function blockVolume(b: MassingBlock): number {

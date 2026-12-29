@@ -663,7 +663,7 @@ export function MassingInspectorPane({
                 当前草模（{draftBlocks.length} 块 · GFA {liveMetrics.gfa} ㎡）可直接生成结构柱网深化指令与回校清单。
               </p>
               <Button size="sm" variant="primary" onClick={onJumpToDeepen}>
-                进入第 7 阶段 · 深化 →
+                进入第 10 阶段 · 深化 →
               </Button>
             </div>
           ) : null}

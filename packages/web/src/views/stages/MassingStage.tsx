@@ -1546,7 +1546,7 @@ export function MassingStage({ projectId }: { projectId: number }) {
             ) : null}
             {activeMassing ? (
               <Button size="sm" variant="secondary" onClick={jumpToDeepen}>
-                进入第 7 阶段 · 深化 →
+                进入第 10 阶段 · 深化 →
               </Button>
             ) : null}
             <button

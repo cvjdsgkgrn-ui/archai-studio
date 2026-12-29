@@ -1,9 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SupportingPaneLayout } from '../../../components/AdaptiveLayout.js';
-import { Button } from '../../../components/Button.js';
-import { IconRedo, IconUndo } from '../../../components/Icons.js';
 import {
-  EXPORT_GROUP_SUMMARY,
   buildGroupedFloorPlanDxf,
   downloadTextFile,
   exportSvgElementToPng,
@@ -12,7 +9,6 @@ import {
 import {
   BEAM_KIND_META,
   COLUMN_SHAPE_META,
-  GB_DEFAULT_CUT_OFFSET_M,
   OPENING_KIND_META,
   ROOM_COLOR_PRESETS,
   WALL_KIND_META,
@@ -24,24 +20,19 @@ import {
   computePlanBounds,
   createCenteredOpeningOnWall,
   evaluateBeamVisible,
-  evaluateOpeningCutStatus,
   evaluateRoomVisible,
   evaluateSlabVoidVisible,
-  evaluateStairFloorMode,
   evaluateWallCutStatus,
   findBestPlanSnap,
   generateAxesAndColumns,
   generateBeamsFromColumns,
   generateExteriorWallsFromMassing,
   generateFullBuildingShell,
-  getBlockFloorPolygonWorld,
-  isBlockCutAtElevation,
   projectPointOntoWall,
   recomputeLevelElevations,
   resolveFloorLevels,
   roomAreaSqm,
   splitWallAtMidpoint,
-  splitWallByCutOpenings,
   wallLengthM,
   type BeamKind,
   type ColumnShape,
@@ -61,21 +52,23 @@ import {
 } from '../../../lib/floor-plan-model.js';
 import type { Massing, Project } from '../../../lib/types.js';
 import type { FloorPlan3DHandle } from './FloorPlan3DPreview.js';
+import { type Layer3DVisibility, type Layers2DVisibility } from './floor-plan-layers.js';
+import { FloorPlan2DViewport } from './FloorPlan2DViewport.js';
+import { FloorPlanTopBar } from './FloorPlanTopBar.js';
 import {
-  LAYERS_2D_LABELS,
-  type Layer3DVisibility,
-  type Layers2DVisibility,
-} from './floor-plan-layers.js';
+  constrainAngle45,
+  snapCoord,
+  type OpenMenu,
+  type SnapStepOption,
+  type ToolMode,
+  type ViewMode,
+} from './floor-plan-studio-helpers.js';
 import {
   FloorPlanRightDock,
   type BackcheckSummary,
   type RightDockTab,
 } from './FloorPlanRightDock.js';
 import {
-  IconBolt,
-  IconChevronDown,
-  IconExport,
-  IconSave,
   IconSnap,
   ToolIconBeam,
   ToolIconColumn,
@@ -87,12 +80,6 @@ import {
   ToolIconVoid,
   ToolIconWall,
 } from './floor-plan-tool-icons.js';
-import {
-  renderColumnSymbol,
-  renderOpeningSymbol,
-  renderStairWalkArrow2D,
-  renderWallSegment2D,
-} from './floor-plan-symbols.js';
 
 const LazyFloorPlan3DPreview = lazy(() =>
   import('./FloorPlan3DPreview.js').then((m) => ({ default: m.FloorPlan3DPreview })),
@@ -106,38 +93,6 @@ export interface FloorPlanStudioProps {
   saving?: boolean;
   backcheckSummary?: BackcheckSummary;
   onSaveFloorPlan?: (model: FloorPlanModel) => void | Promise<void>;
-}
-
-type ToolMode = 'select' | 'wall' | 'opening' | 'column' | 'beam' | 'slab-void' | 'stair' | 'room' | 'measure';
-type ViewMode = '2d' | 'split' | '3d';
-type SnapStepOption = 0 | 0.1 | 0.25 | 0.5;
-type OpenMenu = 'none' | 'quick-build' | 'export' | 'layers-2d' | 'snap';
-
-const SNAP_META: Record<PlanSnapKind, { label: string; color: string }> = {
-  endpoint: { label: '端点', color: '#2563eb' },
-  column: { label: '柱心', color: '#7c3aed' },
-  axis: { label: '轴交', color: '#06b6d4' },
-  midpoint: { label: '中点', color: '#10b981' },
-  'wall-line': { label: '墙线', color: '#d97706' },
-};
-
-function snapCoord(val: number, step: number): number {
-  if (step <= 0) return Math.round(val * 100) / 100;
-  return Math.round(val / step) * step;
-}
-
-/** 按 Shift 时将目标点约束到相对起点的 0° / 45° / 90° 方向 */
-function constrainAngle45(x1: number, y1: number, x2: number, y2: number) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 0.05) return { x: x2, y: y2 };
-  const angle = Math.atan2(dy, dx);
-  const snappedAngle = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
-  return {
-    x: Math.round((x1 + Math.cos(snappedAngle) * dist) * 100) / 100,
-    y: Math.round((y1 + Math.sin(snappedAngle) * dist) * 100) / 100,
-  };
 }
 
 export function FloorPlanStudio({
@@ -1475,433 +1430,46 @@ export function FloorPlanStudio({
       data-pane-role="primary"
       className="flex min-w-0 flex-col rounded-xl border border-line bg-surface shadow-card"
     >
-      {/* 1. 单行 44px 经典 CAD 工作台顶栏（楼层 · 剖切 | 视图 · 快速建模 · 撤销/重做 · 导出 · 保存） */}
-      <header className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-line bg-rail px-3 py-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-surface-2 p-0.5 text-[11px]">
-            {levels.map((lv) => (
-              <button
-                key={lv.floor}
-                type="button"
-                onClick={() => setCurrentFloor(lv.floor)}
-                className={`rounded-md px-2 py-1 font-medium transition-colors ${
-                  currentFloor === lv.floor
-                    ? 'bg-accent text-surface shadow-card'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                {lv.label}
-                <span className="num ml-0.5 hidden opacity-75 sm:inline">
-                  ({lv.elev === 0 ? '±0.00' : `+${lv.elev.toFixed(1)}`})
-                </span>
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setShowLevelEditor((v) => !v)}
-              className={`rounded-md px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
-                showLevelEditor || model.customLevels
-                  ? 'bg-accent-soft text-ink'
-                  : 'text-muted hover:text-ink'
-              }`}
-              title="自定义楼层标高与加减层数"
-            >
-              自定义标高{model.customLevels ? ' ✓' : ''}
-            </button>
-          </div>
-
-          <span className="hidden h-4 w-px bg-line md:inline-block" />
-
-          <div
-            className="flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-[11px]"
-            title="GB/T 50104 建筑制图标准规定平面图为沿窗台之上水平剖切向下投影，默认取本层楼面 +1.20m"
-          >
-            <span className="text-muted">剖切</span>
-            <input
-              aria-label="水平剖切偏移高度"
-              type="number"
-              min={0.3}
-              max={6.0}
-              step={0.1}
-              value={model.cutOffsetM}
-              onChange={(e) => {
-                const v = Math.max(0.3, Math.min(6.0, Number(e.target.value) || GB_DEFAULT_CUT_OFFSET_M));
-                updateModel((prev) => ({ ...prev, cutOffsetM: Math.round(v * 100) / 100 }));
-              }}
-              className={compactInputClass}
-            />
-            <span className="text-faint">m</span>
-            <span className="mx-0.5 text-line">|</span>
-            {[1.2, 1.5, 1.8].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => updateModel((prev) => ({ ...prev, cutOffsetM: preset }))}
-                className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
-                  Math.abs(model.cutOffsetM - preset) < 0.01
-                    ? 'bg-accent-soft font-semibold text-ink'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                +{preset}m
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center rounded-lg border border-line bg-surface-2 p-0.5 text-[11px]">
-            {(
-              [
-                ['2d', '2D 平面'],
-                ['split', '2D + 3D 同步'],
-                ['3d', '3D 预览'],
-              ] as [ViewMode, string][]
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setViewMode(k)}
-                className={`rounded-md px-2 py-1 font-medium transition-colors ${
-                  viewMode === k ? 'bg-accent text-surface shadow-card' : 'text-muted hover:text-ink'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <span className="hidden h-4 w-px bg-line md:inline-block" />
-
-          {/* 快速建模下拉菜单 */}
-          <div data-studio-popover="true" className="relative">
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-expanded={openMenu === 'quick-build'}
-              onClick={() => setOpenMenu((m) => (m === 'quick-build' ? 'none' : 'quick-build'))}
-              icon={<IconBolt size={13} />}
-            >
-              快速建模
-              <IconChevronDown size={12} className="text-muted" />
-            </Button>
-            {openMenu === 'quick-build' ? (
-              <div
-                role="menu"
-                className="absolute right-0 top-[calc(100%+6px)] z-30 w-56 rounded-xl border border-line bg-surface p-1.5 shadow-float"
-              >
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-faint">
-                  体块自动生成与楼层操作
-                </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleGenerateFullShell();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg bg-accent-soft/60 px-2.5 py-2 text-left text-[12px] font-semibold text-ink hover:bg-accent-soft"
-                >
-                  <span>一键全楼建模</span>
-                  <span className="text-[10px] text-muted">全楼</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleGenerateExteriorWalls();
-                    setOpenMenu('none');
-                  }}
-                  className="mt-0.5 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>生成体块外墙</span>
-                  <span className="text-[10px] text-faint">{currentLevel.label}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleGenerateColumnBeams();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>生成柱网主梁</span>
-                  <span className="text-[10px] text-faint">{currentLevel.label}</span>
-                </button>
-                {currentFloor < maxFloor ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      handleCopyFloorToUpper();
-                      setOpenMenu('none');
-                    }}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                  >
-                    <span>复制本层→{currentFloor + 1}F</span>
-                    <span className="text-[10px] text-faint">拷贝</span>
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleSyncAxesFromGrid();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>按轴网重置柱网（{gridX}×{gridY}m）</span>
-                </button>
-                <div className="my-1 h-px bg-line" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleClearCurrentFloor();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-danger hover:bg-danger-soft"
-                >
-                  <span>清空本层</span>
-                  <span className="text-[10px] opacity-75">⌘Z 可撤销</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          {/* 撤销 / 重做 */}
-          <div className="flex items-center overflow-hidden rounded-lg border border-line bg-surface">
-            <button
-              type="button"
-              aria-label="撤销"
-              disabled={!canUndo}
-              onClick={handleUndo}
-              title="撤销 (⌘Z / Ctrl+Z)"
-              className="flex h-8 w-8 items-center justify-center border-r border-line text-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <IconUndo size={13} />
-            </button>
-            <button
-              type="button"
-              aria-label="重做"
-              disabled={!canRedo}
-              onClick={handleRedo}
-              title="重做 (⌘⇧Z / Ctrl+Y)"
-              className="flex h-8 w-8 items-center justify-center text-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <IconRedo size={13} />
-            </button>
-          </div>
-
-          {/* 统一导出菜单 */}
-          <div data-studio-popover="true" className="relative">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={exporting}
-              aria-expanded={openMenu === 'export'}
-              onClick={() => setOpenMenu((m) => (m === 'export' ? 'none' : 'export'))}
-              icon={<IconExport size={13} />}
-            >
-              {exporting ? '导出中…' : '导出'}
-              <IconChevronDown size={12} className="text-muted" />
-            </Button>
-            {openMenu === 'export' ? (
-              <div
-                role="menu"
-                className="absolute right-0 top-[calc(100%+6px)] z-30 w-64 rounded-xl border border-line bg-surface p-1.5 shadow-float"
-              >
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-faint">
-                  2D 图纸导出
-                </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleExportDxf();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>导出分图层 .DXF（CAD）</span>
-                  <span className="text-[10px] text-faint">分层</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleExportSvg();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>导出分层 .SVG</span>
-                  <span className="text-[10px] text-faint">矢量</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleExport2DPng();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>导出 2D 高清图（PNG）</span>
-                  <span className="text-[10px] text-faint">2400px</span>
-                </button>
-
-                <div className="my-1 h-px bg-line" />
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-faint">
-                  3D 模型与渲染
-                </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleExportGlb();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>导出分组 .GLB</span>
-                  <span className="text-[10px] text-faint">通用</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleExportObj();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>导出分组 .OBJ</span>
-                  <span className="text-[10px] text-faint">+MTL</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    handleExport3DPng();
-                    setOpenMenu('none');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
-                >
-                  <span>导出 3D 渲染图（PNG）</span>
-                  <span className="text-[10px] text-faint">1920px</span>
-                </button>
-                <div className="mt-1 border-t border-line px-2 py-1.5 text-[10px] leading-relaxed text-faint">
-                  3D 分组：{EXPORT_GROUP_SUMMARY.slice(0, 4).join(' · ')}
-                </div>
-              </div>
-            ) : null}
-          </div>
-
-          {onSaveFloorPlan ? (
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={saving || !dirty}
-              onClick={() => void handleSave()}
-              title="保存平面构件 (⌘S / Ctrl+S)"
-              icon={<IconSave size={13} />}
-            >
-              {saving ? '保存中…' : dirty ? '保存平面构件' : '已保存'}
-            </Button>
-          ) : null}
-        </div>
-      </header>
-
-      {/* 展开的自定义标高与楼层编辑条 */}
-      {showLevelEditor ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2/65 px-3 py-2 text-[11px]">
-          <span className="font-semibold text-ink">
-            编辑 {currentLevel.label}（底标高{' '}
-            {currentLevel.elev === 0 ? '±0.00' : `+${currentLevel.elev.toFixed(2)}`}m）：
-          </span>
-          <label className="flex items-center gap-1 text-muted">
-            本层层高
-            <input
-              aria-label="自定义当前层高"
-              type="number"
-              min={2.2}
-              max={15}
-              step={0.1}
-              value={currentLevel.floorHeight}
-              onChange={(e) => {
-                const nextH = Math.max(2.2, Math.min(15, Number(e.target.value) || 3.9));
-                updateCustomLevels((cur) =>
-                  cur.map((lv) => (lv.floor === currentFloor ? { ...lv, floorHeight: nextH } : lv)),
-                );
-              }}
-              className={compactInputClass}
-            />
-            m
-          </label>
-          {currentFloor === 1 ? (
-            <label className="flex items-center gap-1 text-muted">
-              首层基准标高
-              <input
-                aria-label="首层基准标高"
-                type="number"
-                min={-12}
-                max={12}
-                step={0.15}
-                value={currentLevel.elev}
-                onChange={(e) => {
-                  const nextElev = Number(e.target.value) || 0;
-                  updateCustomLevels((cur) =>
-                    cur.map((lv, idx) => (idx === 0 ? { ...lv, elev: nextElev } : lv)),
-                  );
-                }}
-                className={compactInputClass}
-              />
-              m
-            </label>
-          ) : null}
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              updateCustomLevels((cur) => {
-                const last = cur[cur.length - 1]!;
-                return [
-                  ...cur,
-                  {
-                    floor: cur.length + 1,
-                    label: `${cur.length + 1}F`,
-                    elev: last.elev + last.floorHeight,
-                    floorHeight: last.floorHeight,
-                  },
-                ];
-              });
-            }}
-          >
-            + 加一层
-          </Button>
-          {levels.length > 1 ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => updateCustomLevels((cur) => cur.slice(0, -1))}
-            >
-              - 删顶层
-            </Button>
-          ) : null}
-          {model.customLevels ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => updateModel((prev) => ({ ...prev, customLevels: undefined }))}
-            >
-              恢复体块标高
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <FloorPlanTopBar
+        levels={levels}
+        model={model}
+        currentFloor={currentFloor}
+        currentLevel={currentLevel}
+        maxFloor={maxFloor}
+        gridX={gridX}
+        gridY={gridY}
+        showLevelEditor={showLevelEditor}
+        setShowLevelEditor={setShowLevelEditor}
+        openMenu={openMenu}
+        setOpenMenu={setOpenMenu}
+        viewMode={viewMode}
+        setViewMode={setViewMode}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        exporting={exporting}
+        saving={saving}
+        dirty={dirty}
+        hasSaveHandler={Boolean(onSaveFloorPlan)}
+        compactInputClass={compactInputClass}
+        setCurrentFloor={setCurrentFloor}
+        updateModel={updateModel}
+        updateCustomLevels={updateCustomLevels}
+        handleUndo={handleUndo}
+        handleRedo={handleRedo}
+        handleSave={handleSave}
+        handleGenerateFullShell={handleGenerateFullShell}
+        handleGenerateExteriorWalls={handleGenerateExteriorWalls}
+        handleGenerateColumnBeams={handleGenerateColumnBeams}
+        handleCopyFloorToUpper={handleCopyFloorToUpper}
+        handleSyncAxesFromGrid={handleSyncAxesFromGrid}
+        handleClearCurrentFloor={handleClearCurrentFloor}
+        handleExportDxf={handleExportDxf}
+        handleExportSvg={handleExportSvg}
+        handleExport2DPng={handleExport2DPng}
+        handleExportGlb={handleExportGlb}
+        handleExportObj={handleExportObj}
+        handleExport3DPng={handleExport3DPng}
+      />
 
       {/* 2. 主体工作区：左 48px 竖向绘图工具轨 + 中央 2D/3D 双视口 */}
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-b-xl">
@@ -2202,992 +1770,58 @@ export function FloorPlanStudio({
             }`}
           >
             {viewMode !== '3d' ? (
-              <div className="relative flex h-[464px] min-w-0 flex-col bg-white">
-                {/* 2D 顶部 34px 固定头栏（标题 + 图层弹出 + 缩放控制，不遮挡图纸） */}
-                <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 text-[11px]">
-                  <span className="truncate font-semibold text-ink">
-                    2D 平面视口
-                    <span className="num ml-1.5 font-normal text-muted">
-                      {currentLevel.label} · GB/T 50104
-                    </span>
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <div data-studio-popover="true" className="relative">
-                      <button
-                        type="button"
-                        aria-expanded={openMenu === 'layers-2d'}
-                        onClick={() => setOpenMenu((m) => (m === 'layers-2d' ? 'none' : 'layers-2d'))}
-                        className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[10.5px] font-medium text-muted hover:border-line-strong hover:text-ink"
-                      >
-                        图层 ▾
-                      </button>
-                      {openMenu === 'layers-2d' ? (
-                        <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-44 rounded-xl border border-line bg-surface p-2 shadow-float">
-                          <div className="mb-1.5 text-[10px] font-semibold text-faint">2D 平面图层</div>
-                          <div className="grid grid-cols-2 gap-1">
-                            {LAYERS_2D_LABELS.map(([key, label]) => (
-                              <button
-                                key={key}
-                                type="button"
-                                aria-pressed={layers2D[key]}
-                                onClick={() => toggleLayer2D(key)}
-                                className={`rounded px-2 py-1 text-left text-[11px] font-medium transition-colors ${
-                                  layers2D[key]
-                                    ? 'bg-accent-soft text-ink'
-                                    : 'bg-surface-2 text-faint line-through hover:text-muted'
-                                }`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center overflow-hidden rounded-md border border-line bg-surface-2 text-[10.5px]">
-                      <button
-                        type="button"
-                        onClick={() => setZoom((z) => Math.max(0.5, Math.round((z / 1.2) * 100) / 100))}
-                        className="px-1.5 py-0.5 text-muted hover:bg-surface hover:text-ink"
-                        title="缩小 2D 视口"
-                      >
-                        −
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setZoom(1);
-                          setPan({ x: 0, y: 0 });
-                        }}
-                        className="num px-1.5 py-0.5 font-medium text-ink hover:bg-surface"
-                        title="重置 2D 缩放与平移"
-                      >
-                        {Math.round(zoom * 100)}%
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setZoom((z) => Math.min(6, Math.round(z * 1.2 * 100) / 100))}
-                        className="px-1.5 py-0.5 text-muted hover:bg-surface hover:text-ink"
-                        title="放大 2D 视口"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <svg
-                  ref={svgRef}
-                  viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
-                  preserveAspectRatio="xMidYMid meet"
-                  onWheel={handleWheelZoom}
-                  onPointerDown={handleCanvasPointerDown}
-                  onPointerMove={handleCanvasPointerMove}
-                  onPointerUp={handleCanvasPointerUp}
-                  onPointerCancel={resetPointerInteraction}
-                  onPointerLeave={() => {
-                    resetPointerInteraction();
-                    setSnapHint(null);
-                  }}
-                  className={`h-[430px] w-full flex-1 select-none touch-none ${
-                    tool === 'select' ? 'cursor-default' : 'cursor-crosshair'
-                  }`}
-                  role="img"
-                  aria-label={`${currentLevel.label} 建筑平面剖切图`}
-                >
-                  <defs>
-                    <pattern id="plan-grid-1m" width="1" height="1" patternUnits="userSpaceOnUse">
-                      <path d="M 1 0 L 0 0 0 1" fill="none" stroke="#e2e8f0" strokeWidth="0.03" />
-                    </pattern>
-                <pattern id="plan-grid-4m" width="4" height="4" patternUnits="userSpaceOnUse">
-                  <rect width="4" height="4" fill="url(#plan-grid-1m)" />
-                  <path d="M 4 0 L 0 0 0 4" fill="none" stroke="#cbd5e1" strokeWidth="0.06" />
-                </pattern>
-              </defs>
-
-              <g id="00_Grid_网格" style={{ display: layers2D.grid ? undefined : 'none' }}>
-                <rect x={vbX - 50} y={vbY - 50} width={vbW + 100} height={vbH + 100} fill="url(#plan-grid-4m)" />
-              </g>
-
-              {/* 上游体块水平剖切轮廓（使用真实多边形与旋转角） */}
-              <g id="01_Massing_体块轮廓" style={{ display: layers2D.massing ? undefined : 'none' }}>
-                {(latestMassing?.blocks ?? []).map((b) => {
-                  const cut = isBlockCutAtElevation(b, cutZ);
-                  const poly = getBlockFloorPolygonWorld(b, Math.max(0, currentFloor - 1));
-                  const ptsStr = poly.map((p) => `${p.x},${p.y}`).join(' ');
-                  return (
-                    <g key={b.id}>
-                      <polygon
-                        points={ptsStr}
-                        fill={cut ? '#f8fafc' : 'none'}
-                        fillOpacity={cut ? 0.85 : 0}
-                        stroke={cut ? '#475569' : '#cbd5e1'}
-                        strokeWidth={cut ? 0.16 : 0.08}
-                        strokeDasharray={cut ? undefined : '0.4 0.3'}
-                      />
-                      {cut && poly.length >= 3 ? (
-                        <text
-                          x={poly.reduce((s, p) => s + p.x, 0) / poly.length}
-                          y={poly.reduce((s, p) => s + p.y, 0) / poly.length}
-                          textAnchor="middle"
-                          dominantBaseline="middle"
-                          fontSize="1.15"
-                          fill="#64748b"
-                          fillOpacity={0.48}
-                          fontWeight="700"
-                          pointerEvents="none"
-                        >
-                          {b.label}
-                        </text>
-                      ) : null}
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* 房间功能分区与面积标注 */}
-              <g id="09_Rooms_房间标注" style={{ display: layers2D.rooms ? undefined : 'none' }}>
-                {visibleRooms.map((rm) => {
-                  const isSelected = selection?.type === 'room' && selection.id === rm.id;
-                  const hw = rm.width / 2;
-                  const hd = rm.depth / 2;
-                  return (
-                    <g
-                      key={rm.id}
-                      transform={`translate(${rm.x}, ${rm.y})`}
-                      onPointerDown={(e) => {
-                        if (tool !== 'select') return;
-                        e.stopPropagation();
-                        const pt = clientToWorld(e.clientX, e.clientY);
-                        dragRef.current = {
-                          type: 'room',
-                          id: rm.id,
-                          startX: pt.x,
-                          startY: pt.y,
-                          orig: rm,
-                          snapshotPushed: false,
-                        };
-                        setSelection({ type: 'room', id: rm.id });
-                      }}
-                      className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
-                    >
-                      <rect
-                        x={-hw}
-                        y={-hd}
-                        width={rm.width}
-                        height={rm.depth}
-                        rx={0.2}
-                        fill={rm.color || ROOM_COLOR_PRESETS[0]!.value}
-                        fillOpacity={isSelected ? 0.65 : 0.42}
-                        stroke={isSelected ? '#2563eb' : '#64748b'}
-                        strokeWidth={isSelected ? 0.16 : 0.08}
-                        strokeDasharray="0.3 0.18"
-                      />
-                      <text
-                        x={0}
-                        y={-0.18}
-                        textAnchor="middle"
-                        fontSize="0.82"
-                        fontWeight="700"
-                        fill={isSelected ? '#1d4ed8' : '#1e293b'}
-                      >
-                        {rm.name || '房间'}
-                      </text>
-                      <text
-                        x={0}
-                        y={0.68}
-                        textAnchor="middle"
-                        fontSize="0.62"
-                        fontWeight="500"
-                        fill={isSelected ? '#2563eb' : '#475569'}
-                      >
-                        {roomAreaSqm(rm)} ㎡
-                      </text>
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* 楼板洞口 / 挑空（GB/T 50104 矩形 + 对角叉线） */}
-              <g id="08_SlabVoids_挑空洞口" style={{ display: layers2D.slabVoids ? undefined : 'none' }}>
-                {visibleSlabVoids.map((sv) => {
-                  const isSelected = selection?.type === 'slab-void' && selection.id === sv.id;
-                  const hw = sv.width / 2;
-                  const hd = sv.depth / 2;
-                  return (
-                    <g
-                      key={sv.id}
-                      transform={`translate(${sv.x}, ${sv.y}) rotate(${sv.rotDeg})`}
-                      onPointerDown={(e) => {
-                        if (tool !== 'select') return;
-                        e.stopPropagation();
-                        const pt = clientToWorld(e.clientX, e.clientY);
-                        dragRef.current = {
-                          type: 'slab-void',
-                          id: sv.id,
-                          startX: pt.x,
-                          startY: pt.y,
-                          orig: sv,
-                          snapshotPushed: false,
-                        };
-                        setSelection({ type: 'slab-void', id: sv.id });
-                      }}
-                      className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
-                    >
-                      <rect
-                        x={-hw}
-                        y={-hd}
-                        width={sv.width}
-                        height={sv.depth}
-                        fill="#fefce8"
-                        fillOpacity={0.72}
-                        stroke={isSelected ? '#2563eb' : '#d97706'}
-                        strokeWidth={isSelected ? 0.2 : 0.12}
-                        strokeDasharray="0.35 0.18"
-                      />
-                      <line x1={-hw} y1={-hd} x2={hw} y2={hd} stroke={isSelected ? '#2563eb' : '#f59e0b'} strokeWidth={0.07} />
-                      <line x1={hw} y1={-hd} x2={-hw} y2={hd} stroke={isSelected ? '#2563eb' : '#f59e0b'} strokeWidth={0.07} />
-                      <text
-                        x={0}
-                        y={0.25}
-                        textAnchor="middle"
-                        fontSize="0.72"
-                        fontWeight="700"
-                        fill={isSelected ? '#1d4ed8' : '#b45309'}
-                      >
-                        挑空 {sv.width}×{sv.depth}m ({sv.startFloor}F–{sv.endFloor}F)
-                      </text>
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* GB/T 50104 建筑轴线与轴号圆圈 */}
-              <g id="02_Axes_轴网" style={{ display: layers2D.axes ? undefined : 'none' }}>
-                {model.axes.map((axis) => {
-                  const bubbleR = Math.max(0.85, Math.min(1.4, baseVbW * 0.02));
-                  if (axis.orientation === 'vertical') {
-                    const yTop = bounds.minY - margin * 0.42;
-                    const yBot = bounds.maxY + margin * 0.42;
-                    return (
-                      <g key={axis.id}>
-                        <line
-                          x1={axis.coord}
-                          y1={yTop + bubbleR}
-                          x2={axis.coord}
-                          y2={yBot - bubbleR}
-                          stroke="#ef4444"
-                          strokeOpacity="0.45"
-                          strokeWidth="0.06"
-                          strokeDasharray="1.2 0.35 0.18 0.35"
-                        />
-                        <circle
-                          cx={axis.coord}
-                          cy={yTop}
-                          r={bubbleR}
-                          fill="#ffffff"
-                          stroke="#ef4444"
-                          strokeWidth="0.08"
-                        />
-                        <text
-                          x={axis.coord}
-                          y={yTop + bubbleR * 0.34}
-                          textAnchor="middle"
-                          fontSize={bubbleR * 1.05}
-                          fill="#dc2626"
-                          fontWeight="600"
-                        >
-                          {axis.label}
-                        </text>
-                      </g>
-                    );
-                  }
-                  const xLeft = bounds.minX - margin * 0.42;
-                  const xRight = bounds.maxX + margin * 0.42;
-                  return (
-                    <g key={axis.id}>
-                      <line
-                        x1={xLeft + bubbleR}
-                        y1={axis.coord}
-                        x2={xRight - bubbleR}
-                        y2={axis.coord}
-                        stroke="#ef4444"
-                        strokeOpacity="0.45"
-                        strokeWidth="0.06"
-                        strokeDasharray="1.2 0.35 0.18 0.35"
-                      />
-                      <circle
-                        cx={xLeft}
-                        cy={axis.coord}
-                        r={bubbleR}
-                        fill="#ffffff"
-                        stroke="#ef4444"
-                        strokeWidth="0.08"
-                      />
-                      <text
-                        x={xLeft}
-                        y={axis.coord + bubbleR * 0.34}
-                        textAnchor="middle"
-                        fontSize={bubbleR * 1.05}
-                        fill="#dc2626"
-                        fontWeight="600"
-                      >
-                        {axis.label}
-                      </text>
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* GB/T 50104 轴线尺寸标注链（分跨 mm + 总长 mm） */}
-              <g id="02b_AxisDims_轴线尺寸" style={{ display: layers2D.dims ? undefined : 'none' }}>
-                {(() => {
-                  const yDim1 = bounds.minY - margin * 0.65;
-                  const yDim2 = bounds.minY - margin * 0.84;
-                  const xDim1 = bounds.minX - margin * 0.65;
-                  const xDim2 = bounds.minX - margin * 0.86;
-                  const tick = 0.28;
-                  const fontSz = Math.max(0.58, Math.min(0.86, baseVbW * 0.015));
-                  return (
-                    <>
-                      {axisDims.vertical.spans.map((seg, i) => (
-                        <g key={`vx_${i}`}>
-                          <line x1={seg.start} y1={yDim1} x2={seg.end} y2={yDim1} stroke="#475569" strokeWidth={0.07} />
-                          <line x1={seg.start - tick} y1={yDim1 + tick} x2={seg.start + tick} y2={yDim1 - tick} stroke="#0f172a" strokeWidth={0.09} />
-                          <line x1={seg.end - tick} y1={yDim1 + tick} x2={seg.end + tick} y2={yDim1 - tick} stroke="#0f172a" strokeWidth={0.09} />
-                          <text x={seg.mid} y={yDim1 - 0.22} textAnchor="middle" fontSize={fontSz} fill="#334155" fontWeight="600">
-                            {seg.lengthMm}
-                          </text>
-                        </g>
-                      ))}
-                      {axisDims.vertical.total && axisDims.vertical.spans.length >= 2 ? (
-                        <g>
-                          <line
-                            x1={axisDims.vertical.total.start}
-                            y1={yDim2}
-                            x2={axisDims.vertical.total.end}
-                            y2={yDim2}
-                            stroke="#0f172a"
-                            strokeWidth={0.08}
-                          />
-                          <line
-                            x1={axisDims.vertical.total.start - tick}
-                            y1={yDim2 + tick}
-                            x2={axisDims.vertical.total.start + tick}
-                            y2={yDim2 - tick}
-                            stroke="#0f172a"
-                            strokeWidth={0.1}
-                          />
-                          <line
-                            x1={axisDims.vertical.total.end - tick}
-                            y1={yDim2 + tick}
-                            x2={axisDims.vertical.total.end + tick}
-                            y2={yDim2 - tick}
-                            stroke="#0f172a"
-                            strokeWidth={0.1}
-                          />
-                          <text
-                            x={axisDims.vertical.total.mid}
-                            y={yDim2 - 0.22}
-                            textAnchor="middle"
-                            fontSize={fontSz * 1.05}
-                            fill="#0f172a"
-                            fontWeight="700"
-                          >
-                            {axisDims.vertical.total.lengthMm}
-                          </text>
-                        </g>
-                      ) : null}
-                      {axisDims.horizontal.spans.map((seg, i) => (
-                        <g key={`hy_${i}`}>
-                          <line x1={xDim1} y1={seg.start} x2={xDim1} y2={seg.end} stroke="#475569" strokeWidth={0.07} />
-                          <line x1={xDim1 - tick} y1={seg.start + tick} x2={xDim1 + tick} y2={seg.start - tick} stroke="#0f172a" strokeWidth={0.09} />
-                          <line x1={xDim1 - tick} y1={seg.end + tick} x2={xDim1 + tick} y2={seg.end - tick} stroke="#0f172a" strokeWidth={0.09} />
-                          <text
-                            x={xDim1 - 0.28}
-                            y={seg.mid}
-                            textAnchor="middle"
-                            fontSize={fontSz}
-                            fill="#334155"
-                            fontWeight="600"
-                            transform={`rotate(-90 ${xDim1 - 0.28} ${seg.mid})`}
-                          >
-                            {seg.lengthMm}
-                          </text>
-                        </g>
-                      ))}
-                      {axisDims.horizontal.total && axisDims.horizontal.spans.length >= 2 ? (
-                        <g>
-                          <line
-                            x1={xDim2}
-                            y1={axisDims.horizontal.total.start}
-                            x2={xDim2}
-                            y2={axisDims.horizontal.total.end}
-                            stroke="#0f172a"
-                            strokeWidth={0.08}
-                          />
-                          <line
-                            x1={xDim2 - tick}
-                            y1={axisDims.horizontal.total.start + tick}
-                            x2={xDim2 + tick}
-                            y2={axisDims.horizontal.total.start - tick}
-                            stroke="#0f172a"
-                            strokeWidth={0.1}
-                          />
-                          <line
-                            x1={xDim2 - tick}
-                            y1={axisDims.horizontal.total.end + tick}
-                            x2={xDim2 + tick}
-                            y2={axisDims.horizontal.total.end - tick}
-                            stroke="#0f172a"
-                            strokeWidth={0.1}
-                          />
-                          <text
-                            x={xDim2 - 0.28}
-                            y={axisDims.horizontal.total.mid}
-                            textAnchor="middle"
-                            fontSize={fontSz * 1.05}
-                            fill="#0f172a"
-                            fontWeight="700"
-                            transform={`rotate(-90 ${xDim2 - 0.28} ${axisDims.horizontal.total.mid})`}
-                          >
-                            {axisDims.horizontal.total.lengthMm}
-                          </text>
-                        </g>
-                      ) : null}
-                    </>
-                  );
-                })()}
-              </g>
-
-              {/* 结构梁投影（虚双线） */}
-              <g id="07_Beams_结构梁" style={{ display: layers2D.beams ? undefined : 'none' }}>
-                {visibleBeams.map((bm) => {
-                  const isSelected = selection?.type === 'beam' && selection.id === bm.id;
-                  const strokeW = Math.max(0.18, bm.widthMm / 1000);
-                  const mx = (bm.x1 + bm.x2) / 2;
-                  const my = (bm.y1 + bm.y2) / 2;
-                  return (
-                    <g
-                      key={bm.id}
-                      onPointerDown={(e) => {
-                        if (tool !== 'select') return;
-                        e.stopPropagation();
-                        const pt = clientToWorld(e.clientX, e.clientY);
-                        dragRef.current = {
-                          type: 'beam',
-                          id: bm.id,
-                          startX: pt.x,
-                          startY: pt.y,
-                          orig: bm,
-                          snapshotPushed: false,
-                        };
-                        setSelection({ type: 'beam', id: bm.id });
-                      }}
-                      className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
-                    >
-                      <line
-                        x1={bm.x1}
-                        y1={bm.y1}
-                        x2={bm.x2}
-                        y2={bm.y2}
-                        stroke={isSelected ? '#2563eb' : BEAM_KIND_META[bm.kind].stroke}
-                        strokeWidth={strokeW}
-                        strokeOpacity={isSelected ? 0.45 : 0.24}
-                      />
-                      <line
-                        x1={bm.x1}
-                        y1={bm.y1}
-                        x2={bm.x2}
-                        y2={bm.y2}
-                        stroke={isSelected ? '#1d4ed8' : BEAM_KIND_META[bm.kind].stroke}
-                        strokeWidth={0.07}
-                        strokeDasharray="0.45 0.22"
-                      />
-                      {layers2D.annotations && (isSelected || zoom >= 1.5) ? (
-                        <text
-                          x={mx}
-                          y={my + 0.52}
-                          textAnchor="middle"
-                          fontSize="0.48"
-                          fontWeight="600"
-                          fill={isSelected ? '#1d4ed8' : '#475569'}
-                          paintOrder="stroke"
-                          stroke="#ffffff"
-                          strokeWidth="0.14"
-                          strokeLinejoin="round"
-                        >
-                          梁 {bm.widthMm}×{bm.depthMm}
-                        </text>
-                      ) : null}
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* 楼梯间组件 */}
-              <g id="06_Stairs_楼梯间">
-                {model.stairs.map((stair) => {
-                  const mode = evaluateStairFloorMode(stair, currentFloor);
-                  if (mode === 'hidden') return null;
-                  const isSelected = selection?.type === 'stair' && selection.id === stair.id;
-                  const treadCount = 8;
-                  const halfW = stair.width / 2;
-                  const halfD = stair.depth / 2;
-                  return (
-                    <g
-                      key={stair.id}
-                      transform={`translate(${stair.x}, ${stair.y}) rotate(${stair.rotDeg})`}
-                      onPointerDown={(e) => {
-                        if (tool !== 'select') return;
-                        e.stopPropagation();
-                        const pt = clientToWorld(e.clientX, e.clientY);
-                        dragRef.current = {
-                          type: 'stair',
-                          id: stair.id,
-                          startX: pt.x,
-                          startY: pt.y,
-                          orig: stair,
-                          snapshotPushed: false,
-                        };
-                        setSelection({ type: 'stair', id: stair.id });
-                      }}
-                      className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
-                    >
-                      {stair.kind === 'spiral' ? (
-                        <>
-                          <circle
-                            cx={0}
-                            cy={0}
-                            r={Math.min(halfW, halfD)}
-                            fill="#f1f5f9"
-                            stroke={isSelected ? '#2563eb' : '#0f172a'}
-                            strokeWidth={isSelected ? 0.2 : 0.14}
-                          />
-                          {Array.from({ length: 12 }).map((_, idx) => {
-                            const ang = (idx / 12) * Math.PI * 2;
-                            const r = Math.min(halfW, halfD);
-                            return (
-                              <line
-                                key={idx}
-                                x1={0}
-                                y1={0}
-                                x2={Math.cos(ang) * r}
-                                y2={Math.sin(ang) * r}
-                                stroke="#64748b"
-                                strokeWidth={0.05}
-                              />
-                            );
-                          })}
-                          <circle cx={0} cy={0} r={0.22} fill="#334155" />
-                        </>
-                      ) : (
-                        <>
-                          <rect
-                            x={-halfW}
-                            y={-halfD}
-                            width={stair.width}
-                            height={stair.depth}
-                            fill="#f1f5f9"
-                            stroke={isSelected ? '#2563eb' : '#0f172a'}
-                            strokeWidth={isSelected ? 0.22 : 0.14}
-                          />
-                          <line
-                            x1={0}
-                            y1={-halfD + 1.1}
-                            x2={0}
-                            y2={halfD - 1.1}
-                            stroke="#475569"
-                            strokeWidth={0.1}
-                          />
-                          {Array.from({ length: treadCount }).map((_, idx) => {
-                            const y = -halfD + 1.2 + ((stair.depth - 2.4) / treadCount) * idx;
-                            return (
-                              <g key={idx}>
-                                <line x1={-halfW} y1={y} x2={0} y2={y} stroke="#64748b" strokeWidth={0.05} />
-                                <line x1={0} y1={y} x2={halfW} y2={y} stroke="#64748b" strokeWidth={0.05} />
-                              </g>
-                            );
-                          })}
-                          {mode === 'start' || mode === 'middle' ? (
-                            <line
-                              x1={-halfW - 0.15}
-                              y1={0.8}
-                              x2={halfW + 0.15}
-                              y2={-0.8}
-                              stroke="#0f172a"
-                              strokeWidth={0.12}
-                            />
-                          ) : null}
-                          {renderStairWalkArrow2D(stair, mode)}
-                        </>
-                      )}
-                      <text
-                        x={0}
-                        y={-halfD + 0.8}
-                        textAnchor="middle"
-                        fontSize="0.68"
-                        fontWeight="700"
-                        fill={isSelected ? '#2563eb' : '#0f172a'}
-                      >
-                        {stair.kind === 'spiral'
-                          ? '旋梯'
-                          : stair.kind === 'scissor'
-                            ? '剪刀梯'
-                            : mode === 'start'
-                              ? '上 ↑'
-                              : mode === 'top'
-                                ? '下 ↓'
-                                : mode === 'middle'
-                                  ? '上↑ / 下↓'
-                                  : '楼梯'}
-                      </text>
-                      <text x={0} y={halfD - 0.35} textAnchor="middle" fontSize="0.58" fill="#475569">
-                        {stair.startFloor}F–{stair.endFloor}F
-                      </text>
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* 参数化墙体组件（GB/T 50104 双线轮廓与剖切填充，按门窗洞口自动打断墙线） */}
-              <g id="03_Walls_墙体">
-                {model.walls.map((wall) => {
-                  const status = evaluateWallCutStatus(wall, currentFloor, model.cutOffsetM, levels);
-                  if (status === 'hidden') return null;
-                  const isSelected = selection?.type === 'wall' && selection.id === wall.id;
-                  const len = wallLengthM(wall);
-                  const mx = (wall.x1 + wall.x2) / 2;
-                  const my = (wall.y1 + wall.y2) / 2;
-                  const rawDeg = (Math.atan2(wall.y2 - wall.y1, wall.x2 - wall.x1) * 180) / Math.PI;
-                  const textDeg = rawDeg > 90 ? rawDeg - 180 : rawDeg <= -90 ? rawDeg + 180 : rawDeg;
-                  const halfT = Math.max(0.11, wall.thicknessMm / 2000);
-                  const ux = len > 0.05 ? (wall.x2 - wall.x1) / len : 1;
-                  const uy = len > 0.05 ? (wall.y2 - wall.y1) / len : 0;
-                  const labelOffset = halfT + 0.52;
-                  const tx = mx + uy * labelOffset;
-                  const ty = my - ux * labelOffset;
-                  const segs =
-                    status === 'cut'
-                      ? splitWallByCutOpenings(wall, openings, currentFloor, model.cutOffsetM, levels)
-                      : [{ x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 }];
-
-                  return (
-                    <g
-                      key={wall.id}
-                      onPointerDown={(e) => {
-                        if (tool !== 'select') return;
-                        e.stopPropagation();
-                        const pt = clientToWorld(e.clientX, e.clientY);
-                        dragRef.current = {
-                          type: 'wall',
-                          id: wall.id,
-                          startX: pt.x,
-                          startY: pt.y,
-                          orig: wall,
-                          snapshotPushed: false,
-                        };
-                        setSelection({ type: 'wall', id: wall.id });
-                      }}
-                      className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
-                    >
-                      {segs.map((seg, i) => renderWallSegment2D(seg, wall, status, isSelected, i))}
-                      {layers2D.annotations && (isSelected || len >= 2.2) ? (
-                        <text
-                          x={tx}
-                          y={ty}
-                          transform={`rotate(${textDeg} ${tx} ${ty})`}
-                          textAnchor="middle"
-                          dominantBaseline="middle"
-                          fontSize="0.54"
-                          fontWeight="600"
-                          fill={isSelected ? '#2563eb' : status === 'below-cut' ? '#64748b' : '#334155'}
-                          paintOrder="stroke"
-                          stroke="#ffffff"
-                          strokeWidth="0.16"
-                          strokeLinejoin="round"
-                        >
-                          {isSelected || status === 'below-cut'
-                            ? `${len}m · H=${wall.height}m${status === 'below-cut' ? ' (矮墙)' : ''}`
-                            : `${len}m`}
-                        </text>
-                      ) : null}
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* 吸附在墙体上的门窗开洞组件（选中后支持沿宿主墙直接拖拽滑动） */}
-              <g id="04_Openings_门窗">
-                {openings.map((op) => {
-                  const wall = wallById.get(op.wallId);
-                  if (!wall) return null;
-                  const status = evaluateOpeningCutStatus(
-                    op,
-                    wall,
-                    currentFloor,
-                    model.cutOffsetM,
-                    levels,
-                  );
-                  if (status === 'hidden') return null;
-                  const len = wallLengthM(wall);
-                  if (len < 0.1) return null;
-                  const ux = (wall.x2 - wall.x1) / len;
-                  const uy = (wall.y2 - wall.y1) / len;
-                  const ox = wall.x1 + ux * op.offsetM;
-                  const oy = wall.y1 + uy * op.offsetM;
-                  const angleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
-                  const isSelected = selection?.type === 'opening' && selection.id === op.id;
-
-                  return (
-                    <g
-                      key={op.id}
-                      transform={`translate(${ox}, ${oy}) rotate(${angleDeg})`}
-                      onPointerDown={(e) => {
-                        if (tool !== 'select') return;
-                        e.stopPropagation();
-                        const pt = clientToWorldRaw(e.clientX, e.clientY);
-                        dragRef.current = {
-                          type: 'opening',
-                          id: op.id,
-                          startX: pt.x,
-                          startY: pt.y,
-                          orig: op,
-                          snapshotPushed: false,
-                        };
-                        setSelection({ type: 'opening', id: op.id });
-                      }}
-                      className={tool === 'select' ? 'cursor-ew-resize' : ''}
-                    >
-                      {renderOpeningSymbol(op, wall, status, isSelected)}
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* 正在绘制中的墙体 / 梁体预览 */}
-              {lineDraft ? (
-                <g data-editor-overlay="true">
-                  <line
-                    x1={lineDraft.x1}
-                    y1={lineDraft.y1}
-                    x2={lineDraft.x2}
-                    y2={lineDraft.y2}
-                    stroke={lineDraft.mode === 'beam' ? '#7c3aed' : '#2563eb'}
-                    strokeWidth={
-                      lineDraft.mode === 'beam'
-                        ? Math.max(0.2, brushBeamWidth / 1000)
-                        : Math.max(0.22, brushWallThickness / 1000)
-                    }
-                    strokeDasharray="0.4 0.2"
-                  />
-                  <text
-                    x={(lineDraft.x1 + lineDraft.x2) / 2}
-                    y={(lineDraft.y1 + lineDraft.y2) / 2 - 0.45}
-                    textAnchor="middle"
-                    fontSize="0.78"
-                    fontWeight="700"
-                    fill={lineDraft.mode === 'beam' ? '#7c3aed' : '#2563eb'}
-                  >
-                    L={wallLengthM(lineDraft)}m
-                    {lineDraft.mode === 'wall' ? ` · H=${brushWallHeight}m` : ` · ${brushBeamWidth}×${brushBeamDepth}mm`}
-                  </text>
-                </g>
-              ) : null}
-
-              {/* 结构柱组件 */}
-              <g id="05_Columns_结构柱">
-                {visibleColumns.map((col) => {
-                  const isSelected = selection?.type === 'column' && selection.id === col.id;
-                  return (
-                    <g
-                      key={col.id}
-                      transform={`translate(${col.x}, ${col.y}) rotate(${col.rotDeg})`}
-                      onPointerDown={(e) => {
-                        if (tool !== 'select') return;
-                        e.stopPropagation();
-                        const pt = clientToWorld(e.clientX, e.clientY);
-                        dragRef.current = {
-                          type: 'column',
-                          id: col.id,
-                          startX: pt.x,
-                          startY: pt.y,
-                          orig: col,
-                          snapshotPushed: false,
-                        };
-                        setSelection({ type: 'column', id: col.id });
-                      }}
-                      className={tool === 'select' ? 'cursor-pointer' : ''}
-                    >
-                      {renderColumnSymbol(col, isSelected, cutRatio)}
-                      {col.shape !== 'square' ? (
-                        <text
-                          x={0}
-                          y={-0.55}
-                          textAnchor="middle"
-                          fontSize="0.58"
-                          fontWeight="700"
-                          fill={isSelected ? '#2563eb' : '#b45309'}
-                        >
-                          {COLUMN_SHAPE_META[col.shape].short}
-                        </text>
-                      ) : null}
-                    </g>
-                  );
-                })}
-              </g>
-
-              {/* 选中墙体 / 梁体的可拖拽端点手柄 */}
-              {tool === 'select' && selectedWall ? (
-                <g data-editor-overlay="true">
-                  {(
-                    [
-                      ['wall-p1', selectedWall.x1, selectedWall.y1],
-                      ['wall-p2', selectedWall.x2, selectedWall.y2],
-                    ] as ['wall-p1' | 'wall-p2', number, number][]
-                  ).map(([kind, px, py]) => (
-                    <circle
-                      key={kind}
-                      cx={px}
-                      cy={py}
-                      r={Math.max(0.32, 0.42 / zoom)}
-                      fill="#ffffff"
-                      stroke="#2563eb"
-                      strokeWidth={Math.max(0.1, 0.14 / zoom)}
-                      className="cursor-move"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        dragRef.current = {
-                          type: kind,
-                          id: selectedWall.id,
-                          startX: px,
-                          startY: py,
-                          orig: selectedWall,
-                          snapshotPushed: false,
-                        };
-                      }}
-                    />
-                  ))}
-                </g>
-              ) : null}
-
-              {tool === 'select' && selectedBeam ? (
-                <g data-editor-overlay="true">
-                  {(
-                    [
-                      ['beam-p1', selectedBeam.x1, selectedBeam.y1],
-                      ['beam-p2', selectedBeam.x2, selectedBeam.y2],
-                    ] as ['beam-p1' | 'beam-p2', number, number][]
-                  ).map(([kind, px, py]) => (
-                    <circle
-                      key={kind}
-                      cx={px}
-                      cy={py}
-                      r={Math.max(0.32, 0.42 / zoom)}
-                      fill="#ffffff"
-                      stroke="#7c3aed"
-                      strokeWidth={Math.max(0.1, 0.14 / zoom)}
-                      className="cursor-move"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        dragRef.current = {
-                          type: kind,
-                          id: selectedBeam.id,
-                          startX: px,
-                          startY: py,
-                          orig: selectedBeam,
-                          snapshotPushed: false,
-                        };
-                      }}
-                    />
-                  ))}
-                </g>
-              ) : null}
-
-              {/* 指北针与 0–5m 建筑比例尺 */}
-              <g id="10_TitleBlock_指北比例" pointerEvents="none">
-                {(() => {
-                  const nx = bounds.maxX + margin * 0.52;
-                  const ny = bounds.minY - margin * 0.48;
-                  const barX = bounds.maxX - 5;
-                  const barY = bounds.maxY + margin * 0.56;
-                  return (
-                    <>
-                      <g transform={`translate(${nx}, ${ny})`}>
-                        <circle cx={0} cy={0} r={1.05} fill="#ffffff" stroke="#334155" strokeWidth={0.08} />
-                        <polygon points="0,-0.88 0.32,0.45 0,0.18 -0.32,0.45" fill="#0f172a" />
-                        <text x={0} y={-1.3} textAnchor="middle" fontSize="0.7" fontWeight="700" fill="#0f172a">
-                          N
-                        </text>
-                      </g>
-                      <g transform={`translate(${barX}, ${barY})`}>
-                        <rect x={0} y={0} width={2.5} height={0.32} fill="#0f172a" />
-                        <rect x={2.5} y={0} width={2.5} height={0.32} fill="#ffffff" stroke="#0f172a" strokeWidth={0.06} />
-                        <text x={0} y={0.95} fontSize="0.56" fill="#475569">0</text>
-                        <text x={2.5} y={0.95} textAnchor="middle" fontSize="0.56" fill="#475569">2.5</text>
-                        <text x={5} y={0.95} textAnchor="end" fontSize="0.56" fill="#475569">5m</text>
-                      </g>
-                    </>
-                  );
-                })()}
-              </g>
-
-              {/* 测距标尺叠加层（导出图纸时自动剥离） */}
-              {measureDraft ? (
-                <g data-editor-overlay="true" pointerEvents="none">
-                  <line
-                    x1={measureDraft.x1}
-                    y1={measureDraft.y1}
-                    x2={measureDraft.x2}
-                    y2={measureDraft.y2}
-                    stroke="#0284c7"
-                    strokeWidth={Math.max(0.08, 0.12 / zoom)}
-                    strokeDasharray="0.35 0.18"
-                  />
-                  <circle cx={measureDraft.x1} cy={measureDraft.y1} r={Math.max(0.22, 0.3 / zoom)} fill="#0284c7" />
-                  <circle cx={measureDraft.x2} cy={measureDraft.y2} r={Math.max(0.22, 0.3 / zoom)} fill="#0284c7" />
-                  <text
-                    x={(measureDraft.x1 + measureDraft.x2) / 2}
-                    y={(measureDraft.y1 + measureDraft.y2) / 2 - Math.max(0.45, 0.65 / zoom)}
-                    textAnchor="middle"
-                    fontSize={Math.max(0.56, 0.72 / zoom)}
-                    fontWeight="700"
-                    fill="#0369a1"
-                    paintOrder="stroke"
-                    stroke="#ffffff"
-                    strokeWidth="0.18"
-                    strokeLinejoin="round"
-                  >
-                    L={Math.hypot(measureDraft.x2 - measureDraft.x1, measureDraft.y2 - measureDraft.y1).toFixed(2)}m (ΔX{' '}
-                    {Math.abs(measureDraft.x2 - measureDraft.x1).toFixed(2)} · ΔY{' '}
-                    {Math.abs(measureDraft.y2 - measureDraft.y1).toFixed(2)})
-                  </text>
-                </g>
-              ) : null}
-
-              {/* 磁吸命中点准星与类型标签 */}
-              {snapHint ? (
-                <g data-editor-overlay="true" pointerEvents="none">
-                  <circle
-                    cx={snapHint.x}
-                    cy={snapHint.y}
-                    r={Math.max(0.32, 0.48 / zoom)}
-                    fill="none"
-                    stroke={SNAP_META[snapHint.kind].color}
-                    strokeWidth={Math.max(0.08, 0.11 / zoom)}
-                  />
-                  <text
-                    x={snapHint.x + Math.max(0.45, 0.65 / zoom)}
-                    y={snapHint.y - Math.max(0.3, 0.45 / zoom)}
-                    fontSize={Math.max(0.5, 0.66 / zoom)}
-                    fontWeight="700"
-                    fill={SNAP_META[snapHint.kind].color}
-                  >
-                    {SNAP_META[snapHint.kind].label}
-                  </text>
-                </g>
-              ) : null}
-                </svg>
-              </div>
+              <FloorPlan2DViewport
+                latestMassing={latestMassing}
+                model={model}
+                levels={levels}
+                currentFloor={currentFloor}
+                currentLevel={currentLevel}
+                cutZ={cutZ}
+                openMenu={openMenu}
+                setOpenMenu={setOpenMenu}
+                layers2D={layers2D}
+                toggleLayer2D={toggleLayer2D}
+                zoom={zoom}
+                setZoom={setZoom}
+                setPan={setPan}
+                vbX={vbX}
+                vbY={vbY}
+                vbW={vbW}
+                vbH={vbH}
+                baseVbW={baseVbW}
+                margin={margin}
+                svgRef={svgRef}
+                dragRef={dragRef}
+                tool={tool}
+                selection={selection}
+                selectedWall={selectedWall}
+                selectedBeam={selectedBeam}
+                setSelection={setSelection}
+                openings={openings}
+                visibleColumns={visibleColumns}
+                visibleBeams={visibleBeams}
+                visibleSlabVoids={visibleSlabVoids}
+                visibleRooms={visibleRooms}
+                axisDims={axisDims}
+                bounds={bounds}
+                wallById={wallById}
+                lineDraft={lineDraft}
+                measureDraft={measureDraft}
+                snapHint={snapHint}
+                setSnapHint={setSnapHint}
+                brushWallThickness={brushWallThickness}
+                brushWallHeight={brushWallHeight}
+                brushBeamWidth={brushBeamWidth}
+                brushBeamDepth={brushBeamDepth}
+                cutRatio={cutRatio}
+                clientToWorld={clientToWorld}
+                clientToWorldRaw={clientToWorldRaw}
+                handleWheelZoom={handleWheelZoom}
+                handleCanvasPointerDown={handleCanvasPointerDown}
+                handleCanvasPointerMove={handleCanvasPointerMove}
+                handleCanvasPointerUp={handleCanvasPointerUp}
+                resetPointerInteraction={resetPointerInteraction}
+              />
             ) : null}
 
             {viewMode !== '2d' ? (
