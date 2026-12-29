@@ -13,12 +13,43 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 const PORT_PREFERENCE: [u16; 6] = [4399, 4400, 4401, 4402, 4403, 4404];
 const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
+const SHELL_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+struct BootTarget {
+    bundle_cjs: PathBuf,
+    client_dir: PathBuf,
+    hot_version: String,
+    is_hot_update: bool,
+}
 
 fn timestamp_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn compare_semver(a: &str, b: &str) -> i32 {
+    let parse = |s: &str| -> [u32; 3] {
+        let mut out = [0u32; 3];
+        let clean = s.trim().trim_start_matches(['v', 'V']);
+        for (i, part) in clean.split('.').take(3).enumerate() {
+            let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+            out[i] = digits.parse::<u32>().unwrap_or(0);
+        }
+        out
+    };
+    let pa = parse(a);
+    let pb = parse(b);
+    for i in 0..3 {
+        if pa[i] > pb[i] {
+            return 1;
+        }
+        if pa[i] < pb[i] {
+            return -1;
+        }
+    }
+    0
 }
 
 fn append_log(log_file: &Path, line: &str) {
@@ -105,6 +136,13 @@ fn resolve_data_dir(app: &tauri::App) -> Result<PathBuf, String> {
     Ok(strip_win_verbatim(base.join("data")))
 }
 
+fn resolve_hot_update_dir(data_dir: &Path) -> PathBuf {
+    data_dir
+        .parent()
+        .map(|p| p.join("hot-update"))
+        .unwrap_or_else(|| data_dir.join("hot-update"))
+}
+
 fn has_runtime_files(dir: &Path) -> bool {
     let node_name = if cfg!(windows) { "node.exe" } else { "node" };
     dir.join("package.json").is_file()
@@ -132,6 +170,82 @@ fn resolve_resources_root(app: &tauri::App) -> Result<PathBuf, String> {
         "找不到内置运行资源（node / bundle.cjs / web/dist）。\n请先运行：node desktop-tauri/scripts/prepare-resources.mjs\n已检查：{}",
         dev_res.display()
     ))
+}
+
+fn resolve_boot_target(
+    resources_root: &Path,
+    hot_update_dir: &Path,
+    disable_hot_update: bool,
+) -> BootTarget {
+    if !disable_hot_update {
+        let pointer_file = hot_update_dir.join("active.json");
+        if let Ok(raw) = fs::read_to_string(&pointer_file) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let version = val
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let dir_rel = val
+                    .get("dir")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let min_shell = val
+                    .get("minShellVersion")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("0.0.0")
+                    .trim();
+
+                let safe_rel = !dir_rel.is_empty()
+                    && !dir_rel.contains("..")
+                    && !dir_rel.starts_with('/')
+                    && !dir_rel.starts_with('\\');
+
+                if !version.is_empty()
+                    && safe_rel
+                    && compare_semver(SHELL_VERSION, min_shell) >= 0
+                {
+                    let hot_root = hot_update_dir.join(dir_rel);
+                    let hot_bundle = hot_root.join("bundle.cjs");
+                    let hot_web = hot_root.join("web");
+                    if hot_bundle.is_file() && hot_web.join("index.html").is_file() {
+                        return BootTarget {
+                            bundle_cjs: hot_bundle,
+                            client_dir: hot_web,
+                            hot_version: version.to_string(),
+                            is_hot_update: true,
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    BootTarget {
+        bundle_cjs: resources_root.join("packages/api/dist/bundle.cjs"),
+        client_dir: resources_root.join("packages/web/dist"),
+        hot_version: String::new(),
+        is_hot_update: false,
+    }
+}
+
+fn rollback_hot_update(hot_update_dir: &Path, version: &str, reason: &str, log_file: &Path) {
+    append_log(
+        log_file,
+        &format!("[hot-update] v{version} 启动失败，自动回滚到内置版本：{reason}"),
+    );
+    let _ = fs::create_dir_all(hot_update_dir);
+    let rollback_info = serde_json::json!({
+        "version": version,
+        "reason": reason,
+        "at": timestamp_secs().to_string(),
+    });
+    let _ = fs::write(
+        hot_update_dir.join("last-rollback.json"),
+        serde_json::to_string_pretty(&rollback_info).unwrap_or_default(),
+    );
+    let _ = fs::remove_file(hot_update_dir.join("active.json"));
 }
 
 fn http_get_local(port: u16, req_path: &str) -> Result<(u16, String), String> {
@@ -170,22 +284,37 @@ fn http_get_local(port: u16, req_path: &str) -> Result<(u16, String), String> {
 fn spawn_api(
     resources_root: &Path,
     data_dir: &Path,
+    hot_update_dir: &Path,
+    restart_signal: &Path,
+    target: &BootTarget,
     log_file: &Path,
 ) -> Result<(Child, u16), String> {
     let port = free_port()?;
     let node_name = if cfg!(windows) { "node.exe" } else { "node" };
     let node_bin = resources_root.join("bin").join(node_name);
-    let bundle_cjs = resources_root.join("packages/api/dist/bundle.cjs");
-    let client_dir = resources_root.join("packages/web/dist");
     let node_modules = resources_root.join("node_modules");
 
+    if target.is_hot_update {
+        append_log(
+            log_file,
+            &format!(
+                "[hot-update] 使用热更版本 v{}（底座 v{SHELL_VERSION}）",
+                target.hot_version
+            ),
+        );
+    }
+
     let mut cmd = Command::new(&node_bin);
-    cmd.arg(&bundle_cjs)
+    cmd.arg(&target.bundle_cjs)
         .current_dir(resources_root)
         .env("ARCHAI_PORT", port.to_string())
         .env("ARCHAI_HOST", "127.0.0.1")
         .env("ARCHAI_DATA_DIR", data_dir)
-        .env("ARCHAI_CLIENT_DIR", &client_dir)
+        .env("ARCHAI_CLIENT_DIR", &target.client_dir)
+        .env("ARCHAI_HOT_UPDATE_DIR", hot_update_dir)
+        .env("ARCHAI_SHELL_VERSION", SHELL_VERSION)
+        .env("ARCHAI_HOT_UPDATE_ACTIVE", &target.hot_version)
+        .env("ARCHAI_RESTART_SIGNAL", restart_signal)
         .env("NODE_PATH", &node_modules)
         .env("NODE_ENV", "production")
         .stdin(Stdio::null())
@@ -260,6 +389,80 @@ fn wait_healthy(port: u16, child: &mut Child, log_file: &Path) -> Result<(), Str
         "后端 30 秒内没有就绪（{last_err}）\n日志：{}",
         log_file.display()
     ))
+}
+
+fn boot_api_with_rollback(
+    resources_root: &Path,
+    data_dir: &Path,
+    hot_update_dir: &Path,
+    restart_signal: &Path,
+    log_file: &Path,
+) -> Result<(Child, u16, String), String> {
+    let target = resolve_boot_target(resources_root, hot_update_dir, false);
+    match spawn_api(
+        resources_root,
+        data_dir,
+        hot_update_dir,
+        restart_signal,
+        &target,
+        log_file,
+    ) {
+        Ok((mut child, port)) => {
+            if let Err(err) = wait_healthy(port, &mut child, log_file) {
+                let _ = child.kill();
+                let _ = child.wait();
+                if target.is_hot_update {
+                    rollback_hot_update(hot_update_dir, &target.hot_version, &err, log_file);
+                    let fallback = resolve_boot_target(resources_root, hot_update_dir, true);
+                    let (mut fb_child, fb_port) = spawn_api(
+                        resources_root,
+                        data_dir,
+                        hot_update_dir,
+                        restart_signal,
+                        &fallback,
+                        log_file,
+                    )?;
+                    wait_healthy(fb_port, &mut fb_child, log_file)?;
+                    return Ok((fb_child, fb_port, String::new()));
+                }
+                return Err(err);
+            }
+            Ok((child, port, target.hot_version))
+        }
+        Err(err) => {
+            if target.is_hot_update {
+                rollback_hot_update(hot_update_dir, &target.hot_version, &err, log_file);
+                let fallback = resolve_boot_target(resources_root, hot_update_dir, true);
+                let (mut fb_child, fb_port) = spawn_api(
+                    resources_root,
+                    data_dir,
+                    hot_update_dir,
+                    restart_signal,
+                    &fallback,
+                    log_file,
+                )?;
+                wait_healthy(fb_port, &mut fb_child, log_file)?;
+                return Ok((fb_child, fb_port, String::new()));
+            }
+            Err(err)
+        }
+    }
+}
+
+fn write_server_info(data_dir: &Path, port: u16, pid: u32, hot_version: &str) {
+    let url = format!("http://127.0.0.1:{port}");
+    let server_info = serde_json::json!({
+        "url": url,
+        "pid": pid,
+        "shell": "tauri",
+        "shellVersion": SHELL_VERSION,
+        "hotVersion": if hot_version.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(hot_version.to_string()) },
+        "at": timestamp_secs(),
+    });
+    let _ = fs::write(
+        data_dir.join("server-info.json"),
+        serde_json::to_string_pretty(&server_info).unwrap_or_default(),
+    );
 }
 
 fn smoke_check(port: u16, data_dir: &Path, log_file: &Path) -> i32 {
@@ -339,8 +542,16 @@ fn unique_download_path(dir: &Path, file_name: &str) -> PathBuf {
     dir.join(format!("{}-{}", timestamp_secs(), file_name))
 }
 
-fn create_main_window(app: &tauri::App, port: u16, log_file: PathBuf) -> Result<(), String> {
+fn create_main_window(
+    app: &tauri::App,
+    port: u16,
+    allowed_origin: Arc<Mutex<String>>,
+    log_file: PathBuf,
+) -> Result<(), String> {
     let origin = format!("http://127.0.0.1:{port}");
+    if let Ok(mut g) = allowed_origin.lock() {
+        *g = origin.clone();
+    }
     let url: tauri::Url = origin
         .parse()
         .map_err(|e| format!("解析本地服务地址失败：{e}"))?;
@@ -352,8 +563,8 @@ fn create_main_window(app: &tauri::App, port: u16, log_file: PathBuf) -> Result<
     let init_script =
         "window.__ARCHAI_DESKTOP__ = { platform: 'desktop', titlebarInset: false };";
 
-    let nav_origin = origin.clone();
-    let new_win_origin = origin;
+    let nav_origin = allowed_origin.clone();
+    let new_win_origin = allowed_origin;
     let dl_log = log_file;
 
     let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
@@ -388,7 +599,8 @@ fn create_main_window(app: &tauri::App, port: u16, log_file: PathBuf) -> Result<
         })
         .on_navigation(move |target| {
             let s = target.as_str();
-            if s.starts_with(&nav_origin) {
+            let allowed = nav_origin.lock().map(|g| g.clone()).unwrap_or_default();
+            if !allowed.is_empty() && s.starts_with(&allowed) {
                 return true;
             }
             open_external(s);
@@ -396,7 +608,8 @@ fn create_main_window(app: &tauri::App, port: u16, log_file: PathBuf) -> Result<
         })
         .on_new_window(move |target, _features| {
             let s = target.as_str();
-            if s.starts_with(&new_win_origin) {
+            let allowed = new_win_origin.lock().map(|g| g.clone()).unwrap_or_default();
+            if !allowed.is_empty() && s.starts_with(&allowed) {
                 return NewWindowResponse::Allow;
             }
             open_external(s);
@@ -420,9 +633,11 @@ fn create_main_window(app: &tauri::App, port: u16, log_file: PathBuf) -> Result<
 pub fn run() {
     let child_holder = Arc::new(Mutex::new(None));
     let log_holder: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let allowed_origin = Arc::new(Mutex::new(String::new()));
 
     let setup_child = child_holder.clone();
     let setup_log = log_holder.clone();
+    let setup_origin = allowed_origin.clone();
     let exit_child = child_holder.clone();
     let exit_log = log_holder.clone();
 
@@ -437,6 +652,10 @@ pub fn run() {
             let data_dir = resolve_data_dir(app)?;
             fs::create_dir_all(&data_dir)
                 .map_err(|e| format!("创建数据目录失败（{}）：{e}", data_dir.display()))?;
+            let hot_update_dir = resolve_hot_update_dir(&data_dir);
+            let restart_signal = hot_update_dir.join("restart.signal");
+            let _ = fs::remove_file(&restart_signal);
+
             let log_file = data_dir.join("logs/desktop.log");
             if let Ok(mut g) = setup_log.lock() {
                 *g = Some(log_file.clone());
@@ -446,31 +665,22 @@ pub fn run() {
             append_log(
                 &log_file,
                 &format!(
-                    "[boot] resources={} data={}",
+                    "[boot] resources={} data={} hot={}",
                     resources_root.display(),
-                    data_dir.display()
+                    data_dir.display(),
+                    hot_update_dir.display()
                 ),
             );
 
-            let (mut child, port) = spawn_api(&resources_root, &data_dir, &log_file)?;
-            if let Err(err) = wait_healthy(port, &mut child, &log_file) {
-                append_log(&log_file, &format!("[boot] {err}"));
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err.into());
-            }
+            let (child, port, hot_version) = boot_api_with_rollback(
+                &resources_root,
+                &data_dir,
+                &hot_update_dir,
+                &restart_signal,
+                &log_file,
+            )?;
 
-            let url = format!("http://127.0.0.1:{port}");
-            let server_info = serde_json::json!({
-                "url": url,
-                "pid": child.id(),
-                "shell": "tauri",
-                "at": timestamp_secs(),
-            });
-            let _ = fs::write(
-                data_dir.join("server-info.json"),
-                serde_json::to_string_pretty(&server_info).unwrap_or_default(),
-            );
+            write_server_info(&data_dir, port, child.id(), &hot_version);
 
             if let Ok(mut g) = setup_child.lock() {
                 *g = Some(child);
@@ -482,7 +692,53 @@ pub fn run() {
                 std::process::exit(code);
             }
 
-            create_main_window(app, port, log_file)?;
+            create_main_window(app, port, setup_origin.clone(), log_file.clone())?;
+
+            // 监听后端写入的 restart.signal，收到后在 Tauri 内部无感重启本地服务并刷新主窗口
+            let app_handle = app.handle().clone();
+            let watch_child = setup_child.clone();
+            let watch_origin = setup_origin;
+            thread::spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_millis(400));
+                    if !restart_signal.is_file() {
+                        continue;
+                    }
+                    let _ = fs::remove_file(&restart_signal);
+                    append_log(&log_file, "[hot-update] 收到无感重载信号，重启本地服务");
+                    stop_child(&watch_child, Some(&log_file));
+                    thread::sleep(Duration::from_millis(200));
+
+                    match boot_api_with_rollback(
+                        &resources_root,
+                        &data_dir,
+                        &hot_update_dir,
+                        &restart_signal,
+                        &log_file,
+                    ) {
+                        Ok((next_child, next_port, next_hot)) => {
+                            write_server_info(&data_dir, next_port, next_child.id(), &next_hot);
+                            if let Ok(mut g) = watch_child.lock() {
+                                *g = Some(next_child);
+                            }
+                            let next_origin = format!("http://127.0.0.1:{next_port}");
+                            if let Ok(mut g) = watch_origin.lock() {
+                                *g = next_origin.clone();
+                            }
+                            if let Ok(parsed) = next_origin.parse::<tauri::Url>() {
+                                if let Some(win) = app_handle.get_webview_window("main") {
+                                    let _ = win.navigate(parsed);
+                                }
+                            }
+                            append_log(&log_file, &format!("[hot-update] 无感重载完成 → {next_origin}"));
+                        }
+                        Err(err) => {
+                            append_log(&log_file, &format!("[hot-update] 重载失败：{err}"));
+                        }
+                    }
+                }
+            });
+
             Ok(())
         })
         .build(tauri::generate_context!())

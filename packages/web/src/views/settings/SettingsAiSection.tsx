@@ -1,6 +1,10 @@
+import { useState } from 'react';
 import { Pane } from '../../components/AdaptiveLayout.js';
+import { Button } from '../../components/Button.js';
 import { Callout } from '../../components/Callout.js';
+import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label, Select } from '../../components/Field.js';
+import { api } from '../../lib/api.js';
 import type { ImageGenSettings, PublicSettings } from '../../lib/types.js';
 
 export const DEFAULT_IMAGE_GEN_SETTINGS: ImageGenSettings = {
@@ -14,6 +18,18 @@ export const DEFAULT_IMAGE_GEN_SETTINGS: ImageGenSettings = {
   timeoutMs: 90000,
   hasKey: false,
 };
+
+interface ScannedModel {
+  id: string;
+  ownedBy?: string;
+}
+
+interface ScanModelsResult {
+  ok: true;
+  resolvedBaseUrl: string;
+  models: ScannedModel[];
+  latencyMs: number;
+}
 
 export function SettingsAiSection({
   form,
@@ -35,6 +51,76 @@ export function SettingsAiSection({
   onPatch: (sectionKey: keyof PublicSettings, value: Record<string, unknown>) => void;
 }) {
   const imageGen = { ...DEFAULT_IMAGE_GEN_SETTINGS, ...(form.imageGen ?? {}) };
+
+  const [aiScanning, setAiScanning] = useState(false);
+  const [aiScanError, setAiScanError] = useState<unknown>(null);
+  const [aiModels, setAiModels] = useState<ScannedModel[]>([]);
+  const [aiScanMeta, setAiScanMeta] = useState<{ count: number; latencyMs: number; fixedUrl?: string } | null>(null);
+  const [aiModelFilter, setAiModelFilter] = useState('');
+
+  const [imgScanning, setImgScanning] = useState(false);
+  const [imgScanError, setImgScanError] = useState<unknown>(null);
+  const [imgModels, setImgModels] = useState<ScannedModel[]>([]);
+  const [imgScanMeta, setImgScanMeta] = useState<{ count: number; latencyMs: number; fixedUrl?: string } | null>(null);
+
+  const handleScanAiModels = async () => {
+    setAiScanning(true);
+    setAiScanError(null);
+    try {
+      const res = await api.post<ScanModelsResult>('/settings/models', {
+        target: 'ai',
+        provider: 'openai',
+        baseUrl: form.ai.baseUrl,
+        apiKey: apiKey || undefined,
+      });
+      setAiModels(res.models);
+      const fixedUrl = res.resolvedBaseUrl && res.resolvedBaseUrl !== form.ai.baseUrl.trim() ? res.resolvedBaseUrl : undefined;
+      if (fixedUrl) {
+        onPatch('ai', { baseUrl: fixedUrl });
+      }
+      // 扫描自定义远端 API 时，如果下方「使用本机网关」仍处于开启状态，自动关闭以免静默覆盖
+      if (form.gateway.useGatewayKey && !res.resolvedBaseUrl.includes('127.0.0.1:8326')) {
+        onPatch('gateway', { useGatewayKey: false });
+      }
+      setAiScanMeta({ count: res.models.length, latencyMs: res.latencyMs, fixedUrl });
+      if (res.models.length > 0 && !form.ai.model.trim()) {
+        onPatch('ai', { model: res.models[0]!.id });
+      }
+    } catch (err) {
+      setAiScanError(err);
+    } finally {
+      setAiScanning(false);
+    }
+  };
+
+  const handleScanImageModels = async () => {
+    if (imageGen.provider === 'disabled') return;
+    setImgScanning(true);
+    setImgScanError(null);
+    try {
+      const res = await api.post<ScanModelsResult>('/settings/models', {
+        target: 'imageGen',
+        provider: imageGen.provider,
+        baseUrl: imageGen.baseUrl,
+        apiKey: imageGenApiKey || undefined,
+        reuseAiKey: imageGen.reuseAiKey,
+      });
+      setImgModels(res.models);
+      const fixedUrl = res.resolvedBaseUrl && res.resolvedBaseUrl !== imageGen.baseUrl.trim() ? res.resolvedBaseUrl : undefined;
+      if (fixedUrl) {
+        onPatch('imageGen', { baseUrl: fixedUrl });
+      }
+      setImgScanMeta({ count: res.models.length, latencyMs: res.latencyMs, fixedUrl });
+    } catch (err) {
+      setImgScanError(err);
+    } finally {
+      setImgScanning(false);
+    }
+  };
+
+  const filteredAiModels = aiModelFilter.trim()
+    ? aiModels.filter((m) => m.id.toLowerCase().includes(aiModelFilter.trim().toLowerCase()))
+    : aiModels;
 
   const handleImageProviderChange = (nextProvider: 'disabled' | 'openai' | 'gemini') => {
     const patch: Record<string, unknown> = { provider: nextProvider };
@@ -86,21 +172,116 @@ export function SettingsAiSection({
 
         {form.ai.provider === 'openai' ? (
           <>
+            {form.gateway.useGatewayKey ? (
+              <Callout tone="warn" title="当前已开启下方「使用本机网关」，会覆盖此处的 Base URL 与 API Key">
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <span>如果要接入你自己的中转站或官方 API，请先关闭本机网关。</span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => onPatch('gateway', { useGatewayKey: false })}
+                  >
+                    关闭本机网关
+                  </Button>
+                </div>
+              </Callout>
+            ) : null}
+
             <div>
-              <Label hint="末尾不带斜杠">Base URL</Label>
-              <Input value={form.ai.baseUrl} onChange={(e) => onPatch('ai', { baseUrl: e.target.value })} />
+              <Label hint="支持自动补全 /v1；末尾不带斜杠">Base URL</Label>
+              <Input
+                aria-label="Base URL"
+                value={form.ai.baseUrl}
+                onChange={(e) => onPatch('ai', { baseUrl: e.target.value })}
+                placeholder="https://api.openai.com/v1"
+              />
             </div>
-            <div>
-              <Label>模型</Label>
-              <Input value={form.ai.model} onChange={(e) => onPatch('ai', { model: e.target.value })} />
-            </div>
+
             <div>
               <Label hint={form.ai.hasKey ? '已保存；留空表示不改' : '还未设置'}>API Key</Label>
+              <div className="flex gap-2">
+                <Input
+                  aria-label="API Key"
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => onApiKeyChange(e.target.value)}
+                  placeholder={form.ai.hasKey ? '已保存（留空不改）' : 'sk-…'}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="shrink-0"
+                  onClick={handleScanAiModels}
+                  disabled={aiScanning || !form.ai.baseUrl.trim()}
+                >
+                  {aiScanning ? '扫描中…' : '自动扫描模型'}
+                </Button>
+              </div>
+            </div>
+
+            {aiScanError ? <ErrorNote error={aiScanError} /> : null}
+
+            {aiScanMeta ? (
+              <div className="rounded-xl border border-line bg-surface-2 p-2.5 text-[11.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-success">
+                    已连通 · 扫描到 {aiScanMeta.count} 个可用模型（{aiScanMeta.latencyMs}ms）
+                  </span>
+                  {aiScanMeta.fixedUrl ? (
+                    <span className="text-[10.5px] text-muted">
+                      已自动修正地址为 {aiScanMeta.fixedUrl}
+                    </span>
+                  ) : null}
+                </div>
+
+                {aiModels.length > 0 ? (
+                  <div className="mt-2 grid gap-2">
+                    {aiModels.length > 8 ? (
+                      <Input
+                        aria-label="筛选扫描到的模型"
+                        value={aiModelFilter}
+                        onChange={(e) => setAiModelFilter(e.target.value)}
+                        placeholder={`搜索模型名（共 ${aiModels.length} 个）…`}
+                      />
+                    ) : null}
+                    <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                      {filteredAiModels.map((m) => {
+                        const selected = form.ai.model === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => onPatch('ai', { model: m.id })}
+                            className={`rounded-lg border px-2 py-1 text-[11px] transition-colors ${
+                              selected
+                                ? 'border-accent bg-accent font-medium text-surface'
+                                : 'border-line bg-surface text-ink hover:border-accent hover:bg-accent-soft/60'
+                            }`}
+                          >
+                            {m.id}
+                          </button>
+                        );
+                      })}
+                      {filteredAiModels.length === 0 ? (
+                        <span className="text-[11px] text-faint">没有匹配的模型名</span>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-[11px] text-muted">
+                    接口已连通但未返回模型清单，请在下方手动填写模型名。
+                  </p>
+                )}
+              </div>
+            ) : null}
+
+            <div>
+              <Label hint="可点击上方扫描结果自由选择，或手动输入">模型</Label>
               <Input
-                type="password"
-                value={apiKey}
-                onChange={(e) => onApiKeyChange(e.target.value)}
-                placeholder={form.ai.hasKey ? '已保存（留空不改）' : 'sk-…'}
+                aria-label="模型"
+                value={form.ai.model}
+                onChange={(e) => onPatch('ai', { model: e.target.value })}
+                placeholder="如 gpt-4o-mini / deepseek-chat / claude-sonnet-4"
               />
             </div>
           </>
@@ -223,15 +404,55 @@ export function SettingsAiSection({
                 <Label hint={imageGen.hasKey ? '已保存；留空表示不改' : '独立密钥，保存在本地 secrets.json'}>
                   生图 API Key
                 </Label>
-                <Input
-                  aria-label="生图 API Key"
-                  type="password"
-                  value={imageGenApiKey}
-                  onChange={(e) => onImageGenApiKeyChange(e.target.value)}
-                  placeholder={imageGen.hasKey ? '已保存（留空不改）' : 'sk-… / AIza…'}
-                />
+                <div className="flex gap-2">
+                  <Input
+                    aria-label="生图 API Key"
+                    type="password"
+                    value={imageGenApiKey}
+                    onChange={(e) => onImageGenApiKeyChange(e.target.value)}
+                    placeholder={imageGen.hasKey ? '已保存（留空不改）' : 'sk-… / AIza…'}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="shrink-0"
+                    onClick={handleScanImageModels}
+                    disabled={imgScanning || !imageGen.baseUrl.trim()}
+                  >
+                    {imgScanning ? '扫描中…' : '扫描模型'}
+                  </Button>
+                </div>
               </div>
             </div>
+
+            {imgScanError ? <ErrorNote error={imgScanError} /> : null}
+
+            {imgScanMeta && imgModels.length > 0 ? (
+              <div className="rounded-xl border border-line bg-surface-2 p-2.5 text-[11.5px]">
+                <div className="font-medium text-success">
+                  已扫描到 {imgScanMeta.count} 个模型（{imgScanMeta.latencyMs}ms）
+                </div>
+                <div className="mt-2 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                  {imgModels.map((m) => {
+                    const selected = imageGen.model === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onPatch('imageGen', { model: m.id })}
+                        className={`rounded-lg border px-2 py-1 text-[11px] transition-colors ${
+                          selected
+                            ? 'border-accent bg-accent font-medium text-surface'
+                            : 'border-line bg-surface text-ink hover:border-accent hover:bg-accent-soft/60'
+                        }`}
+                      >
+                        {m.id}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <label className="flex items-center gap-2 text-xs text-ink">

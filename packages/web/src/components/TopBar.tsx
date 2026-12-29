@@ -1,10 +1,40 @@
 import { useEffect, useRef, useState } from 'react';
 import { STAGES } from '@archai/core';
+import { api } from '../lib/api.js';
 import { useHealth, useProject } from '../lib/queries.js';
 import { navigate, SETTINGS_SECTION_META, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
+import { applyTheme } from '../lib/theme.js';
 import { IconBell, IconKeyboard, IconSearch } from './Icons.js';
 import { useWorkspaceUi } from './Notifications.js';
+
+function SunIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.8" />
+      <path
+        d="M12 2.5v2.5M12 19v2.5M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2.5 12H5M19 12h2.5M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function MoonIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 /**
  * 顶栏：面包屑 + 全局搜索(⌘K) + 快捷键(?) + 通知中心 + 服务状态。
@@ -23,7 +53,26 @@ export function TopBar({ route }: { route: Route }) {
   } = useWorkspaceUi();
 
   const [bellOpen, setBellOpen] = useState(false);
+  const [isDark, setIsDark] = useState(() =>
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark',
+  );
   const bellRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const sync = () => setIsDark(document.documentElement.dataset.theme === 'dark');
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, []);
+
+  const toggleTheme = () => {
+    const next = isDark ? 'light' : 'dark';
+    applyTheme(next);
+    setIsDark(next === 'dark');
+    void api.put('/settings', { ui: { theme: next } }).catch(() => {});
+  };
 
   useEffect(() => {
     if (!bellOpen) return;
@@ -111,6 +160,17 @@ export function TopBar({ route }: { route: Route }) {
           <IconSearch size={12} className="text-faint" />
           <span>搜索项目 / 阶段</span>
           <kbd className="rounded bg-surface-2 px-1 text-[9.5px] text-faint">⌘K</kbd>
+        </button>
+
+        {/* 一键切换浅色 / 深色模式 */}
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={isDark ? '切换到浅色模式' : '切换到深色模式'}
+          title={isDark ? '切换到浅色（米黄纸面）' : '切换到深色（暗色 HUD）'}
+          className="grid h-7 w-7 place-items-center rounded-full border border-line bg-surface text-muted transition-colors hover:border-line-strong hover:text-ink"
+        >
+          {isDark ? <SunIcon /> : <MoonIcon />}
         </button>
 
         {/* 快捷键帮助 */}

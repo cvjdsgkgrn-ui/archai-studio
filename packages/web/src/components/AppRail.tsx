@@ -7,6 +7,7 @@ import {
 import { navigate, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
 import { useAuthSession, useLogoutAuth } from '../lib/queries.js';
+import { ModalPortal } from './ModalPortal.js';
 import { useWorkspaceUi } from './Notifications.js';
 
 /** 品牌标记：将字母 A 异化为悬挑屋顶与拱门入口的现代建筑立面，与桌面端 App 图标保持一致。 */
@@ -178,23 +179,41 @@ export function AppRail({ route }: { route: Route }) {
  */
 function AccountButton() {
   const [open, setOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ left: number; bottom: number }>({ left: 12, bottom: 56 });
   const box = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const session = useAuthSession();
   const logout = useLogoutAuth();
   const { openAuth, notify } = useWorkspaceUi();
 
-  // 点外面关掉。用 pointerdown 而不是 click：要赶在别的 click 处理之前收起来。
+  // 打开时按头像按钮实时定位，并通过 ModalPortal 挂载到 document.body，
+  // 彻底脱离左侧 sticky 轨道的层叠上下文，避免被主页面或顶栏遮挡。
   useEffect(() => {
     if (!open) return;
+    const updatePos = () => {
+      const rect = box.current?.getBoundingClientRect();
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        setMenuPos({
+          left: Math.max(8, Math.round(rect.left)),
+          bottom: Math.max(12, Math.round(window.innerHeight - rect.top + 8)),
+        });
+      }
+    };
+    updatePos();
     const onDown = (event: PointerEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!box.current?.contains(target) && !menuRef.current?.contains(target)) {
+        setOpen(false);
+      }
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setOpen(false);
     };
+    window.addEventListener('resize', updatePos);
     document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
+      window.removeEventListener('resize', updatePos);
       document.removeEventListener('pointerdown', onDown);
       document.removeEventListener('keydown', onKey);
     };
@@ -227,11 +246,14 @@ function AccountButton() {
       </button>
 
       {open ? (
-        <div
-          role="menu"
-          aria-label="本地账户菜单"
-          className="absolute bottom-11 left-1 z-30 w-64 rounded-xl border border-line bg-surface p-3 text-ink shadow-float"
-        >
+        <ModalPortal>
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label="本地账户菜单"
+            style={{ left: menuPos.left, bottom: menuPos.bottom }}
+            className="fixed z-[80] w-64 rounded-xl border border-line bg-surface p-3 text-ink shadow-float"
+          >
           <div className="flex items-center gap-2.5">
             <span
               className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-[12px] font-bold ${
@@ -336,6 +358,7 @@ function AccountButton() {
             ) : null}
           </div>
         </div>
+        </ModalPortal>
       ) : null}
     </div>
   );

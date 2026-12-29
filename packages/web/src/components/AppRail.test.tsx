@@ -61,4 +61,16 @@ describe('AppRail', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('menu', { name: '本地账户菜单' })).not.toBeInTheDocument();
   });
+
+  it('账户菜单通过 ModalPortal 挂载到 document.body 顶层，避免被主页面遮挡', async () => {
+    const { container } = render(<AppRail route={{ name: 'projects' }} />);
+    const account = screen.getByRole('button', { name: '本地账户' });
+
+    await userEvent.click(account);
+    const menu = screen.getByRole('menu', { name: '本地账户菜单' });
+    expect(container.contains(menu)).toBe(false);
+    expect(document.body.contains(menu)).toBe(true);
+    expect(menu.className).toContain('fixed');
+    expect(menu.className).toContain('z-[80]');
+  });
 });

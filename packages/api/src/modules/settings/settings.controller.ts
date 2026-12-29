@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from '../../common/admin-guard.js';
 import type { SettingsService } from './settings.service.js';
@@ -20,5 +20,12 @@ export class SettingsController {
   @ApiOperation({ summary: '更新设置（需管理员鉴权；白名单字段，apiKey 单独走 secrets）' })
   update(@Body() body: Record<string, unknown>) {
     return this.svc.update(body);
+  }
+
+  @Post('models')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '根据输入的 Base URL 与 API Key 自动扫描可用模型列表' })
+  scanModels(@Body() body: Record<string, unknown>) {
+    return this.svc.scanModels(body);
   }
 }

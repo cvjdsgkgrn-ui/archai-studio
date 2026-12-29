@@ -40,6 +40,14 @@ function num(value: unknown, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+function normalizeBaseUrl(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/models$/i, '');
+}
+
 export function resolveAiConfig(settings: SettingsService): ResolvedAiConfig {
   const all = settings.all();
   const ai = (all.ai ?? {}) as Json;
@@ -55,7 +63,7 @@ export function resolveAiConfig(settings: SettingsService): ResolvedAiConfig {
     // 用户改了地址就等于绕开计费，这一项不该由前端决定。
     return {
       provider,
-      baseUrl: str(account.baseUrl, 'https://api.archaistudio.cn/v1').replace(/\/+$/, ''),
+      baseUrl: normalizeBaseUrl(str(account.baseUrl, 'https://api.archaistudio.cn/v1')),
       // ai.model 默认值是 openai 的 gpt-4o-mini，账号模式下那个模型不存在。
       // 只有用户显式改成别的名字才用它，否则按网关的默认模型走。
       model: ai.model && ai.model !== 'gpt-4o-mini' ? String(ai.model) : 'deepseek-flash',
@@ -68,10 +76,11 @@ export function resolveAiConfig(settings: SettingsService): ResolvedAiConfig {
     };
   }
 
-  const baseUrl = (useGateway
-    ? str(gateway.baseUrl, 'http://127.0.0.1:8326/v1')
-    : str(ai.baseUrl, 'https://api.openai.com/v1')
-  ).replace(/\/+$/, '');
+  const baseUrl = normalizeBaseUrl(
+    useGateway
+      ? str(gateway.baseUrl, 'http://127.0.0.1:8326/v1')
+      : str(ai.baseUrl, 'https://api.openai.com/v1'),
+  );
   const model = (useGateway ? str(gateway.model) || str(ai.model) : str(ai.model)) || 'gpt-4o-mini';
 
   return {

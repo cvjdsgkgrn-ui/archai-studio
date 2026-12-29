@@ -76,14 +76,54 @@ async function freePort() {
   });
 }
 
-// 后端起在子进程里，不是主进程里 import。
-// 原因有三：
-//   1. Nest 的 DI 在 Electron 主进程里初始化一旦失败，整个 app 直接崩，
-//      用户看到的是"闪一下就没了"，连日志都来不及落盘。
-//   2. 主进程 import 会让 API 与窗口共享事件循环：一个循环里的长任务会让界面卡。
-//   3. 退出时要能干净地杀掉服务、释放端口。fork 出来的子进程有明确的 pid。
-async function boot() {
-  const port = await freePort();
+const hotUpdateDir = path.join(app.getPath('userData'), 'hot-update');
+const hotPointerFile = path.join(hotUpdateDir, 'active.json');
+const hotRollbackFile = path.join(hotUpdateDir, 'last-rollback.json');
+const shellVersion = app.getVersion();
+
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function readJsonSafe(file) {
+  try {
+    return JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function resolveBootTarget(disableHotUpdate = false) {
+  if (!disableHotUpdate && existsSync(hotPointerFile)) {
+    const pointer = readJsonSafe(hotPointerFile);
+    if (pointer && typeof pointer.dir === 'string' && typeof pointer.version === 'string') {
+      const resolvedDir = path.resolve(hotUpdateDir, pointer.dir);
+      const inside = resolvedDir === hotUpdateDir || resolvedDir.startsWith(hotUpdateDir + path.sep);
+      const minShell = typeof pointer.minShellVersion === 'string' ? pointer.minShellVersion : '0.0.0';
+      const hotBundle = path.join(resolvedDir, 'bundle.cjs');
+      const hotWebDir = path.join(resolvedDir, 'web');
+      if (
+        inside &&
+        compareSemver(shellVersion, minShell) >= 0 &&
+        existsSync(hotBundle) &&
+        existsSync(path.join(hotWebDir, 'index.html'))
+      ) {
+        return {
+          entry: hotBundle,
+          clientDir: hotWebDir,
+          hotVersion: pointer.version,
+          isHotUpdate: true,
+        };
+      }
+    }
+  }
+
   // 打包后优先 fork 单文件 bundle：asar 与 extraResources 里都没有 node_modules，
   // 直接跑 dist/main.js 会 ERR_MODULE_NOT_FOUND（reflect-metadata 等一堆运行时依赖）。
   // bundle 由 scripts/bundle-api.mjs 生成，只把 better-sqlite3 留作外部依赖。
@@ -91,27 +131,74 @@ async function boot() {
   const bundled = path.join(root, 'packages', 'api', 'dist', 'bundle.cjs');
   const plain = path.join(root, 'packages', 'api', 'dist', 'main.js');
   const entry = existsSync(bundled) ? bundled : plain;
-  if (!existsSync(entry)) {
+  return {
+    entry,
+    clientDir: path.join(root, 'packages', 'web', 'dist'),
+    hotVersion: '',
+    isHotUpdate: false,
+  };
+}
+
+function rollbackHotUpdate(version, reason) {
+  log(`[hot-update] v${version || 'unknown'} 启动失败，自动回滚到内置版本：${reason}`);
+  try {
+    mkdirSync(hotUpdateDir, { recursive: true });
+    writeFileSync(
+      hotRollbackFile,
+      JSON.stringify({ version, reason, at: new Date().toISOString() }, null, 2),
+      'utf8',
+    );
+  } catch { /* 忽略日志落盘错误 */ }
+  try {
+    require('node:fs').rmSync(hotPointerFile, { force: true });
+  } catch { /* 忽略清理错误 */ }
+}
+
+// 后端起在子进程里，不是主进程里 import。
+// 原因有三：
+//   1. Nest 的 DI 在 Electron 主进程里初始化一旦失败，整个 app 直接崩，
+//      用户看到的是"闪一下就没了"，连日志都来不及落盘。
+//   2. 主进程 import 会让 API 与窗口共享事件循环：一个循环里的长任务会让界面卡。
+//   3. 退出时要能干净地杀掉服务、释放端口。fork 出来的子进程有明确的 pid。
+async function boot({ disableHotUpdate = false } = {}) {
+  const port = await freePort();
+  const target = resolveBootTarget(disableHotUpdate);
+  if (!existsSync(target.entry)) {
     throw new Error(
-      `找不到后端构建产物：${bundled} / ${plain}\n打包前需要先跑 npm run build && node scripts/bundle-api.mjs。`,
+      `找不到后端构建产物：${target.entry}\n打包前需要先跑 npm run build && node scripts/bundle-api.mjs。`,
     );
   }
 
-  const child = fork(entry, [], {
+  // 热更包里的 bundle.cjs 位于 userData 目录，需要通过 NODE_PATH 找到打包内置的 better-sqlite3 原生模块。
+  const nodePaths = [
+    path.join(root, 'node_modules'),
+    path.join(root, 'packages', 'api', 'node_modules'),
+    process.env.NODE_PATH || '',
+  ].filter(Boolean);
+
+  if (target.isHotUpdate) {
+    log(`[hot-update] 使用热更版本 v${target.hotVersion}（壳版本 ${shellVersion}）`);
+  }
+
+  const child = fork(target.entry, [], {
     cwd: root,
     env: {
       ...process.env,
+      NODE_PATH: nodePaths.join(path.delimiter),
       ARCHAI_PORT: String(port),
       ARCHAI_HOST: '127.0.0.1',
       ARCHAI_DATA_DIR: dataDir,
-      // 前端产物由 API 自己托管（mountStatic 读 packages/web/dist），
+      ARCHAI_HOT_UPDATE_DIR: hotUpdateDir,
+      ARCHAI_SHELL_VERSION: shellVersion,
+      ARCHAI_HOT_UPDATE_ACTIVE: target.hotVersion,
+      // 前端产物由 API 自己托管（mountStatic 读 packages/web/dist 或热更 web 目录），
       // 所以这里不另起静态服务器，只有一个端口，也就只有一个 origin。
-      ARCHAI_CLIENT_DIR: path.join(root, 'packages', 'web', 'dist'),
+      ARCHAI_CLIENT_DIR: target.clientDir,
       // 子进程里不要自动开 dev 工具
       NODE_ENV: 'production',
     },
     // Electron 里的 fork 强制要求带 ipc 通道（ERR_CHILD_PROCESS_IPC_REQUIRED）。
-    // 我们不用它通信，但必须开：这是 Electron 对 fork 的硬约束，不是可选优化。
+    // 同时也用于接收后端发来的热更新无感重启指令。
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
 
@@ -119,13 +206,34 @@ async function boot() {
   child.stdout?.on('data', (buf) => log(`[api] ${String(buf).trimEnd()}`));
   child.stderr?.on('data', (buf) => log(`[api:err] ${String(buf).trimEnd()}`));
   child.on('exit', (code, signal) => log(`[api] exit code=${code} signal=${signal}`));
+  child.on('message', (msg) => {
+    if (msg && typeof msg === 'object' && msg.type === 'hot-update-restart') {
+      void restartApiForHotUpdate();
+    }
+  });
 
   const url = `http://127.0.0.1:${port}`;
-  await waitHealthy(url, child);
+  try {
+    await waitHealthy(url, child);
+  } catch (err) {
+    try {
+      child.kill('SIGTERM');
+    } catch { /* ignore */ }
+    if (target.isHotUpdate) {
+      rollbackHotUpdate(target.hotVersion, err?.message || String(err));
+      return boot({ disableHotUpdate: true });
+    }
+    throw err;
+  }
+
   try {
     writeFileSync(
       path.join(dataDir, 'server-info.json'),
-      JSON.stringify({ url, pid: child.pid, at: new Date().toISOString() }, null, 2),
+      JSON.stringify(
+        { url, pid: child.pid, hotVersion: target.hotVersion || null, at: new Date().toISOString() },
+        null,
+        2,
+      ),
     );
   } catch { /* 记不下来不影响启动 */ }
   return { child, url };
@@ -235,6 +343,7 @@ async function createWindow(url) {
 // 子进程必须跟着主进程一起死：否则下次启动会撞端口，
 // 而用户看到的是"换个端口就正常了"，很难联想到上次没退干净。
 let apiChild = null;
+let restartingApi = false;
 
 function stopApi() {
   if (!apiChild || apiChild.killed) return;
@@ -243,6 +352,29 @@ function stopApi() {
     apiChild.kill('SIGTERM');
   } catch { /* 已经没了 */ }
   apiChild = null;
+}
+
+async function restartApiForHotUpdate() {
+  if (restartingApi) return;
+  restartingApi = true;
+  log('[hot-update] 收到热更重启指令，正在重载本地服务与界面');
+  try {
+    stopApi();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const { child, url } = await boot();
+    apiChild = child;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        await win.loadURL(url);
+      }
+    }
+    log(`[hot-update] 重载完成 → ${url}`);
+  } catch (err) {
+    log(`[hot-update] 重载失败：${err?.stack || err}`);
+    dialog.showErrorBox('热更新重载失败', `${err?.message || err}\n\n请手动重启应用。`);
+  } finally {
+    restartingApi = false;
+  }
 }
 
 app.on('before-quit', stopApi);

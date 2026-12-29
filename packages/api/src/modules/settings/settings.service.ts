@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AppPaths } from '../../config.js';
+import { HttpError, badRequest } from '../../common/http-error.js';
 
 export const SETTINGS_DEFAULTS = {
   ai: {
@@ -374,5 +375,168 @@ export class SettingsService {
 
   settingsFile(): string {
     return this.paths.settings;
+  }
+
+  /**
+   * 自动扫描 OpenAI 兼容或 Gemini 原生接口下的可用模型列表。
+   * 支持容错：自动剥离误粘贴的 /chat/completions 或 /models 后缀，并在缺少 /v1 时自动回退探测。
+   */
+  async scanModels(input: Json): Promise<{
+    ok: true;
+    resolvedBaseUrl: string;
+    models: { id: string; ownedBy?: string }[];
+    latencyMs: number;
+  }> {
+    const target = input.target === 'imageGen' ? 'imageGen' : 'ai';
+    const provider = input.provider === 'gemini' ? 'gemini' : 'openai';
+    const current = this.all();
+    const fallbackBase =
+      target === 'imageGen'
+        ? String((current.imageGen as Json | undefined)?.baseUrl ?? SETTINGS_DEFAULTS.imageGen.baseUrl)
+        : String((current.ai as Json | undefined)?.baseUrl ?? SETTINGS_DEFAULTS.ai.baseUrl);
+
+    const rawBase = typeof input.baseUrl === 'string' && input.baseUrl.trim() ? input.baseUrl.trim() : fallbackBase;
+    const cleanBase = rawBase
+      .replace(/\/+$/, '')
+      .replace(/\/chat\/completions$/i, '')
+      .replace(/\/images\/generations$/i, '')
+      .replace(/\/models$/i, '');
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(cleanBase);
+    } catch {
+      throw badRequest('Base URL 格式不正确，请以 http:// 或 https:// 开头');
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw badRequest('Base URL 仅支持 http 或 https 协议');
+    }
+
+    const rawKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+    const reuseAi = Boolean(input.reuseAiKey) || Boolean((current.imageGen as Json | undefined)?.reuseAiKey);
+    const resolvedKey =
+      rawKey && !rawKey.startsWith('***')
+        ? rawKey
+        : target === 'imageGen'
+          ? this.imageGenApiKey() || (reuseAi ? this.apiKey() : '')
+          : this.apiKey();
+
+    const redact = (text: string): string => {
+      let out = String(text ?? '');
+      if (resolvedKey) out = out.split(resolvedKey).join('***');
+      return out.replace(/\bsk-[A-Za-z0-9_-]{6,}/g, 'sk-***');
+    };
+
+    const parseModels = (payload: unknown): { id: string; ownedBy?: string }[] => {
+      if (!payload || typeof payload !== 'object') return [];
+      const rawList = Array.isArray(payload)
+        ? payload
+        : Array.isArray((payload as Json).data)
+          ? ((payload as Json).data as unknown[])
+          : Array.isArray((payload as Json).models)
+            ? ((payload as Json).models as unknown[])
+            : [];
+      const seen = new Set<string>();
+      const out: { id: string; ownedBy?: string }[] = [];
+      for (const item of rawList) {
+        let id = '';
+        let ownedBy: string | undefined;
+        if (typeof item === 'string') {
+          id = item.trim();
+        } else if (item && typeof item === 'object') {
+          const obj = item as Json;
+          const rawId = typeof obj.id === 'string' ? obj.id : typeof obj.name === 'string' ? obj.name : '';
+          id = rawId.trim().replace(/^models\//, '');
+          if (typeof obj.owned_by === 'string' && obj.owned_by.trim()) {
+            ownedBy = obj.owned_by.trim();
+          } else if (typeof obj.displayName === 'string' && obj.displayName.trim()) {
+            ownedBy = obj.displayName.trim();
+          }
+        }
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push(ownedBy ? { id, ownedBy } : { id });
+      }
+      return out.sort((a, b) => a.id.localeCompare(b.id));
+    };
+
+    const candidates: string[] = [cleanBase];
+    if (provider !== 'gemini' && !/\/v\d+(?:beta)?$/i.test(cleanBase)) {
+      candidates.push(`${cleanBase}/v1`);
+    }
+
+    const started = Date.now();
+    let lastError: HttpError | null = null;
+
+    for (const candidateBase of candidates) {
+      const endpoint = `${candidateBase}/models`;
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (resolvedKey) {
+        if (provider === 'gemini') {
+          headers['x-goog-api-key'] = resolvedKey;
+        } else {
+          headers.Authorization = `Bearer ${resolvedKey}`;
+        }
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const res = await fetch(endpoint, { method: 'GET', headers, signal: controller.signal });
+        const text = await res.text();
+        let data: unknown = null;
+        try {
+          data = text ? (JSON.parse(text) as unknown) : null;
+        } catch {
+          data = null;
+        }
+
+        if (!res.ok) {
+          const errObj = (data && typeof data === 'object' ? (data as Json).error : null) as Json | string | null;
+          const detail = redact(
+            typeof errObj === 'string'
+              ? errObj
+              : typeof errObj?.message === 'string'
+                ? errObj.message
+                : text.slice(0, 180) || `HTTP ${res.status}`,
+          );
+          if (res.status === 401 || res.status === 403) {
+            throw new HttpError(res.status, `认证失败（${res.status}）：请检查 API Key 是否有效。${detail}`);
+          }
+          if (res.status === 404 && candidateBase !== candidates[candidates.length - 1]) {
+            lastError = new HttpError(404, `接口返回 404（${endpoint}）：${detail}`);
+            continue;
+          }
+          throw new HttpError(502, `扫描模型失败（${res.status}）：${detail}`);
+        }
+
+        const models = parseModels(data);
+        if (!models.length && candidateBase !== candidates[candidates.length - 1]) {
+          lastError = new HttpError(502, `接口已连通但未解析出模型列表（${endpoint}）`);
+          continue;
+        }
+        return {
+          ok: true,
+          resolvedBaseUrl: candidateBase,
+          models,
+          latencyMs: Date.now() - started,
+        };
+      } catch (err) {
+        if (err instanceof HttpError) {
+          if (err.statusCode === 401 || err.statusCode === 403) throw err;
+          lastError = err;
+          continue;
+        }
+        const e = err as Error;
+        if (e.name === 'AbortError') {
+          throw new HttpError(504, `连接 ${candidateBase} 超时（12s），请检查网络或代理设置`);
+        }
+        throw new HttpError(502, `无法连接到 ${candidateBase}：${redact(e.message || '网络不可达')}`);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    throw lastError ?? new HttpError(502, '扫描模型失败，请检查 Base URL 与 API Key');
   }
 }

@@ -160,4 +160,45 @@ describe('SettingsView', () => {
       );
     });
   });
+
+  it('在 OpenAI 兼容接口中支持自动扫描模型、自动修正地址并自由点选模型', async () => {
+    mocks.post.mockResolvedValueOnce({
+      ok: true,
+      resolvedBaseUrl: 'https://api.example.com/v1',
+      models: [
+        { id: 'deepseek-chat', ownedBy: 'deepseek' },
+        { id: 'gpt-4o-mini', ownedBy: 'openai' },
+      ],
+      latencyMs: 85,
+    });
+    renderSettings('ai');
+
+    const providerSelect = await screen.findByDisplayValue('离线模式（不调模型）');
+    fireEvent.change(providerSelect, { target: { value: 'openai' } });
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://api.example.com' } });
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-scan-test' } });
+
+    fireEvent.click(screen.getByRole('button', { name: '自动扫描模型' }));
+
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledWith('/settings/models', {
+        target: 'ai',
+        provider: 'openai',
+        baseUrl: 'https://api.example.com',
+        apiKey: 'sk-scan-test',
+      });
+      expect(screen.getByText(/扫描到 2 个可用模型/)).toBeInTheDocument();
+    });
+
+    expect(screen.getByLabelText('Base URL')).toHaveValue('https://api.example.com/v1');
+    fireEvent.click(screen.getByRole('button', { name: 'deepseek-chat' }));
+    expect(screen.getByLabelText('模型')).toHaveValue('deepseek-chat');
+  });
+
+  it('外观设置点击深色/浅色卡片时立即预览主题', async () => {
+    renderSettings('appearance');
+    const lightRadio = await screen.findByRole('radio', { name: /浅色/ });
+    fireEvent.click(lightRadio);
+    expect(mocks.applyTheme).toHaveBeenCalledWith('light');
+  });
 });
