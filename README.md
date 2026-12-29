@@ -6,10 +6,10 @@
 
 |                    |                                                                                                    |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
-| **算法自己写**     | 面积、分区、体块、导出全部是自己写的确定性代码，被 562 项测试锁住；框架用 NestJS / React / Drizzle |
+| **算法自己写**     | 面积、分区、体块、导出全部是自己写的确定性代码，被 811 项测试锁住；框架用 NestJS / React / Drizzle |
 | **数据不出本机**   | 全部内容进一份 SQLite，默认只监听 `127.0.0.1`                                                      |
 | **数字不由 AI 编** | 面积、层高、体块、构件全部确定性计算。模型只做判断和措辞，不产出一个数字                           |
-| **两种用法**       | 装了 Node 就 `npm start`；不想碰终端就装桌面版（dmg / exe，内置服务）                              |
+| **两种用法**       | 装了 Node 就 `npm start`；不想碰终端就装桌面版（Tauri v2 dmg / exe，内置服务 + OTA 热更新）        |
 
 ---
 
@@ -19,10 +19,12 @@
 
 | 平台                      | 文件                                                                                                                         |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.2.0-arm64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.2.0-arm64.dmg)（或见 [GitHub Release v1.2.0](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/tag/v1.2.0)） |
-| Windows x64（绝大多数）   | [`ArchAI Studio Setup 1.2.0-x64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.0-x64.exe)             |
-| Windows ARM64（骁龙设备） | [`ArchAI Studio Setup 1.2.0-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.2.0-arm64.exe)         |
+| macOS Apple 芯片（M1–M4） | [`ArchAI Studio-1.3.0-arm64.dmg`](https://archaistudio.cn/downloads/ArchAI%20Studio-1.3.0-arm64.dmg)（或见 [GitHub Release v1.3.0](https://github.com/cvjdsgkgrn-ui/archai-studio/releases/tag/v1.3.0)） |
+| Windows x64（绝大多数）   | [`ArchAI Studio Setup 1.3.0-x64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.3.0-x64.exe)             |
+| Windows ARM64（骁龙设备） | [`ArchAI Studio Setup 1.3.0-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.3.0-arm64.exe)         |
 | macOS Intel（2020 年以前）| [1.1.2 的 x64 dmg](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg)（1.2.0 起仅出 Apple 芯片 dmg）           |
+
+1.3.0 底座支持应用内 OTA 热更新（线上当前热更包：`v1.3.1`），日常修复无需重新下载安装包。
 
 包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
 
@@ -37,7 +39,7 @@
 ```bash
 npm start     # http://127.0.0.1:4399（Node ≥ 22）
 npm run dev   # 改动自动重启
-npm test      # 495 项（Node 侧）+ npm run test:web 67 项
+npm test      # 559 项（Node 侧，88 个文件）+ npm run test:web 252 项（49 个文件）
 ```
 
 ---
@@ -113,7 +115,7 @@ OBJ 的约定：原点在基地西南角，`+x` 向东、`+z` 向北、`+y` 向�
 | 7   | 风格   | 六维语义打分，确认主调                                                      | 分数 + 雷达图 + 倾向结论 + 每条依据       |
 | 8   | 思维链 | 回看整条推导，补笔记，导出 Markdown                                         | 带时间戳的条目流                          |
 | 9   | 素材   | 登记要复用的模型、图纸、参考                                                | 素材清单                                  |
-| 10  | 深化   | 体块 → 深化指令：构件类型、标高、属性集齐全                                  | deepen.json + deepen.md + 回校            |
+| 10  | 深化   | GB/T 50104 2D/3D 平面建模工作台（墙/门窗/柱/梁/楼梯/楼板洞）+ 深化指令与回校 | deepen.json + deepen.md + DXF/SVG/GLB/OBJ/PNG + 回校 |
 
 任意阶段都能调出**备忘录**抽屉（⌘↵ 记一条，⇧⌘↵ 让 AI 结合备忘回答），数据按项目隔离。
 
@@ -180,9 +182,9 @@ s = x·cos(wdir) + y·sin(wdir)      ← 世界坐标，不是局部坐标
 
 ## Agent 怎么做到的
 
-`server/src/services/agent.mjs` 里 11 个工具，全是确定性的：
+`packages/core/src/agent/tools.ts` 里定义了 **30 个分级确定性工具**（`read` / `compute` / `write-data` 三档，`forbidden` 面在代码里显式排除，不提供入口）：覆盖项目与场地读取、任务书/案例/辩论/风格、多策略分区与约束检查、体块与形体/阴影/剖面、深化指令与回校、备忘录与思维链。
 
-`list_projects` · `get_project` · `plan_zoning` · `build_massing` · `inspect_exports` · `set_block_geometry` · `list_zonings` · `read_zoning` · `list_references` · `read_reference` · `note_to_chain`
+工具清单以 `packages/core/src/agent/tools.ts` 的 `AGENT_TOOLS` 为唯一真源。
 
 循环上限 6 轮：模型返回 `{"tool":"...","args":{...}}` → 服务端执行 → 结果回灌 → 再问一次。工具失败就把错误原文回给模型，不许换参数硬试。
 
@@ -248,18 +250,18 @@ AI 有四种来源：
 | 后端     | NestJS 11 + Fastify，Drizzle ORM + better-sqlite3，Zod 契约          |
 | 前端     | React 19 + Vite，TanStack Query                                      |
 | 业务算法 | 全部自己写、无外部求解器：分区 / 体块 / 剖面 / 导出 / 回校 / 容差    |
-| 桌面     | Electron 壳内置本地服务，dmg / exe（后端打成单文件 bundle 再 fork）   |
-| 桥接     | Python 3.13+ / `bridge/`，独立环境，不进主包依赖                    |
+| 桌面     | Tauri v2 桌面壳为主（内置 Node Sidecar + OTA 热更新），Electron 壳并存 |
+| 桥接     | Python 3.12+ / `bridge/`，独立环境，不进主包依赖                    |
 
-core 11,939 行、api 9,311 行、web 7,597 行、75 个 Node 测试文件、13 个 web 测试文件。
+core 14,932 行、api 17,622 行、web 52,273 行（不含测试），88 个 Node 测试文件（559 项）、49 个 web 测试文件（252 项）。
 
 ---
 
 ## 测试
 
 ```bash
-npm test          # Node 侧：495 项，76 个文件
-npm run test:web  # web 侧：67 项，20 个文件
+npm test          # Node 侧：559 项，88 个文件
+npm run test:web  # web 侧：252 项，49 个文件
 ```
 
 覆盖：HTTP 接口与安全头、**本机访问边界（DNS 重绑定 / 跨站写入）**、项目 CRUD、分区算法（铺满不重叠、入口朝街、面积预算）、体块与 OBJ 坐标、逐层高度与退台、剖面求交、构件与属性集、Level 实体、面积预算、案例抓取、PDF/docx 抽正文、图片归类、成果包 zip、**整库备份与密钥不外泄**、阶段完成口径、SSRF 拦截、启动错误提示、**旧版拒开新库**、Agent 工具表与工具调用解析、风格建议不许存模型结构化输出。

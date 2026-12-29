@@ -100,6 +100,32 @@
   --layout-single-max: 960px;
   --layout-wide-max: 1360px;
   --layout-gutter: 16px;
+
+  /* 辩论机器人 8 色徽标语义变量（跟随 [data-theme="dark"] 切换） */
+  --bot-terracotta-bg: rgb(201 93 62 / 0.15);
+  --bot-terracotta-fg: #b5482b;
+  --bot-terracotta-bd: rgb(201 93 62 / 0.35);
+  --bot-cobalt-bg: rgb(47 102 176 / 0.15);
+  --bot-cobalt-fg: #245394;
+  --bot-cobalt-bd: rgb(47 102 176 / 0.35);
+  --bot-forest-bg: rgb(44 122 87 / 0.15);
+  --bot-forest-fg: #226245;
+  --bot-forest-bd: rgb(44 122 87 / 0.35);
+  --bot-amber-bg: rgb(184 123 26 / 0.15);
+  --bot-amber-fg: #94600e;
+  --bot-amber-bd: rgb(184 123 26 / 0.35);
+  --bot-plum-bg: rgb(125 75 163 / 0.15);
+  --bot-plum-fg: #66398a;
+  --bot-plum-bd: rgb(125 75 163 / 0.35);
+  --bot-teal-bg: rgb(31 127 135 / 0.15);
+  --bot-teal-fg: #17646b;
+  --bot-teal-bd: rgb(31 127 135 / 0.35);
+  --bot-coral-bg: rgb(212 107 44 / 0.15);
+  --bot-coral-fg: #b0521b;
+  --bot-coral-bd: rgb(212 107 44 / 0.35);
+  --bot-slate-bg: rgb(87 99 117 / 0.15);
+  --bot-slate-fg: #424d5e;
+  --bot-slate-bd: rgb(87 99 117 / 0.35);
 }
 
 @layer base {
@@ -247,4 +273,30 @@ html[data-theme='dark'] {
   --mass-edge: #5ce1ff;
   --mass-setback: #ffd76a;
   --mass-select: #39f0ff;
+
+  /* 辩论机器人 8 色徽标（暗色 HUD 高对比度版） */
+  --bot-terracotta-bg: rgb(224 116 85 / 0.2);
+  --bot-terracotta-fg: #f2987e;
+  --bot-terracotta-bd: rgb(224 116 85 / 0.4);
+  --bot-cobalt-bg: rgb(78 139 224 / 0.2);
+  --bot-cobalt-fg: #8eb9f5;
+  --bot-cobalt-bd: rgb(78 139 224 / 0.4);
+  --bot-forest-bg: rgb(67 166 121 / 0.2);
+  --bot-forest-fg: #7bd6ac;
+  --bot-forest-bd: rgb(67 166 121 / 0.4);
+  --bot-amber-bg: rgb(223 158 52 / 0.2);
+  --bot-amber-fg: #f5c46b;
+  --bot-amber-bd: rgb(223 158 52 / 0.4);
+  --bot-plum-bg: rgb(166 115 207 / 0.2);
+  --bot-plum-fg: #cfa8f0;
+  --bot-plum-bd: rgb(166 115 207 / 0.4);
+  --bot-teal-bg: rgb(53 169 179 / 0.2);
+  --bot-teal-fg: #78dce5;
+  --bot-teal-bd: rgb(53 169 179 / 0.4);
+  --bot-coral-bg: rgb(235 136 73 / 0.2);
+  --bot-coral-fg: #f7b181;
+  --bot-coral-bd: rgb(235 136 73 / 0.4);
+  --bot-slate-bg: rgb(130 145 168 / 0.2);
+  --bot-slate-fg: #b5c3d9;
+  --bot-slate-bd: rgb(130 145 168 / 0.4);
 }

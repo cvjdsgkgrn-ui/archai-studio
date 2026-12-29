@@ -1,5 +1,7 @@
 # 回校端到端链路（E2E）
 
+> **现状更新（2026-12-29）**：项目级回校 UI 已在 Stage 10「深化」落地（`packages/web/src/views/stages/deepen/DeepenChecklistPane.tsx`、`DeepenHistoryPane.tsx`），走 `/api/v1/projects/:id/deepen/{checklist,check,check-history}` 并将记录存入 `backcheck_runs`；本文件记录的通用无状态 `POST /api/v1/backcheck` 仍保留为独立 API 契约。`scripts/smoke-backcheck.mjs` 已补齐 `/api/v1` 前缀。
+
 把「人在表单里填判据」到「界面上看到逐行结论」串成一条时间线。字段契约不在本文重写，见 `docs/backcheck-api.md`。
 
 **现状一句话**：中间四步（HTTP 入站 → controller 校验 → `backcheckRows` 计算 → 响应）已实现并有测试；**首尾两步（前端表单、表格渲染）在 `packages/web` 里都还没有实现**，下文标「待做」。

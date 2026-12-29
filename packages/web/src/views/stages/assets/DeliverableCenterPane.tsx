@@ -141,9 +141,9 @@ export function DeliverableCenterPane({
           {audit.checks.map((c) => {
             const badgeStyle =
               c.status === 'ready'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                ? 'border-success/35 bg-success-soft text-success'
                 : c.status === 'partial'
-                  ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                  ? 'border-warning/35 bg-warning-soft text-warning'
                   : 'border-line bg-surface-2 text-faint';
             const badgeLabel =
               c.status === 'ready' ? '已就绪' : c.status === 'partial' ? '部分完成' : '待补充';

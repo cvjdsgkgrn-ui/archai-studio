@@ -80,7 +80,7 @@ export function MassingSiteEnvBar({
           onClick={onToggleEnabled}
           className={`rounded-md border px-2 py-0.5 font-medium transition-colors ${
             siteEnv.enabled
-              ? 'border-emerald-600/40 bg-emerald-600/12 text-emerald-700 dark:text-emerald-300'
+              ? 'border-success/40 bg-success-soft text-success'
               : 'border-line bg-surface text-muted hover:text-ink'
           }`}
         >
@@ -163,7 +163,7 @@ export function MassingSiteEnvBar({
           }
           className={`rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors ${
             imageGenReady
-              ? 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 hover:bg-emerald-600/15 dark:text-emerald-300'
+              ? 'border-success/35 bg-success-soft text-success hover:opacity-90'
               : 'border-warning/40 bg-warning-soft text-warning hover:opacity-90'
           }`}
         >

@@ -161,9 +161,9 @@ export function ChainStage({ projectId }: { projectId: number }) {
               title={c.summary}
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                 c.status === 'ready'
-                  ? 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300'
+                  ? 'border-success/35 bg-success-soft text-success'
                   : c.status === 'partial'
-                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    ? 'border-warning/35 bg-warning-soft text-warning'
                     : 'border-line bg-surface-2/60 text-faint'
               }`}
             >

@@ -4,7 +4,7 @@
 //
 // 用法: node scripts/smoke-backcheck.mjs
 
-const url = 'http://127.0.0.1:4399/backcheck';
+const url = 'http://127.0.0.1:4399/api/v1/backcheck';
 
 // tests/fixtures 里没有 backcheck 的现成报文（deepen/parity 都属于别的接口），
 // 按 docs/backcheck-api.md 内联一份最小 criteria：一条 pct、一条 abs，覆盖两把尺子。
