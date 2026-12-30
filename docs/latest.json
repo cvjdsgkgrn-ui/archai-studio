@@ -26,13 +26,13 @@
     "arch": "arm64"
   },
   "hotUpdate": {
-    "version": "1.3.3",
+    "version": "1.3.4",
     "minShellVersion": "1.3.0",
-    "name": "hot-update-1.3.3.zip.gz",
-    "size": 4693334,
-    "sha256": "520f0b7034b7107a2e43188775a64596d5ad09652a640fe2cec7fcb6384b9e09",
-    "url": "https://archaistudio.cn/downloads/hot-update-1.3.3.zip.gz",
-    "notes": "聚落/院落不规则分区、精细2D立面与3D外观实时预览、3D剖切半透明上层、柱间点放墙体与跨中避柱放窗、楼梯手柄调尺寸与可拖拽联动轴网",
-    "publishedAt": "2026-12-30T04:31:36.499Z"
+    "name": "hot-update-1.3.4.zip.gz",
+    "size": 4712392,
+    "sha256": "79b073f59877ba0c32776bdc1a16d31322db9135b672ed4fdfa9c25039c02656",
+    "url": "https://archaistudio.cn/downloads/hot-update-1.3.4.zip.gz",
+    "notes": "修复柱间点墙与自动补柱、新增绿色呼吸/流线异形/错层体块、升级旋转与弧形景观梯、新增玻璃木墙并提升幕墙质感",
+    "publishedAt": "2026-12-30T05:00:13.246Z"
   }
 }
