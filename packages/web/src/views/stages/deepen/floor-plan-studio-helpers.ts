@@ -1,5 +1,7 @@
 // FloorPlanStudio 共享类型与纯坐标辅助函数
 import type {
+  AxisLine,
+  FloorPlanModel,
   PlanBeam,
   PlanColumn,
   PlanOpening,
@@ -8,6 +10,7 @@ import type {
   PlanSnapKind,
   PlanStair,
   PlanWall,
+  StairResizeHandle,
 } from '../../../lib/floor-plan-model.js';
 
 export type ToolMode =
@@ -36,12 +39,16 @@ export interface PlanDragState {
     | 'opening'
     | 'column'
     | 'stair'
+    | 'stair-resize'
     | 'slab-void'
-    | 'room';
+    | 'room'
+    | 'axis';
   id: string;
   startX: number;
   startY: number;
-  orig: PlanWall | PlanOpening | PlanColumn | PlanStair | PlanBeam | PlanSlabVoid | PlanRoom;
+  orig: PlanWall | PlanOpening | PlanColumn | PlanStair | PlanBeam | PlanSlabVoid | PlanRoom | AxisLine;
+  origModel?: FloorPlanModel;
+  resizeHandle?: StairResizeHandle;
   snapshotPushed: boolean;
 }
 

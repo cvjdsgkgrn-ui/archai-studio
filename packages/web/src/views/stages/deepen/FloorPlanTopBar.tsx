@@ -225,7 +225,7 @@ export function FloorPlanTopBar({
                   className="flex w-full items-center justify-between rounded-lg bg-accent-soft/60 px-2.5 py-2 text-left text-[12px] font-semibold text-ink hover:bg-accent-soft"
                 >
                   <span>一键全楼建模</span>
-                  <span className="text-[10px] text-muted">全楼</span>
+                  <span className="text-[10px] text-muted">柱间墙+跨中窗</span>
                 </button>
                 <button
                   type="button"
@@ -237,7 +237,7 @@ export function FloorPlanTopBar({
                   className="mt-0.5 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
                 >
                   <span>生成体块外墙</span>
-                  <span className="text-[10px] text-faint">{currentLevel.label}</span>
+                  <span className="text-[10px] text-faint">柱间分跨 · {currentLevel.label}</span>
                 </button>
                 <button
                   type="button"

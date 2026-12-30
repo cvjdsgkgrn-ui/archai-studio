@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
   MIN_M,
+  addCorridorSpacing,
   clamp,
   distributeRects,
   nearestEdge,
+  polygonAreaPct,
   rectToZone,
   rectsIntersect,
   snapEdge,
   snapSpan,
   unionRect,
+  updateZonePolygon,
   zoneArea,
   zoneRect,
+  zoneShapePreset,
+  zonesOverlap,
 } from './zone-geometry.js';
 
 describe('zone geometry', () => {
@@ -96,5 +101,51 @@ describe('zone geometry', () => {
     expect(v.a!.y).toBe(0);
     expect(v.b!.y).toBe(5);
     expect(v.c!.y).toBe(12);
+  });
+
+  it('polygonAreaPct / updateZonePolygon / zoneShapePreset 正确处理非矩形轮廓与真实面积', () => {
+    const base: { x: number; y: number; w: number; h: number; area: number; polygon?: { x: number; y: number }[] } = {
+      x: 10,
+      y: 10,
+      w: 40,
+      h: 40,
+      area: 160,
+    };
+    const lZone = zoneShapePreset(base, 'l-shape', 1000);
+    expect(lZone.polygon).toHaveLength(6);
+    expect(lZone.area).toBeLessThan(160);
+    expect(polygonAreaPct(lZone.polygon!)).toBeCloseTo(1600 * (1 - 0.42 * 0.42), 0);
+
+    const moved = updateZonePolygon(
+      lZone,
+      [
+        { x: 0, y: 0 },
+        { x: 20, y: 0 },
+        { x: 20, y: 20 },
+      ],
+      1000,
+    );
+    expect(moved.area).toBe(20);
+    expect(moved.x).toBe(0);
+    expect(moved.w).toBe(20);
+
+    const backRect = zoneShapePreset(lZone, 'rect', 1000);
+    expect(backRect.polygon).toBeUndefined();
+    expect(backRect.area).toBe(160);
+  });
+
+  it('zonesOverlap 对嵌入 L 形缺口内的庭院不误报重叠，对真实相交则报错', () => {
+    const lZone = zoneShapePreset({ x: 10, y: 10, w: 40, h: 40, area: 0 }, 'l-shape', 1000);
+    const courtyard = { x: 35, y: 35, w: 14, h: 14, area: 19.6 };
+    const realHit = { x: 15, y: 15, w: 10, h: 10, area: 10 };
+    expect(zonesOverlap(lZone, courtyard)).toBe(false);
+    expect(zonesOverlap(lZone, realHit)).toBe(true);
+  });
+
+  it('addCorridorSpacing 在相邻分区之间收缩留出路网间距', () => {
+    const z1 = { x: 0, y: 0, w: 50, h: 50, area: 250 };
+    const z2 = { x: 50, y: 0, w: 50, h: 50, area: 250 };
+    const spaced = addCorridorSpacing([z1, z2], 4, 40, 40, 1600);
+    expect(spaced[0]!.x + spaced[0]!.w).toBeLessThan(spaced[1]!.x);
   });
 });

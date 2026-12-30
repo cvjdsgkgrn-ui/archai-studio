@@ -9,6 +9,7 @@ interface ZoneToolbarProps {
   snap: boolean;
   hasSiteBoundary: boolean;
   clipNote: string | null;
+  drawMode?: 'select' | 'draw-poly';
   integrated?: boolean;
   onSave: () => void;
   onReset: () => void;
@@ -16,6 +17,8 @@ interface ZoneToolbarProps {
   onRedo: () => void;
   onSnapChange: (snap: boolean) => void;
   onClipToSite: () => void;
+  onToggleDrawPoly?: () => void;
+  onAddSpacing?: () => void;
   onAddZone: () => void;
 }
 
@@ -28,6 +31,7 @@ export function ZoneToolbar({
   snap,
   hasSiteBoundary,
   clipNote,
+  drawMode = 'select',
   integrated = false,
   onSave,
   onReset,
@@ -35,6 +39,8 @@ export function ZoneToolbar({
   onRedo,
   onSnapChange,
   onClipToSite,
+  onToggleDrawPoly,
+  onAddSpacing,
   onAddZone,
 }: ZoneToolbarProps) {
   return (
@@ -76,10 +82,35 @@ export function ZoneToolbar({
             贴合红线裁剪
           </Button>
         ) : null}
+        {onAddSpacing ? (
+          <Button size="sm" onClick={onAddSpacing} title="为各分区四周留出 3m 路网/步行廊道间距">
+            留出路网间距
+          </Button>
+        ) : null}
+        {onToggleDrawPoly ? (
+          <Button
+            size="sm"
+            variant={drawMode === 'draw-poly' ? 'primary' : undefined}
+            onClick={onToggleDrawPoly}
+          >
+            {drawMode === 'draw-poly' ? '结束绘制（点起点闭合）' : '绘制多边形'}
+          </Button>
+        ) : null}
         <Button size="sm" onClick={onAddZone}>
           新增一块
         </Button>
       </div>
+      {drawMode === 'draw-poly' ? (
+        <p
+          className={
+            integrated
+              ? 'shrink-0 border-b border-line bg-accent-soft/45 px-3 py-1.5 text-[11px] text-ink'
+              : 'rounded-lg border border-accent/30 bg-accent-soft/45 px-3 py-1.5 text-[11px] text-ink'
+          }
+        >
+          多边形绘制中：点击画布添加顶点，点回起点 / 双击 / Enter 闭合生成分区，Backspace 撤回上一点，Esc 取消。
+        </p>
+      ) : null}
       {clipNote ? (
         <p
           className={

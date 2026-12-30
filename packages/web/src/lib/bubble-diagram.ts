@@ -364,11 +364,92 @@ function partitionBsp(items: readonly WeightedBubble[], box: Box, gap: number): 
   ];
 }
 
+/** 自由留白落位求解：按实际占地面积比例定尺寸，保留泡泡空间方位与街巷/院落留白，迭代推开消除重叠。 */
+function placeBubblesOrganic(
+  weighted: readonly WeightedBubble[],
+  siteArea: number,
+  minGap = 4.5,
+): Array<{ item: WeightedBubble; box: Box }> {
+  const safeSite = Math.max(100, siteArea);
+  const rawTotalPct = weighted.reduce((s, w) => s + (w.footprintWeight / safeSite) * 10000, 0) || 1;
+  // 控制总覆盖率在 36%~56%，给场地留出真实街道、庭院与退界空间
+  const scale = rawTotalPct > 56 ? 56 / rawTotalPct : rawTotalPct < 24 ? 32 / rawTotalPct : 1;
+
+  const placed = weighted.map((item) => {
+    const targetPct = clamp(((item.footprintWeight / safeSite) * 10000) * scale, 120, 1400);
+    const aspect = item.node.kind === 'circulation' ? 1.5 : item.node.kind === 'plaza' ? 1.35 : 1.25;
+    const w = clamp(Math.sqrt(targetPct * aspect), 11, 42);
+    const h = clamp(targetPct / w, 9, 34);
+    const cx = clamp(item.node.x, 7 + w / 2, 93 - w / 2);
+    const cy = clamp(item.node.y, 7 + h / 2, 93 - h / 2);
+    return { item, cx, cy, w, h };
+  });
+
+  for (let iter = 0; iter < 80; iter += 1) {
+    let moved = false;
+    for (let i = 0; i < placed.length; i += 1) {
+      const a = placed[i]!;
+      for (let j = i + 1; j < placed.length; j += 1) {
+        const b = placed[j]!;
+        const dx = b.cx - a.cx;
+        const dy = b.cy - a.cy;
+        const reqX = (a.w + b.w) / 2 + minGap;
+        const reqY = (a.h + b.h) / 2 + minGap;
+        const penX = reqX - Math.abs(dx);
+        const penY = reqY - Math.abs(dy);
+        if (penX > 0 && penY > 0) {
+          moved = true;
+          if (penX <= penY) {
+            const sign = dx >= 0 ? 1 : -1;
+            const shift = penX / 2 + 0.1;
+            a.cx -= sign * shift;
+            b.cx += sign * shift;
+          } else {
+            const sign = dy >= 0 ? 1 : -1;
+            const shift = penY / 2 + 0.1;
+            a.cy -= sign * shift;
+            b.cy += sign * shift;
+          }
+        }
+      }
+    }
+    for (const p of placed) {
+      p.cx = clamp(p.cx, 6 + p.w / 2, 94 - p.w / 2);
+      p.cy = clamp(p.cy, 6 + p.h / 2, 94 - p.h / 2);
+    }
+    if (!moved) break;
+  }
+
+  // 若极端拥挤下仍有微小重叠，则自动平滑退回保序 BSP 保证零重叠契约
+  for (let i = 0; i < placed.length; i += 1) {
+    for (let j = i + 1; j < placed.length; j += 1) {
+      const a = placed[i]!;
+      const b = placed[j]!;
+      const ox = Math.min(a.cx + a.w / 2, b.cx + b.w / 2) - Math.max(a.cx - a.w / 2, b.cx - b.w / 2);
+      const oy = Math.min(a.cy + a.h / 2, b.cy + b.h / 2) - Math.max(a.cy - a.h / 2, b.cy - b.h / 2);
+      if (ox > 0.05 && oy > 0.05) {
+        return partitionBsp(weighted, { x: 6, y: 6, w: 88, h: 88 }, 2.6);
+      }
+    }
+  }
+
+  return placed.map((p) => ({
+    item: p.item,
+    box: {
+      x: round2(p.cx - p.w / 2),
+      y: round2(p.cy - p.h / 2),
+      w: round2(p.w),
+      h: round2(p.h),
+    },
+  }));
+}
+
 /** 将理顺后的功能泡泡图求解为零重叠平面分区与任务书绑定映射。 */
 export function solveBubblesToZones(
   nodes: readonly BubbleNode[],
   edges: readonly BubbleEdge[],
   siteArea: number,
+  options?: { mode?: 'organic' | 'packed' },
 ): {
   zones: Zone[];
   programBindings: Record<string, string[]>;
@@ -393,7 +474,11 @@ export function solveBubblesToZones(
     };
   });
 
-  const cells = partitionBsp(weighted, { x: 5, y: 5, w: 90, h: 90 }, 1.2);
+  const mode = options?.mode ?? 'organic';
+  const cells =
+    mode === 'packed'
+      ? partitionBsp(weighted, { x: 6, y: 6, w: 88, h: 88 }, 2.4)
+      : placeBubblesOrganic(weighted, siteArea, 4.5);
   const programBindings: Record<string, string[]> = {};
 
   const zones: Zone[] = cells.map(({ item, box }, idx) => {
@@ -429,7 +514,7 @@ export function solveBubblesToZones(
     avoidCount ? `${avoidCount} 条静噪隔离` : '',
   ].filter(Boolean);
 
-  const analysis = `功能泡泡图规划（共 ${zones.length} 个功能区${relParts.length ? `，依据 ${relParts.join('、')}` : ''}）：按泡泡拓扑方位与面积权重零重叠划分为平面分区，可直接进入编辑或生成体块。`;
+  const analysis = `功能泡泡图规划（${mode === 'organic' ? '自由留白落位' : '铺满划分'} · 共 ${zones.length} 个功能区${relParts.length ? `，依据 ${relParts.join('、')}` : ''}）：按泡泡拓扑方位与面积权重零重叠划分为平面分区，可直接进入编辑或生成体块。`;
 
   return { zones, programBindings, analysis };
 }

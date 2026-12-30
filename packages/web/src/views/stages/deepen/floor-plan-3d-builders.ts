@@ -721,7 +721,7 @@ export function buildStairGroup(
     const fh = lv.floorHeight;
 
     if (stair.kind === 'spiral') {
-      const radius = Math.max(1.1, Math.min(stair.width, stair.depth) / 2 - 0.1);
+      const radius = Math.max(0.65, Math.min(stair.width, stair.depth) / 2 - 0.08);
       const nSteps = Math.max(14, Math.min(24, Math.round(fh / 0.18)));
       const stepRise = fh / nSteps;
 
@@ -770,10 +770,10 @@ export function buildStairGroup(
       continue;
     }
 
-    const landD = Math.min(1.25, stair.depth * 0.2);
-    const runLen = Math.max(1.8, stair.depth - landD * 2);
-    const wellGap = Math.max(0.16, stair.width * 0.08);
-    const flightW = Math.max(0.85, (stair.width - wellGap) / 2);
+    const landD = Math.min(1.25, Math.max(0.4, stair.depth * 0.2));
+    const runLen = Math.max(0.7, stair.depth - landD * 2);
+    const wellGap = Math.min(stair.width * 0.15, Math.max(0.1, stair.width * 0.08));
+    const flightW = Math.max(0.45, (stair.width - wellGap) / 2);
     const zStart = -stair.depth / 2 + landD;
     const zEnd = stair.depth / 2 - landD;
 

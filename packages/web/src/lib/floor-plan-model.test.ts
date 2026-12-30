@@ -1,19 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import {
   GB_DEFAULT_CUT_OFFSET_M,
+  addParallelAxisToModel,
   buildInitialFloorPlanModel,
   clampOpeningToWall,
+  computeColumnBays,
   computeCutElevation,
+  computeWallClearSpans,
+  centerOpeningInClearSpan,
   deriveFloorLevels,
+  evaluateOpeningBayTarget,
   evaluateOpeningCutStatus,
   evaluateStairFloorMode,
   evaluateWallCutStatus,
   formatHorizontalAxisLabel,
   formatVerticalAxisLabel,
   generateAxesAndColumns,
+  generateExteriorWallsFromMassing,
+  generateFullBuildingShell,
+  moveAxisInModel,
   projectPointOntoWall,
+  relabelAxesByCoord,
+  resizeStairFromHandle,
   sanitizeWallHoles,
   splitWallByCutOpenings,
+  wallLengthM,
   type PlanOpening,
   type PlanStair,
   type PlanWall,
@@ -464,5 +475,292 @@ describe('floor-plan-model', () => {
     expect(stats.wallCount).toBeGreaterThanOrEqual(4);
     expect(stats.wwrPct).toBeGreaterThan(0);
     expect(stats.roomTotalAreaSqm).toBe(40);
+  });
+
+  it('柱间净跨识别与放墙：扣减柱截面、不跳柱、不横穿中庭街道留白、识别已有墙体', () => {
+    const { columns } = generateAxesAndColumns(sampleMassing, 8, 8, 3);
+    const bays = computeColumnBays(columns, [], 1, sampleMassing, 240);
+    // 4×3 柱网：3×3 水平跨 + 4×2 竖直跨 = 17 跨
+    expect(bays).toHaveLength(17);
+
+    const firstBay = bays.find(
+      (b) =>
+        b.colA.x === 0 && b.colA.y === 0 && b.colB.x === 8 && b.colB.y === 0,
+    );
+    expect(firstBay).toBeDefined();
+    expect(firstBay!.x1).toBeCloseTo(0.3, 2);
+    expect(firstBay!.x2).toBeCloseTo(7.7, 2);
+    expect(firstBay!.clearSpanM).toBeCloseTo(7.4, 2);
+    expect(firstBay!.existingWallId).toBeNull();
+    expect(firstBay!.isExterior).toBe(true);
+
+    // 放入该跨净跨墙后应识别 existingWallId
+    const bayWall: PlanWall = {
+      id: 'w_bay_1',
+      floor: 1,
+      x1: firstBay!.x1,
+      y1: firstBay!.y1,
+      x2: firstBay!.x2,
+      y2: firstBay!.y2,
+      thicknessMm: 240,
+      height: 4.5,
+      kind: 'bearing',
+    };
+    const baysWithWall = computeColumnBays(columns, [bayWall], 1, sampleMassing, 240);
+    const updatedFirst = baysWithWall.find((b) => b.id === firstBay!.id);
+    expect(updatedFirst?.existingWallId).toBe('w_bay_1');
+
+    // 两个分离体块中间留有街道（gap 8m）时不应生成横穿街道的无效跨
+    const splitMassing: Massing = {
+      ...sampleMassing,
+      blocks: [
+        { ...sampleMassing.blocks[0]!, id: 'bL', label: '西楼', ox: 0, oy: 0, mW: 8, mD: 8, layers: 2 },
+        { ...sampleMassing.blocks[0]!, id: 'bR', label: '东楼', ox: 16, oy: 0, mW: 8, mD: 8, layers: 2 },
+      ],
+    };
+    const splitCols = [
+      { id: 'c1', x: 0, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 2 },
+      { id: 'c2', x: 8, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 2 },
+      { id: 'c3', x: 16, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 2 },
+      { id: 'c4', x: 24, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 2 },
+    ];
+    const splitBays = computeColumnBays(splitCols, [], 1, splitMassing, 240);
+    expect(splitBays).toHaveLength(2);
+    expect(splitBays.some((b) => Math.min(b.colA.x, b.colB.x) === 8 && Math.max(b.colA.x, b.colB.x) === 16)).toBe(false);
+  });
+
+  it('跨中放窗与避柱约束：净跨居中、多跨连墙不碰中柱、窄跨禁放、同型再点移除、异型替换', () => {
+    const cols = [
+      { id: 'c0', x: 0, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 2 },
+      { id: 'c8', x: 8, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 2 },
+      { id: 'c16', x: 16, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 2 },
+    ];
+
+    // 1) 单跨净跨墙 [0.3, 7.7]（长 7.40m），窗口应精确居中于 offset=3.70（世界 x=4.00）
+    const singleWall: PlanWall = {
+      id: 'w_single',
+      floor: 1,
+      x1: 0.3,
+      y1: 0,
+      x2: 7.7,
+      y2: 0,
+      thicknessMm: 240,
+      height: 4.2,
+      kind: 'bearing',
+    };
+    const singlePreview = evaluateOpeningBayTarget(singleWall, cols, [], 1.2, 'window', 'op_s1');
+    expect(singlePreview?.status).toBe('add');
+    expect(singlePreview?.candidateOpening?.offsetM).toBeCloseTo(3.7, 2);
+    expect(singlePreview?.worldX).toBeCloseTo(4.0, 2);
+
+    // 2) 同跨再次点击相同窗型 → remove；点击不同类型 → replace 且仍在跨中
+    const placed = singlePreview!.candidateOpening!;
+    expect(evaluateOpeningBayTarget(singleWall, cols, [placed], 2.0, 'window')?.status).toBe('remove');
+    const replaced = evaluateOpeningBayTarget(singleWall, cols, [placed], 2.0, 'french-window');
+    expect(replaced?.status).toBe('replace');
+    expect(replaced?.candidateOpening?.offsetM).toBeCloseTo(3.7, 2);
+
+    // 3) 历史遗留 16m 长墙横穿 x=8 中柱：点左侧任意位置都落在 x=4.0，点右侧任意位置都落在 x=12.0，绝不碰 x=8 柱
+    const longWall: PlanWall = {
+      id: 'w_long',
+      floor: 1,
+      x1: 0,
+      y1: 0,
+      x2: 16,
+      y2: 0,
+      thicknessMm: 240,
+      height: 4.2,
+      kind: 'bearing',
+    };
+    const spans = computeWallClearSpans(longWall, cols, 0.15);
+    expect(spans).toHaveLength(2);
+    expect(spans[0]![1]).toBeLessThanOrEqual(7.55); // 8 - 0.3 - 0.15
+    expect(spans[1]![0]).toBeGreaterThanOrEqual(8.45); // 8 + 0.3 + 0.15
+
+    const leftHit = evaluateOpeningBayTarget(longWall, cols, [], 6.8, 'window');
+    expect(leftHit?.worldX).toBeCloseTo(4.0, 1);
+    const rightHit = evaluateOpeningBayTarget(longWall, cols, [], 10.5, 'window');
+    expect(rightHit?.worldX).toBeCloseTo(12.0, 1);
+
+    // clampOpeningToWall 强行把窗拖到 x=8 中柱位置时，必须被挤回柱间净跨内
+    const forced: PlanOpening = {
+      id: 'op_forced',
+      wallId: 'w_long',
+      kind: 'window',
+      offsetM: 8.0,
+      widthM: 1.8,
+      heightM: 1.5,
+      sillHeightM: 0.9,
+      swingDir: 1,
+    };
+    const clamped = clampOpeningToWall(forced, longWall, cols);
+    const opStart = clamped.offsetM - clamped.widthM / 2;
+    const opEnd = clamped.offsetM + clamped.widthM / 2;
+    const hitsMiddleCol = opStart < 8.45 - 1e-6 && opEnd > 7.55 + 1e-6;
+    expect(hitsMiddleCol).toBe(false);
+
+    const recentered = centerOpeningInClearSpan(clamped, longWall, cols);
+    expect(recentered.offsetM === 4.0 || recentered.offsetM === 12.0).toBe(true);
+
+    // 4) 窄跨（柱距 1.0m、柱宽 600mm → 墙净长 0.4m）禁放避柱
+    const narrowCols = [
+      { id: 'nc1', x: 0, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 1 },
+      { id: 'nc2', x: 1.0, y: 0, shape: 'square' as const, widthMm: 600, depthMm: 600, rotDeg: 0, startFloor: 1, endFloor: 1 },
+    ];
+    const narrowWall: PlanWall = {
+      id: 'w_narrow',
+      floor: 1,
+      x1: 0,
+      y1: 0,
+      x2: 1.0,
+      y2: 0,
+      thicknessMm: 240,
+      height: 4.2,
+      kind: 'bearing',
+    };
+    const narrowPreview = evaluateOpeningBayTarget(narrowWall, narrowCols, [], 0.5, 'window');
+    expect(narrowPreview?.status).toBe('too-narrow');
+  });
+
+  it('generateExteriorWallsFromMassing(含柱网) 与 generateFullBuildingShell 严格按柱分跨且零门窗碰柱', () => {
+    const { columns } = generateAxesAndColumns(sampleMassing, 8, 8, 3);
+    const bayWalls = generateExteriorWallsFromMassing(sampleMassing, 1, 4.5, 0, columns);
+    // 24×16m 周长 3+2+3+2 = 10 个柱间净跨外墙
+    expect(bayWalls).toHaveLength(10);
+    for (const w of bayWalls) {
+      expect(wallLengthM(w)).toBeCloseTo(7.4, 2);
+    }
+
+    const levels = deriveFloorLevels(sampleMassing);
+    const shell = generateFullBuildingShell(sampleMassing, levels, columns);
+    // 3 层 × 10 跨 = 30 段外墙
+    expect(shell.walls).toHaveLength(30);
+    // 每段外墙最多 1 个洞口，且每个洞口都精确位于净跨中心、与任何同层柱子零重叠
+    for (const op of shell.openings) {
+      const host = shell.walls.find((w) => w.id === op.wallId)!;
+      expect(host).toBeDefined();
+      const wLen = wallLengthM(host);
+      expect(op.offsetM).toBeCloseTo(wLen / 2, 1);
+
+      const ux = (host.x2 - host.x1) / wLen;
+      const uy = (host.y2 - host.y1) / wLen;
+      const opCenterX = host.x1 + ux * op.offsetM;
+      const opCenterY = host.y1 + uy * op.offsetM;
+      for (const col of columns) {
+        if (host.floor < col.startFloor || host.floor > col.endFloor) continue;
+        const dx = Math.abs(opCenterX - col.x);
+        const dy = Math.abs(opCenterY - col.y);
+        const colHalf = Math.max(col.widthMm, col.depthMm) / 2000;
+        const along = Math.abs((opCenterX - col.x) * ux + (opCenterY - col.y) * uy);
+        const perp = Math.abs((opCenterX - col.x) * -uy + (opCenterY - col.y) * ux);
+        if (perp <= colHalf + host.thicknessMm / 2000 + 0.05) {
+          expect(along).toBeGreaterThanOrEqual(colHalf + op.widthM / 2 + 0.14);
+        }
+        expect(dx + dy).toBeGreaterThan(colHalf);
+      }
+    }
+  });
+
+  it('resizeStairFromHandle：锚定对边/对角、支持旋转角、边界钳制与旋梯同步直径', () => {
+    const base: PlanStair = {
+      id: 'st_1',
+      label: '1# 楼梯间',
+      x: 10,
+      y: 10,
+      width: 4,
+      depth: 6,
+      rotDeg: 0,
+      kind: 'double-flight',
+      startFloor: 1,
+      endFloor: 3,
+    };
+    // 拖东边 +2m：左边缘固定在 x=8，新中心 x=11，宽 6m，深不变
+    const pulledE = resizeStairFromHandle(base, 'e', 14, 10, 0.5);
+    expect(pulledE.width).toBeCloseTo(6, 2);
+    expect(pulledE.depth).toBeCloseTo(6, 2);
+    expect(pulledE.x).toBeCloseTo(11, 2);
+
+    // 拖西北角缩小到超小：钳制在最小 [1.2, 1.5]，右下角 (12, 13) 锚定不变
+    const tinyNW = resizeStairFromHandle(base, 'nw', 20, 20, 0);
+    expect(tinyNW.width).toBeCloseTo(1.2, 2);
+    expect(tinyNW.depth).toBeCloseTo(1.5, 2);
+    expect(tinyNW.x + tinyNW.width / 2).toBeCloseTo(12, 2);
+    expect(tinyNW.y + tinyNW.depth / 2).toBeCloseTo(13, 2);
+
+    // 旋转 90° 后拖南边（局部 +Y 对应世界 -X）
+    const rot90: PlanStair = { ...base, rotDeg: 90 };
+    const pulledRotS = resizeStairFromHandle(rot90, 's', 5, 10, 0.5);
+    expect(pulledRotS.depth).toBeCloseTo(8, 2);
+    expect(pulledRotS.width).toBeCloseTo(4, 2);
+
+    // 旋梯拖拽保持圆形直径同步
+    const spiral: PlanStair = { ...base, kind: 'spiral', width: 3.2, depth: 3.2 };
+    const pulledSpiral = resizeStairFromHandle(spiral, 'e', 12.5, 10, 0.25);
+    expect(pulledSpiral.width).toBeCloseTo(5.0, 2);
+    expect(pulledSpiral.depth).toBeCloseTo(5.0, 2);
+  });
+
+  it('moveAxisInModel：联动柱网/墙端点/梁端点/跨中窗避柱、不联动模式与拖拽快照防误吞', () => {
+    const { axes, columns } = generateAxesAndColumns(sampleMassing, 8, 8, 3);
+    const axis2 = axes.find((a) => a.orientation === 'vertical' && a.coord === 8)!;
+    expect(axis2).toBeDefined();
+
+    const baseModel = {
+      version: 1 as const,
+      cutOffsetM: 1.2,
+      gridX: 8,
+      gridY: 8,
+      axes,
+      columns,
+      walls: [
+        // 轴①-② 净跨墙 [0.3, 7.7]
+        { id: 'w_left', floor: 1, x1: 0.3, y1: 0, x2: 7.7, y2: 0, thicknessMm: 240, height: 4.5, kind: 'bearing' as const },
+        // 轴②-③ 净跨墙 [8.3, 15.7]
+        { id: 'w_right', floor: 1, x1: 8.3, y1: 0, x2: 15.7, y2: 0, thicknessMm: 240, height: 4.5, kind: 'bearing' as const },
+        // 沿轴② 纵向墙 x=8
+        { id: 'w_vert', floor: 1, x1: 8, y1: 0.3, x2: 8, y2: 7.7, thicknessMm: 240, height: 4.5, kind: 'bearing' as const },
+      ],
+      openings: [
+        // w_left 跨中常规窗 (offset=3.7 -> world x=4.0)
+        { id: 'op_l', wallId: 'w_left', kind: 'window' as const, offsetM: 3.7, widthM: 1.8, heightM: 1.5, sillHeightM: 0.9, swingDir: 1 as const },
+      ],
+      beams: [
+        { id: 'bm_l', floor: 1, x1: 0, y1: 0, x2: 8, y2: 0, widthMm: 300, depthMm: 650, kind: 'primary' as const },
+      ],
+      stairs: [],
+    };
+
+    // 1) 联动模式：轴② 从 x=8 移至 x=9.5 (+1.5m)
+    const moved = moveAxisInModel(baseModel, axis2.id, 9.5, true);
+    expect(moved.axes.find((a) => a.id === axis2.id)?.coord).toBe(9.5);
+    expect(moved.columns.filter((c) => Math.abs(c.x - 9.5) < 0.01)).toHaveLength(3);
+    expect(moved.walls.find((w) => w.id === 'w_left')?.x2).toBeCloseTo(9.2, 2);
+    expect(moved.walls.find((w) => w.id === 'w_right')?.x1).toBeCloseTo(9.8, 2);
+    expect(moved.walls.find((w) => w.id === 'w_vert')?.x1).toBeCloseTo(9.5, 2);
+    expect(moved.beams![0]?.x2).toBeCloseTo(9.5, 2);
+    // 左墙拉伸为 8.9m，原来居中的窗自动跟随保持新跨中 (4.45m)
+    expect(moved.openings![0]?.offsetM).toBeCloseTo(4.45, 2);
+
+    // 2) 非联动模式：仅移轴线，不碰柱/墙/梁
+    const unlinked = moveAxisInModel(baseModel, axis2.id, 10.5, false);
+    expect(unlinked.axes.find((a) => a.id === axis2.id)?.coord).toBe(10.5);
+    expect(unlinked.columns.filter((c) => Math.abs(c.x - 8) < 0.01)).toHaveLength(3);
+    expect(unlinked.walls.find((w) => w.id === 'w_left')?.x2).toBeCloseTo(7.7, 2);
+
+    // 3) 快照防误吞：从 baseModel 拖到 x=16（重叠轴③）再拖回 x=10，轴③ 原柱 (x=16) 纹丝不动
+    const draggedTo16 = moveAxisInModel(baseModel, axis2.id, 16, true);
+    expect(draggedTo16.columns.filter((c) => Math.abs(c.x - 16) < 0.01)).toHaveLength(6);
+    const draggedBackTo10 = moveAxisInModel(baseModel, axis2.id, 10, true);
+    expect(draggedBackTo10.columns.filter((c) => Math.abs(c.x - 16) < 0.01)).toHaveLength(3);
+    expect(draggedBackTo10.columns.filter((c) => Math.abs(c.x - 10) < 0.01)).toHaveLength(3);
+
+    // 4) 新增平行轴线并重排轴号
+    const added = addParallelAxisToModel(baseModel, axis2.id, 4, true);
+    expect(added.axis.coord).toBe(12);
+    expect(added.model.axes).toHaveLength(baseModel.axes.length + 1);
+    expect(added.model.columns.filter((c) => Math.abs(c.x - 12) < 0.01)).toHaveLength(3);
+    const relabeled = relabelAxesByCoord(added.model);
+    expect(relabeled.axes.find((a) => a.coord === 12)?.label).toBe('③');
+    expect(relabeled.axes.find((a) => a.coord === 16)?.label).toBe('④');
   });
 });

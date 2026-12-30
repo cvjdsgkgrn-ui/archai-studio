@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DeepenStage } from './DeepenStage.js';
@@ -596,5 +596,106 @@ describe('DeepenStage', () => {
     await user.click(screen.getByRole('tab', { name: '平面建模' }));
     expect(screen.getByText(/1F 建筑平面图（剖切标高 \+1\.50 m）/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存平面构件' })).toBeEnabled();
+  });
+
+  it('画墙默认柱间点放模式：点两柱间跨槽生成墙体，再点移除；放窗在墙跨中点生成且可撤销', async () => {
+    const user = userEvent.setup();
+    renderStage();
+
+    const toolRail = screen.getByRole('navigation', { name: '绘图工具' });
+    await user.click(within(toolRail).getByRole('button', { name: '画墙笔刷' }));
+
+    // 默认处于「柱间点放」模式，且可切换「自由画墙」
+    expect(screen.getByRole('button', { name: '柱间点放' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '自由画墙' })).toBeInTheDocument();
+
+    const bayOverlay = document.getElementById('overlay-column-bays');
+    expect(bayOverlay).not.toBeNull();
+    const firstBay = bayOverlay!.querySelector('[data-bay-id]') as Element | null;
+    expect(firstBay).not.toBeNull();
+    expect(firstBay!.getAttribute('data-bay-occupied')).toBe('false');
+
+    // 点击第一个柱间跨槽生成墙体
+    await user.pointer({ target: firstBay!, keys: '[MouseLeft]' });
+    await waitFor(() => {
+      expect(firstBay!.getAttribute('data-bay-occupied')).toBe('true');
+    });
+    expect(document.getElementById('03_Walls_墙体')!.querySelectorAll('polygon').length).toBe(1);
+
+    // 切换到「放门窗」并点刚刚创建的墙段，自动在单跨中心放一扇常规窗
+    await user.click(within(toolRail).getByRole('button', { name: '放门窗' }));
+    expect(document.getElementById('overlay-opening-preview')).not.toBeNull();
+    const wallsGroup = document.getElementById('03_Walls_墙体')!;
+    const wallPoly = wallsGroup.querySelector('polygon')!;
+    const svg = screen.getByRole('img', { name: /1F 建筑平面剖切图/ });
+    svg.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 430,
+      width: 800,
+      height: 430,
+      toJSON: () => ({}),
+    });
+    // 校验 04_Openings_门窗 初始为空，点击墙面附近或通过右键检查器快捷开窗即可生成
+    expect(document.getElementById('04_Openings_门窗')!.children.length).toBe(0);
+    await user.click(within(toolRail).getByRole('button', { name: '选择 / 拖拽' }));
+    await user.pointer({ target: wallPoly, keys: '[MouseLeft]' });
+    await user.click(await screen.findByRole('button', { name: '+ 开窗' }));
+    await waitFor(() => {
+      expect(document.getElementById('04_Openings_门窗')!.children.length).toBe(1);
+    });
+
+    // 切回「画墙笔刷」再次点击同一个已占用的跨槽，应移除墙体及其上的窗
+    await user.click(within(toolRail).getByRole('button', { name: '画墙笔刷' }));
+    const occupiedBay = document.getElementById('overlay-column-bays')!.querySelector('[data-bay-occupied="true"]')!;
+    await user.pointer({ target: occupiedBay, keys: '[MouseLeft]' });
+    await waitFor(() => {
+      expect(document.getElementById('03_Walls_墙体')!.querySelectorAll('polygon').length).toBe(0);
+      expect(document.getElementById('04_Openings_门窗')!.children.length).toBe(0);
+    });
+  });
+
+  it('支持点选轴网直接调位置/跨距，并支持楼梯间边角缩放手柄、预设尺寸与放置前宽高配置', async () => {
+    const user = userEvent.setup();
+    renderStage();
+
+    // 1) 点选轴网圆圈（第 2 条纵轴 ②），右侧出现坐标/跨距编辑并可联动调整
+    const axisGroups = Array.from(document.querySelectorAll('#\\30 2_Axes_轴网 [data-axis-id]'));
+    expect(axisGroups.length).toBeGreaterThanOrEqual(2);
+    const axis2Bubble = axisGroups[1]!.querySelector('circle')!;
+    await user.pointer({ target: axis2Bubble, keys: '[MouseLeft]' });
+
+    expect(await screen.findByLabelText('编辑轴线坐标')).toBeInTheDocument();
+    const spanInput = await screen.findByLabelText('编辑距前轴跨距');
+    fireEvent.change(spanInput, { target: { value: '9.5' } });
+    await waitFor(() => {
+      expect(screen.getByText(/9500/)).toBeInTheDocument();
+    });
+
+    // 2) 选中默认楼梯间，校验 8 个边/角缩放手柄并测试一键尺寸预设
+    const stairGroup = document.getElementById('06_Stairs_楼梯间')!.querySelector('g')!;
+    await user.pointer({ target: stairGroup, keys: '[MouseLeft]' });
+    const handlesOverlay = await waitFor(() => {
+      const el = document.getElementById('overlay-stair-handles');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(handlesOverlay.querySelectorAll('[data-stair-handle]')).toHaveLength(8);
+    expect(screen.getByLabelText('楼梯间宽度')).toHaveValue(3.6);
+    expect(screen.getByLabelText('楼梯间深度')).toHaveValue(6.6);
+
+    await user.click(screen.getByRole('button', { name: '紧凑 2.6×5.0' }));
+    expect(screen.getByLabelText('楼梯间宽度')).toHaveValue(2.6);
+    expect(screen.getByLabelText('楼梯间深度')).toHaveValue(5);
+
+    // 3) 切换「放楼梯间」工具，校验放置前宽高与形式参数条
+    const toolRail = screen.getByRole('navigation', { name: '绘图工具' });
+    await user.click(within(toolRail).getByRole('button', { name: '放楼梯间' }));
+    expect(screen.getByLabelText('笔刷楼梯形式')).toBeInTheDocument();
+    expect(screen.getByLabelText('笔刷楼梯宽')).toBeInTheDocument();
+    expect(screen.getByLabelText('笔刷楼梯深')).toBeInTheDocument();
   });
 });

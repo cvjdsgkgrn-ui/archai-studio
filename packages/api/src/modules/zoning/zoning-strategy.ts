@@ -1,6 +1,14 @@
 import { ZONE_PALETTE, type Zone } from '@archai/core';
 
-export type ZoningStrategyKey = 'auto' | 'rule' | 'brief' | 'atrium' | 'courtyard' | 'linear';
+export type ZoningStrategyKey =
+  | 'auto'
+  | 'rule'
+  | 'brief'
+  | 'atrium'
+  | 'courtyard'
+  | 'linear'
+  | 'cluster'
+  | 'campus';
 
 type ZoneKind = Zone['kind'];
 
@@ -26,6 +34,8 @@ export const STRATEGY_LABELS: Record<ZoningStrategyKey, string> = {
   atrium: '中庭串联',
   courtyard: '院落围合',
   linear: '沿街带状',
+  cluster: '聚落街巷（留白）',
+  campus: '错落院落（不规则）',
 };
 
 function round2(n: number): number {
@@ -87,7 +97,7 @@ function extractDebateDecisions(siteData: Record<string, unknown>): DebateDecisi
     }));
 }
 
-/** 将一组矩形项按权重零重叠平铺在目标箱体 [bx, by, bw, bh]（0-100 归一化坐标）内。 */
+/** 将一组矩形项按权重零重叠平铺在目标箱体 [bx, by, bw, bh]（0-100 归一化坐标）内，保留明确道路/步道间距。 */
 function packStripRows(
   items: {
     id: string;
@@ -101,10 +111,11 @@ function packStripRows(
   box: { x: number; y: number; w: number; h: number },
   siteArea: number,
   colorOffset = 0,
+  gap = 3.2,
 ): Zone[] {
   if (items.length === 0 || box.w <= 1 || box.h <= 1) return [];
-  const gap = 1.2;
   const rows = items.length <= 3 ? 1 : items.length <= 6 ? 2 : 3;
+  const effGap = Math.min(gap, Math.min(box.w, box.h) * 0.14);
   const perRow = Math.ceil(items.length / rows);
   const buckets: typeof items[] = [];
   for (let i = 0; i < items.length; i += perRow) {
@@ -112,7 +123,7 @@ function packStripRows(
   }
   const rowWeights = buckets.map((b) => b.reduce((s, it) => s + Math.max(10, it.weight), 0));
   const totalRowWeight = rowWeights.reduce((s, w) => s + w, 0) || 1;
-  const usableH = Math.max(4, box.h - gap * (buckets.length - 1));
+  const usableH = Math.max(4, box.h - effGap * (buckets.length - 1));
 
   const zones: Zone[] = [];
   let cursorY = box.y;
@@ -124,7 +135,7 @@ function packStripRows(
       r === buckets.length - 1
         ? Math.max(4, box.y + box.h - cursorY)
         : Math.max(6, (rowWeights[r]! / totalRowWeight) * usableH);
-    const usableW = Math.max(4, box.w - gap * (bucket.length - 1));
+    const usableW = Math.max(4, box.w - effGap * (bucket.length - 1));
     const bucketWeight = bucket.reduce((s, it) => s + Math.max(10, it.weight), 0) || 1;
 
     let cursorX = box.x;
@@ -150,12 +161,85 @@ function packStripRows(
         note: it.note,
       });
       colorIdx += 1;
-      cursorX += cellW + gap;
+      cursorX += cellW + effGap;
     }
-    cursorY += rowH + gap;
+    cursorY += rowH + effGap;
   }
 
   return zones;
+}
+
+function polyAreaPct(poly: readonly { x: number; y: number }[]): number {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i += 1) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(sum) / 2;
+}
+
+function makeLPolygon(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  corner: 'se' | 'sw' | 'ne' | 'nw',
+): { x: number; y: number }[] {
+  const cx = round2(w * 0.44);
+  const cy = round2(h * 0.46);
+  const rx = round2(x + w);
+  const by = round2(y + h);
+  if (corner === 'se') {
+    return [
+      { x: round2(x), y: round2(y) },
+      { x: rx, y: round2(y) },
+      { x: rx, y: round2(by - cy) },
+      { x: round2(rx - cx), y: round2(by - cy) },
+      { x: round2(rx - cx), y: by },
+      { x: round2(x), y: by },
+    ];
+  }
+  if (corner === 'sw') {
+    return [
+      { x: round2(x), y: round2(y) },
+      { x: rx, y: round2(y) },
+      { x: rx, y: by },
+      { x: round2(x + cx), y: by },
+      { x: round2(x + cx), y: round2(by - cy) },
+      { x: round2(x), y: round2(by - cy) },
+    ];
+  }
+  if (corner === 'ne') {
+    return [
+      { x: round2(x), y: round2(y) },
+      { x: round2(rx - cx), y: round2(y) },
+      { x: round2(rx - cx), y: round2(y + cy) },
+      { x: rx, y: round2(y + cy) },
+      { x: rx, y: by },
+      { x: round2(x), y: by },
+    ];
+  }
+  return [
+    { x: round2(x + cx), y: round2(y) },
+    { x: rx, y: round2(y) },
+    { x: rx, y: by },
+    { x: round2(x), y: by },
+    { x: round2(x), y: round2(y + cy) },
+    { x: round2(x + cx), y: round2(y + cy) },
+  ];
+}
+
+function makeChamferPolygon(x: number, y: number, w: number, h: number): { x: number; y: number }[] {
+  const cutX = round2(Math.min(w, h) * 0.28);
+  const cutY = round2(Math.min(w, h) * 0.28);
+  return [
+    { x: round2(x), y: round2(y) },
+    { x: round2(x + w), y: round2(y) },
+    { x: round2(x + w), y: round2(y + h - cutY) },
+    { x: round2(x + w - cutX), y: round2(y + h) },
+    { x: round2(x), y: round2(y + h) },
+  ];
 }
 
 function inferAutoStrategy(decisions: readonly DebateDecisionSummary[]): ZoningStrategyKey {
@@ -184,7 +268,16 @@ export function buildStrategicZones(params: {
   programBindings: Record<string, string[]>;
 } | null {
   const rawStrat = String(params.strategy ?? 'auto').toLowerCase() as ZoningStrategyKey;
-  const strategyInput: ZoningStrategyKey = ['auto', 'rule', 'brief', 'atrium', 'courtyard', 'linear'].includes(rawStrat)
+  const strategyInput: ZoningStrategyKey = [
+    'auto',
+    'rule',
+    'brief',
+    'atrium',
+    'courtyard',
+    'linear',
+    'cluster',
+    'campus',
+  ].includes(rawStrat)
     ? rawStrat
     : 'auto';
 
@@ -226,14 +319,85 @@ export function buildStrategicZones(params: {
 
   if (seedItems.length === 0) return null;
 
-  const pad = 5;
+  const pad = 7;
   const inner = { x: pad, y: pad, w: 100 - pad * 2, h: 100 - pad * 2 };
   let zones: Zone[];
 
-  if (resolvedStrategy === 'atrium' || resolvedStrategy === 'courtyard') {
+  if (resolvedStrategy === 'cluster' || resolvedStrategy === 'campus') {
+    // 聚落街巷 / 错落院落：刻意留出 45–60% 开放场地（街巷、前场广场、退界道路与绿院），
+    // 并对主力体块使用 L 形/切角多边形打破僵硬矩形拼盘。
+    const isCampus = resolvedStrategy === 'campus';
+    const slots = isCampus
+      ? [
+          { x: 7, y: 7, w: 38, h: 38, shape: 'l-se' as const },
+          { x: 54, y: 11, w: 34, h: 28, shape: 'chamfer' as const },
+          { x: 11, y: 54, w: 28, h: 28, shape: 'rect' as const },
+          { x: 48, y: 50, w: 38, h: 34, shape: 'l-nw' as const },
+        ]
+      : [
+          { x: 8, y: 8, w: 34, h: 30, shape: 'l-se' as const },
+          { x: 52, y: 10, w: 34, h: 24, shape: 'rect' as const },
+          { x: 10, y: 48, w: 28, h: 26, shape: 'chamfer' as const },
+          { x: 48, y: 46, w: 36, h: 28, shape: 'rect' as const },
+          { x: 24, y: 80, w: 24, h: 12, shape: 'rect' as const },
+          { x: 58, y: 80, w: 24, h: 12, shape: 'rect' as const },
+        ];
+
+    zones = [];
+    seedItems.slice(0, slots.length).forEach((item, idx) => {
+      const slot = slots[idx]!;
+      const polygon =
+        slot.shape === 'l-se'
+          ? makeLPolygon(slot.x, slot.y, slot.w, slot.h, 'se')
+          : slot.shape === 'l-nw'
+            ? makeLPolygon(slot.x, slot.y, slot.w, slot.h, 'nw')
+            : slot.shape === 'chamfer'
+              ? makeChamferPolygon(slot.x, slot.y, slot.w, slot.h)
+              : undefined;
+      const areaPct = polygon ? polyAreaPct(polygon) : slot.w * slot.h;
+      zones.push({
+        id: item.id,
+        label: item.label,
+        kind: item.kind,
+        floors: item.floors,
+        weight: Math.round(item.targetArea),
+        x: slot.x,
+        y: slot.y,
+        w: slot.w,
+        h: slot.h,
+        ...(polygon ? { polygon } : {}),
+        area: Math.round((areaPct / 10000) * params.siteArea * 10) / 10,
+        color: ZONE_PALETTE[idx % ZONE_PALETTE.length]!,
+        note: `${item.note}${polygon ? '（不规则平面轮廓）' : ''} · 保留街巷与开放留白`,
+      });
+    });
+
+    // 若功能超过槽位数，在底部广场带以紧凑间距排布剩余项，保证绝不重叠
+    if (seedItems.length > slots.length) {
+      const extras = seedItems.slice(slots.length);
+      zones.push(
+        ...packStripRows(extras, { x: 8, y: 80, w: 84, h: 12 }, params.siteArea, slots.length, 3.0),
+      );
+    }
+    // 聚落模式南侧补充一处明确前场口袋广场，强调街道界面留白
+    if (!isCampus && seedItems.length <= 4) {
+      const plazaBox = { x: 26, y: 81, w: 48, h: 11 };
+      zones.push({
+        id: 'open-forecourt',
+        label: '街角前场广场',
+        kind: 'plaza',
+        floors: 0,
+        weight: Math.round(((plazaBox.w * plazaBox.h) / 10000) * params.siteArea),
+        ...plazaBox,
+        area: Math.round(((plazaBox.w * plazaBox.h) / 10000) * params.siteArea * 10) / 10,
+        color: '#e6d9b4',
+        note: '开放集散前场与步行街巷节点',
+      });
+    }
+  } else if (resolvedStrategy === 'atrium' || resolvedStrategy === 'courtyard') {
     const isCourtyard = resolvedStrategy === 'courtyard';
-    const coreW = 28;
-    const coreH = 30;
+    const coreW = 26;
+    const coreH = 26;
     const coreX = round2(50 - coreW / 2);
     const coreY = round2(50 - coreH / 2);
     const coreArea = Math.round(((coreW * coreH) / 10000) * params.siteArea * 10) / 10;
@@ -253,8 +417,8 @@ export function buildStrategicZones(params: {
       note: isCourtyard ? '院落围合核心开放空间' : '中庭串联核心公共枢纽',
     };
 
-    // 将其余功能分配到上、下、左、右四条围合带，保证零重叠
-    const gap = 1.5;
+    // 将其余功能分配到上、下、左、右四条围合带，留出明确步行通廊间距（4.0%）
+    const gap = 4.0;
     const topH = coreY - inner.y - gap;
     const botY = coreY + coreH + gap;
     const botH = inner.y + inner.h - botY;
@@ -277,22 +441,22 @@ export function buildStrategicZones(params: {
 
     zones = [
       coreZone,
-      ...packStripRows(northItems, { x: inner.x, y: inner.y, w: inner.w, h: topH }, params.siteArea, 0),
-      ...packStripRows(southItems, { x: inner.x, y: botY, w: inner.w, h: botH }, params.siteArea, 2),
-      ...packStripRows(westItems, { x: inner.x, y: coreY, w: leftW, h: coreH }, params.siteArea, 4),
-      ...packStripRows(eastItems, { x: rightX, y: coreY, w: rightW, h: coreH }, params.siteArea, 6),
+      ...packStripRows(northItems, { x: inner.x, y: inner.y, w: inner.w, h: topH }, params.siteArea, 0, 3.6),
+      ...packStripRows(southItems, { x: inner.x, y: botY, w: inner.w, h: botH }, params.siteArea, 2, 3.6),
+      ...packStripRows(westItems, { x: inner.x, y: coreY, w: leftW, h: coreH }, params.siteArea, 4, 3.6),
+      ...packStripRows(eastItems, { x: rightX, y: coreY, w: rightW, h: coreH }, params.siteArea, 6, 3.6),
     ];
   } else if (resolvedStrategy === 'linear') {
-    // 沿街带状：公共/展示靠南侧主街，静谧/后勤靠北侧，中间留出线性通廊
+    // 沿街带状：公共/展示靠南侧主街，静谧/后勤靠北侧，中间留出宽敞线性通廊
     const streetFront = seedItems.filter((it) => it.kind === 'circulation' || it.kind === 'plaza' || /展|商|咖|厅|公共/.test(it.label));
     const backBelt = seedItems.filter((it) => !streetFront.includes(it));
     const frontList = streetFront.length > 0 ? streetFront : seedItems.slice(0, Math.ceil(seedItems.length / 2));
     const rearList = streetFront.length > 0 ? backBelt : seedItems.slice(Math.ceil(seedItems.length / 2));
 
     const spineH = 8;
-    const rearH = Math.round((inner.h - spineH - 3) * 0.54);
-    const spineY = inner.y + rearH + 1.5;
-    const frontY = spineY + spineH + 1.5;
+    const rearH = Math.round((inner.h - spineH - 8) * 0.54);
+    const spineY = inner.y + rearH + 4;
+    const frontY = spineY + spineH + 4;
     const frontH = inner.y + inner.h - frontY;
     const spineArea = Math.round(((inner.w * spineH) / 10000) * params.siteArea * 10) / 10;
 
@@ -312,13 +476,13 @@ export function buildStrategicZones(params: {
     };
 
     zones = [
-      ...packStripRows(rearList, { x: inner.x, y: inner.y, w: inner.w, h: rearH }, params.siteArea, 0),
+      ...packStripRows(rearList, { x: inner.x, y: inner.y, w: inner.w, h: rearH }, params.siteArea, 0, 3.6),
       spineZone,
-      ...packStripRows(frontList, { x: inner.x, y: frontY, w: inner.w, h: frontH }, params.siteArea, 3),
+      ...packStripRows(frontList, { x: inner.x, y: frontY, w: inner.w, h: frontH }, params.siteArea, 3, 3.6),
     ];
   } else {
-    // 任务书精准排布：按任务书功能清单面积权重直接网格排布
-    zones = packStripRows(seedItems, inner, params.siteArea, 0);
+    // 任务书精准排布：留出周边退界道路与功能间距，避免满铺
+    zones = packStripRows(seedItems, inner, params.siteArea, 0, 3.8);
   }
 
   const parts: string[] = [

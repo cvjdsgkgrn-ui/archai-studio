@@ -19,6 +19,7 @@ import {
   snapEdge,
   snapSpan,
   unionRect,
+  updateZonePolygon,
   zoneRect as toRect,
 } from '../lib/zone-geometry.js';
 import type { RectM } from '../lib/zone-geometry.js';
@@ -53,8 +54,9 @@ export function zoneStyle(kind: string) {
 }
 
 interface DragState {
-  mode: 'move' | 'resize';
+  mode: 'move' | 'resize' | 'vertex';
   corner?: Corner;
+  vertexIndex?: number;
   id: string;
   ids: string[];
   start: { x: number; y: number };
@@ -82,6 +84,11 @@ export interface ZoneCanvasProps {
   fillHeight?: boolean;
   /** 嵌在统一视口容器内时隐藏外框，避免双层嵌套边框。 */
   frameless?: boolean;
+  /** 交互模式：选择/编辑 vs 自由绘制多边形分区。 */
+  drawMode?: 'select' | 'draw-poly';
+  /** 绘制多边形闭合完成回调（顶点为 0–100 归一化坐标）。 */
+  onCompleteDrawPoly?: (polyPct: { x: number; y: number }[]) => void;
+  onCancelDrawPoly?: () => void;
   /** 场地边界折线（米制、Y 向上）；≥3 个点时以虚线叠加在平面上，不参与交互。 */
   siteBoundary?: { x: number; y: number }[];
   /** 场地内洞：每个洞是一圈点（米制、Y 向上）；≥3 个点的洞以细虚线叠加，不参与交互。 */
@@ -103,6 +110,9 @@ export function ZoneCanvas({
   readOnly = false,
   fillHeight = false,
   frameless = false,
+  drawMode = 'select',
+  onCompleteDrawPoly,
+  onCancelDrawPoly,
   siteBoundary = undefined,
   siteHoles = undefined,
 }: ZoneCanvasProps) {
@@ -117,6 +127,8 @@ export function ZoneCanvas({
   } | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<RectM | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  const [draftPoly, setDraftPoly] = useState<{ x: number; y: number }[]>([]);
+  const [draftCursor, setDraftCursor] = useState<{ x: number; y: number } | null>(null);
 
   const vbH = (100 * siteD) / siteW;
   const activeIds = selectedIds ?? (selectedId ? [selectedId] : []);
@@ -262,7 +274,95 @@ export function ZoneCanvas({
     }
   }
 
+  function startVertexDrag(e: ReactPointerEvent<SVGElement>, z: Zone, vertexIndex: number) {
+    if (readOnly || !onChange) return;
+    e.stopPropagation();
+    e.preventDefault();
+    dragRef.current = {
+      mode: 'vertex',
+      vertexIndex,
+      id: z.id,
+      ids: [z.id],
+      start: toMeters(e),
+      origin: zoneRect(z),
+      origins: { [z.id]: zoneRect(z) },
+      moved: false,
+    };
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  function insertMidpointAndDrag(e: ReactPointerEvent<SVGElement>, z: Zone, edgeIndex: number) {
+    if (readOnly || !onChange || !z.polygon || z.polygon.length < 3) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const a = z.polygon[edgeIndex]!;
+    const b = z.polygon[(edgeIndex + 1) % z.polygon.length]!;
+    const mid = {
+      x: Math.round(((a.x + b.x) / 2) * 100) / 100,
+      y: Math.round(((a.y + b.y) / 2) * 100) / 100,
+    };
+    const nextPoly = [...z.polygon];
+    nextPoly.splice(edgeIndex + 1, 0, mid);
+    onEditStart?.();
+    const updated = updateZonePolygon(z, nextPoly, siteArea);
+    onChange(zones.map((item) => (item.id === z.id ? updated : item)));
+    dragRef.current = {
+      mode: 'vertex',
+      vertexIndex: edgeIndex + 1,
+      id: z.id,
+      ids: [z.id],
+      start: toMeters(e),
+      origin: zoneRect(updated),
+      origins: { [z.id]: zoneRect(updated) },
+      moved: true,
+    };
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  function removeVertex(z: Zone, vertexIndex: number) {
+    if (readOnly || !onChange || !z.polygon || z.polygon.length <= 3) return;
+    onEditStart?.();
+    const nextPoly = z.polygon.filter((_, idx) => idx !== vertexIndex);
+    onChange(zones.map((item) => (item.id === z.id ? updateZonePolygon(z, nextPoly, siteArea) : item)));
+  }
+
+  function handleDrawPolyPointerDown(e: ReactPointerEvent<SVGElement>) {
+    if (readOnly || drawMode !== 'draw-poly' || e.button !== 0) return;
+    e.stopPropagation();
+    const pM = toMeters(e);
+    const snapOn = snap && !e.altKey;
+    const xM = clamp(snapOn ? Math.round(pM.x / GRID_M) * GRID_M : pM.x, 0, siteW);
+    const yM = clamp(snapOn ? Math.round(pM.y / GRID_M) * GRID_M : pM.y, 0, siteD);
+    const ptPct = {
+      x: Math.round((xM / siteW) * 100 * 100) / 100,
+      y: Math.round((yM / siteD) * 100 * 100) / 100,
+    };
+    if (draftPoly.length >= 3) {
+      const first = draftPoly[0]!;
+      const dist = Math.hypot(ptPct.x - first.x, ((ptPct.y - first.y) / 100) * vbH);
+      if (dist <= 3.0) {
+        onCompleteDrawPoly?.(draftPoly);
+        setDraftPoly([]);
+        setDraftCursor(null);
+        return;
+      }
+    }
+    setDraftPoly((prev) => [...prev, ptPct]);
+  }
+
   function startMarquee(e: ReactPointerEvent<SVGElement>) {
+    if (drawMode === 'draw-poly') {
+      handleDrawPolyPointerDown(e);
+      return;
+    }
     if (readOnly) {
       emitSelection([]);
       return;
@@ -286,6 +386,18 @@ export function ZoneCanvas({
   }
 
   function handleMove(e: ReactPointerEvent<SVGSVGElement>) {
+    if (drawMode === 'draw-poly' && !readOnly) {
+      const pM = toMeters(e);
+      const snapOn = snap && !e.altKey;
+      const xM = clamp(snapOn ? Math.round(pM.x / GRID_M) * GRID_M : pM.x, 0, siteW);
+      const yM = clamp(snapOn ? Math.round(pM.y / GRID_M) * GRID_M : pM.y, 0, siteD);
+      setDraftCursor({
+        x: Math.round((xM / siteW) * 100 * 100) / 100,
+        y: Math.round((yM / siteD) * 100 * 100) / 100,
+      });
+      return;
+    }
+
     const m = marqueeRef.current;
     if (m) {
       const p = toMeters(e);
@@ -331,6 +443,25 @@ export function ZoneCanvas({
           return o ? rectToZone(z, { ...o, x: o.x + mx, y: o.y + my }) : z;
         }),
       );
+      return;
+    }
+
+    if (drag.mode === 'vertex' && drag.vertexIndex !== undefined) {
+      const targetZone = zones.find((z) => z.id === drag.id);
+      if (!targetZone?.polygon) return;
+      const { xs, ys } = targetsFor([drag.id]);
+      const xm = clamp(snapOn ? snapEdge(p.x, xs) : p.x, 0, siteW);
+      const ym = clamp(snapOn ? snapEdge(p.y, ys) : p.y, 0, siteD);
+      const nx = Math.round((xm / siteW) * 100 * 100) / 100;
+      const ny = Math.round((ym / siteD) * 100 * 100) / 100;
+      if (!drag.moved) {
+        drag.moved = true;
+        onEditStart?.();
+      }
+      const nextPoly = targetZone.polygon.map((pt, idx) =>
+        idx === drag.vertexIndex ? { x: nx, y: ny } : pt,
+      );
+      onChange?.(zones.map((z) => (z.id === drag.id ? updateZonePolygon(z, nextPoly, siteArea) : z)));
       return;
     }
 
@@ -384,6 +515,22 @@ export function ZoneCanvas({
 
   function handleKey(e: ReactKeyboardEvent<SVGSVGElement>) {
     if (readOnly || !onChange) return;
+    if (drawMode === 'draw-poly') {
+      if (e.key === 'Escape') {
+        setDraftPoly([]);
+        setDraftCursor(null);
+        onCancelDrawPoly?.();
+      } else if (e.key === 'Backspace' && draftPoly.length > 0) {
+        e.preventDefault();
+        setDraftPoly((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Enter' && draftPoly.length >= 3) {
+        e.preventDefault();
+        onCompleteDrawPoly?.(draftPoly);
+        setDraftPoly([]);
+        setDraftCursor(null);
+      }
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       emitSelection(zones.map((z) => z.id));
@@ -566,7 +713,7 @@ export function ZoneCanvas({
           ref={svgRef}
           viewBox={`0 0 100 ${vbH}`}
           preserveAspectRatio="none"
-          className="block h-full w-full touch-none select-none"
+          className={`block h-full w-full touch-none select-none ${drawMode === 'draw-poly' && !readOnly ? 'cursor-crosshair' : ''}`}
           role="group"
           aria-label="分区平面画布"
           tabIndex={readOnly ? undefined : 0}
@@ -574,7 +721,18 @@ export function ZoneCanvas({
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
           onKeyDown={handleKey}
+          onDoubleClick={() => {
+            if (drawMode === 'draw-poly' && draftPoly.length >= 3) {
+              onCompleteDrawPoly?.(draftPoly);
+              setDraftPoly([]);
+              setDraftCursor(null);
+            }
+          }}
           onPointerDown={(e) => {
+            if (drawMode === 'draw-poly') {
+              handleDrawPolyPointerDown(e);
+              return;
+            }
             if (e.target === e.currentTarget) startMarquee(e);
           }}
         >
@@ -723,20 +881,32 @@ export function ZoneCanvas({
           />
 
           {!readOnly && selBoxes.length
-            ? selBoxes.map(({ zone, box }) => (
-                <rect
-                  key={`sel-${zone.id}`}
-                  x={box.x}
-                  y={box.y}
-                  width={box.w}
-                  height={box.h}
-                  fill="none"
-                  stroke="var(--color-accent)"
-                  strokeWidth={selBoxes.length > 1 ? 0.26 : 0.4}
-                  strokeDasharray="1.2 0.7"
-                  pointerEvents="none"
-                />
-              ))
+            ? selBoxes.map(({ zone, box }) =>
+                zone.polygon && zone.polygon.length >= 3 ? (
+                  <polygon
+                    key={`sel-${zone.id}`}
+                    points={zone.polygon.map((p) => `${p.x},${(p.y / 100) * vbH}`).join(' ')}
+                    fill="none"
+                    stroke="var(--color-accent)"
+                    strokeWidth={selBoxes.length > 1 ? 0.28 : 0.42}
+                    strokeDasharray="1.2 0.7"
+                    pointerEvents="none"
+                  />
+                ) : (
+                  <rect
+                    key={`sel-${zone.id}`}
+                    x={box.x}
+                    y={box.y}
+                    width={box.w}
+                    height={box.h}
+                    fill="none"
+                    stroke="var(--color-accent)"
+                    strokeWidth={selBoxes.length > 1 ? 0.26 : 0.4}
+                    strokeDasharray="1.2 0.7"
+                    pointerEvents="none"
+                  />
+                ),
+              )
             : null}
 
           {!readOnly && selBoxes.length === 1 && selUnionBox ? (
@@ -780,7 +950,50 @@ export function ZoneCanvas({
             </>
           ) : null}
 
-          {!readOnly && selBoxes.length === 1
+          {!readOnly && selBoxes.length === 1 && selected?.polygon && selected.polygon.length >= 3 ? (
+            <g>
+              {/* 边中点加点手柄 */}
+              {selected.polygon.map((p, i) => {
+                const q = selected.polygon![(i + 1) % selected.polygon!.length]!;
+                const mx = (p.x + q.x) / 2;
+                const my = ((p.y + q.y) / 2 / 100) * vbH;
+                return (
+                  <circle
+                    key={`mid-${i}`}
+                    cx={mx}
+                    cy={my}
+                    r={0.55}
+                    fill="var(--color-accent)"
+                    fillOpacity={0.55}
+                    stroke="var(--color-canvas)"
+                    strokeWidth={0.18}
+                    className="cursor-copy"
+                    onPointerDown={(e) => insertMidpointAndDrag(e, selected, i)}
+                  />
+                );
+              })}
+              {/* 顶点拖拽手柄（双击删点） */}
+              {selected.polygon.map((p, i) => (
+                <circle
+                  key={`vtx-${i}`}
+                  cx={p.x}
+                  cy={(p.y / 100) * vbH}
+                  r={0.85}
+                  fill="var(--color-canvas)"
+                  stroke="var(--color-accent)"
+                  strokeWidth={0.3}
+                  className="cursor-move"
+                  onPointerDown={(e) => startVertexDrag(e, selected, i)}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    removeVertex(selected, i);
+                  }}
+                />
+              ))}
+            </g>
+          ) : null}
+
+          {!readOnly && selBoxes.length === 1 && !(selected?.polygon && selected.polygon.length >= 3)
             ? (['nw', 'ne', 'sw', 'se'] as Corner[]).map((c) => {
                 const box = selBoxes[0]!.box;
                 const x = c.includes('w') ? box.x : box.x + box.w;
@@ -803,6 +1016,49 @@ export function ZoneCanvas({
                 );
               })
             : null}
+
+          {/* 自由多边形绘制预览 */}
+          {!readOnly && drawMode === 'draw-poly' && draftPoly.length > 0 ? (
+            <g pointerEvents="none">
+              <polygon
+                points={[...draftPoly, ...(draftCursor ? [draftCursor] : [])]
+                  .map((p) => `${p.x},${(p.y / 100) * vbH}`)
+                  .join(' ')}
+                fill="var(--color-accent)"
+                fillOpacity={0.14}
+                stroke="var(--color-accent)"
+                strokeWidth={0.32}
+                strokeDasharray="1.2 0.7"
+              />
+              {draftCursor ? (
+                <text
+                  x={(draftPoly[draftPoly.length - 1]!.x + draftCursor.x) / 2}
+                  y={((draftPoly[draftPoly.length - 1]!.y + draftCursor.y) / 2 / 100) * vbH - 0.9}
+                  textAnchor="middle"
+                  fontSize={1.35}
+                  fill="var(--color-accent)"
+                  className="num"
+                >
+                  {Math.hypot(
+                    ((draftCursor.x - draftPoly[draftPoly.length - 1]!.x) / 100) * siteW,
+                    ((draftCursor.y - draftPoly[draftPoly.length - 1]!.y) / 100) * siteD,
+                  ).toFixed(1)}{' '}
+                  m
+                </text>
+              ) : null}
+              {draftPoly.map((p, i) => (
+                <circle
+                  key={`dp-${i}`}
+                  cx={p.x}
+                  cy={(p.y / 100) * vbH}
+                  r={i === 0 ? 1.0 : 0.68}
+                  fill={i === 0 ? 'var(--color-accent)' : 'var(--color-canvas)'}
+                  stroke="var(--color-accent)"
+                  strokeWidth={0.28}
+                />
+              ))}
+            </g>
+          ) : null}
 
           <g pointerEvents="none">
             <line

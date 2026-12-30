@@ -22,6 +22,10 @@ import {
   type SunPreset,
 } from './floor-plan-3d-builders.js';
 import {
+  buildGhostUpperGroup,
+  buildProminentSectionCutGroup,
+} from './floor-plan-3d-section.js';
+import {
   downloadTextFile,
   serializeGroupedObjWithMtl,
   triggerBlobDownload,
@@ -29,13 +33,11 @@ import {
 import {
   computeCutElevation,
   computePlanBounds,
-  evaluateWallCutStatus,
   getBlockFloorPolygonWorld,
   getSlabVoidCornersWorld,
   getStairCornersWorld,
   pointInPolygon2D,
   polygonsOverlap2D,
-  splitWallByCutOpenings,
   wallLengthM,
   type FloorLevelInfo,
   type FloorPlanModel,
@@ -84,6 +86,7 @@ export function FloorPlan3DPreview({
   const layerMenuRef = useRef<HTMLDivElement | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const [clipMode, setClipMode] = useState<ClipMode>('cut');
+  const [showGhostUpper, setShowGhostUpper] = useState(true);
   const [renderMode, setRenderMode] = useState<RenderMode>('solid');
   const [preset, setPreset] = useState<CameraPreset>('axo');
   const [sunPreset, setSunPreset] = useState<SunPreset>('morning');
@@ -138,6 +141,7 @@ export function FloorPlan3DPreview({
     levels,
     selection,
     clipMode,
+    showGhostUpper,
     sunPreset,
     buildingHeight,
     onSelect,
@@ -149,6 +153,7 @@ export function FloorPlan3DPreview({
     levels,
     selection,
     clipMode,
+    showGhostUpper,
     sunPreset,
     buildingHeight,
     onSelect,
@@ -212,8 +217,13 @@ export function FloorPlan3DPreview({
           if (!ctx) throw new Error('无法创建 2D 合成画布');
           ctx.drawImage(rt.renderer.domElement, 0, 0, outW, outH);
 
-          const { currentLevel: lv, clipMode: cm, sunPreset: sp, model: m } = liveRef.current;
-          const modeLabel = cm === 'full' ? '整栋透视' : cm === 'floor' ? '仅看本层' : `水平剖切 +${computeCutElevation(lv, m.cutOffsetM).toFixed(2)}m`;
+          const { currentLevel: lv, clipMode: cm, showGhostUpper: gh, sunPreset: sp, model: m } = liveRef.current;
+          const modeLabel =
+            cm === 'full'
+              ? '整栋透视'
+              : cm === 'floor'
+                ? '仅看本层'
+                : `水平剖切 +${computeCutElevation(lv, m.cutOffsetM).toFixed(2)}m${gh ? '（含半透明上层）' : ''}`;
           ctx.fillStyle = '#0f172a';
           ctx.fillRect(0, outH, outW, captionH);
           ctx.fillStyle = '#f8fafc';
@@ -374,6 +384,20 @@ export function FloorPlan3DPreview({
           tx = sv.x;
           tz = sv.y;
           dist = Math.max(10, Math.max(sv.width, sv.depth) * 2.2);
+        }
+      } else if (sel.type === 'axis') {
+        const ax = m.axes.find((a) => a.id === sel.id);
+        if (ax) {
+          const { bounds: b } = liveRef.current;
+          if (ax.orientation === 'vertical') {
+            tx = ax.coord;
+            tz = (b.minY + b.maxY) / 2;
+          } else {
+            tx = (b.minX + b.maxX) / 2;
+            tz = ax.coord;
+          }
+          ty = lv.elev + 0.5;
+          dist = Math.max(16, Math.max(b.width, b.height) * 0.85);
         }
       } else if (sel.type === 'opening') {
         const op = (m.openings ?? []).find((x) => x.id === sel.id);
@@ -573,24 +597,40 @@ export function FloorPlan3DPreview({
     gridHelper.position.set(Math.round(cx / 2) * 2, -0.2, Math.round(cz / 2) * 2);
     rt.helperGroup.add(gridHelper);
 
-    // 3D 地面轴网投影
+    // 3D 地面轴网投影（选中轴线高亮为蓝色）
     if (layers.axes && model.axes.length > 0) {
       const axisPts: number[] = [];
+      const selAxisPts: number[] = [];
       const padAxis = 3.5;
       for (const ax of model.axes) {
+        const isSel = selection?.type === 'axis' && selection.id === ax.id;
+        const bucket = isSel ? selAxisPts : axisPts;
         if (ax.orientation === 'vertical') {
-          axisPts.push(ax.coord, -0.18, bounds.minY - padAxis, ax.coord, -0.18, bounds.maxY + padAxis);
+          bucket.push(ax.coord, isSel ? -0.15 : -0.18, bounds.minY - padAxis, ax.coord, isSel ? -0.15 : -0.18, bounds.maxY + padAxis);
         } else {
-          axisPts.push(bounds.minX - padAxis, -0.18, ax.coord, bounds.maxX + padAxis, -0.18, ax.coord);
+          bucket.push(bounds.minX - padAxis, isSel ? -0.15 : -0.18, ax.coord, bounds.maxX + padAxis, isSel ? -0.15 : -0.18, ax.coord);
         }
       }
-      const axGeo = new THREE.BufferGeometry();
-      axGeo.setAttribute('position', new THREE.Float32BufferAttribute(axisPts, 3));
-      const axLines = new THREE.LineSegments(
-        axGeo,
-        new THREE.LineBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.32 }),
-      );
-      rt.helperGroup.add(axLines);
+      if (axisPts.length > 0) {
+        const axGeo = new THREE.BufferGeometry();
+        axGeo.setAttribute('position', new THREE.Float32BufferAttribute(axisPts, 3));
+        rt.helperGroup.add(
+          new THREE.LineSegments(
+            axGeo,
+            new THREE.LineBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.32 }),
+          ),
+        );
+      }
+      if (selAxisPts.length > 0) {
+        const selGeo = new THREE.BufferGeometry();
+        selGeo.setAttribute('position', new THREE.Float32BufferAttribute(selAxisPts, 3));
+        rt.helperGroup.add(
+          new THREE.LineSegments(
+            selGeo,
+            new THREE.LineBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.95 }),
+          ),
+        );
+      }
     }
 
     // 3D 地面指北箭头（+Z 为南、-Z 为北，与 2D 平面坐标一致）
@@ -620,78 +660,6 @@ export function FloorPlan3DPreview({
       ),
     );
     rt.helperGroup.add(northGroup);
-
-    // 剖切面参考线框 + GB/T 50104 墙/柱实心涂黑封口（消除剖切薄壳空心感）
-    if (clipMode === 'cut') {
-      const cutPlaneGeo = new THREE.PlaneGeometry(bounds.width + 4, bounds.height + 4);
-      const cutPlaneMesh = new THREE.Mesh(
-        cutPlaneGeo,
-        new THREE.MeshBasicMaterial({
-          color: '#0284c7',
-          transparent: true,
-          opacity: 0.045,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      cutPlaneMesh.rotation.x = -Math.PI / 2;
-      cutPlaneMesh.position.set(cx, cutZ, cz);
-      cutPlaneMesh.add(
-        new THREE.LineSegments(
-          new THREE.EdgesGeometry(cutPlaneGeo),
-          new THREE.LineBasicMaterial({ color: '#0284c7', transparent: true, opacity: 0.65 }),
-        ),
-      );
-      rt.helperGroup.add(cutPlaneMesh);
-
-      const pocheGroup = new THREE.Group();
-      pocheGroup.name = 'CutPoche_剖切封口';
-      const pocheMat = new THREE.MeshBasicMaterial({ color: '#1e293b', side: THREE.DoubleSide });
-      const pocheSelMat = new THREE.MeshBasicMaterial({ color: '#1d4ed8', side: THREE.DoubleSide });
-      if (layers.walls) {
-        const allOpenings = model.openings ?? [];
-        for (const wall of model.walls) {
-          if (evaluateWallCutStatus(wall, currentFloor, model.cutOffsetM, levels) !== 'cut') continue;
-          const thick = Math.max(0.08, wall.thicknessMm / 1000);
-          const angle = Math.atan2(wall.y2 - wall.y1, wall.x2 - wall.x1);
-          const isSel = selection?.type === 'wall' && selection.id === wall.id;
-          const segs = splitWallByCutOpenings(wall, allOpenings, currentFloor, model.cutOffsetM, levels);
-          for (const seg of segs) {
-            const segLen = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
-            if (segLen < 0.05) continue;
-            const cap = new THREE.Mesh(
-              new THREE.PlaneGeometry(segLen, thick),
-              isSel ? pocheSelMat : pocheMat,
-            );
-            cap.rotation.order = 'YXZ';
-            cap.rotation.x = -Math.PI / 2;
-            cap.rotation.y = -angle;
-            cap.position.set((seg.x1 + seg.x2) / 2, cutZ - 0.004, (seg.y1 + seg.y2) / 2);
-            pocheGroup.add(cap);
-          }
-        }
-      }
-      if (layers.columns) {
-        for (const col of model.columns) {
-          if (currentFloor < col.startFloor || currentFloor > col.endFloor) continue;
-          if (col.shape === 'slanted') continue;
-          const w = Math.max(0.25, col.widthMm / 1000);
-          const d = Math.max(0.25, col.depthMm / 1000);
-          const isSel = selection?.type === 'column' && selection.id === col.id;
-          const geo =
-            col.shape === 'round'
-              ? new THREE.CircleGeometry(Math.max(w, d) / 2, 24)
-              : new THREE.PlaneGeometry(w, d);
-          const cap = new THREE.Mesh(geo, isSel ? pocheSelMat : pocheMat);
-          cap.rotation.order = 'YXZ';
-          cap.rotation.x = -Math.PI / 2;
-          cap.rotation.y = -(col.rotDeg * Math.PI) / 180;
-          cap.position.set(col.x, cutZ - 0.003, col.y);
-          pocheGroup.add(cap);
-        }
-      }
-      rt.helperGroup.add(pocheGroup);
-    }
 
     // ── 正式导出层级树：00_Slabs ~ 06_SlabVoids ──
     const slabsGroup = getOrCreateSubgroup(rt.exportRoot, '00_Slabs_楼板');
@@ -960,14 +928,33 @@ export function FloorPlan3DPreview({
         );
       });
     }
-  }, [latestMassing, model, levels, currentFloor, currentLevel, cutZ, clipMode, renderMode, sunPreset, layers, selection, bounds, buildingHeight]);
+
+    // 剖切面（醒目暖橙边框/角标/铭牌/实心封口）+ 上半部半透明描图纸壳体（仅入 helperGroup，不影响导出与拾取）
+    if (clipMode === 'cut') {
+      rt.helperGroup.add(
+        buildProminentSectionCutGroup({
+          bounds,
+          cutZ,
+          currentFloor,
+          model,
+          levels,
+          layers,
+          selection,
+        }),
+      );
+      if (showGhostUpper) {
+        const upperClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -cutZ);
+        rt.helperGroup.add(buildGhostUpperGroup(rt.exportRoot, upperClipPlane, isClay));
+      }
+    }
+  }, [latestMassing, model, levels, currentFloor, currentLevel, cutZ, clipMode, showGhostUpper, renderMode, sunPreset, layers, selection, bounds, buildingHeight]);
 
   return (
     <div className={`relative flex ${heightClassName} min-w-0 flex-col bg-surface-2`}>
       {/* 顶部 34px 固定头栏（剖切三态 + 图层收纳弹出） */}
-      <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 text-[11px]">
+      <div className="flex h-[34px] shrink-0 items-center justify-between gap-1.5 border-b border-line bg-surface/95 px-2.5 text-[11px]">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate font-semibold text-ink">3D 实时同步</span>
+          <span className="shrink-0 font-semibold text-ink">3D 视图</span>
           <span className="num shrink-0 text-muted">+{cutZ.toFixed(2)}m</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -991,6 +978,21 @@ export function FloorPlan3DPreview({
               </button>
             ))}
           </div>
+          {clipMode === 'cut' ? (
+            <button
+              type="button"
+              aria-pressed={showGhostUpper}
+              onClick={() => setShowGhostUpper((v) => !v)}
+              title="切换剖切面上方部分的半透明轮廓"
+              className={`rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
+                showGhostUpper
+                  ? 'border-accent/40 bg-accent-soft text-ink'
+                  : 'border-line bg-surface-2 text-muted hover:text-ink'
+              }`}
+            >
+              上层半透明
+            </button>
+          ) : null}
           {!unsupported ? (
             <div ref={layerMenuRef} className="relative">
               <button

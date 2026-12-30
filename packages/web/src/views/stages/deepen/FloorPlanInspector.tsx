@@ -7,9 +7,11 @@ import {
   ROOM_COLOR_PRESETS,
   STAIR_KIND_META,
   WALL_KIND_META,
+  centerOpeningInClearSpan,
   clampOpeningToWall,
   roomAreaSqm,
   wallLengthM,
+  type AxisLine,
   type BeamKind,
   type ColumnShape,
   type FloorLevelInfo,
@@ -36,6 +38,13 @@ export interface FloorPlanInspectorProps {
   selectedSlabVoid: PlanSlabVoid | null;
   selectedStair: PlanStair | null;
   selectedRoom: PlanRoom | null;
+  selectedAxis?: AxisLine | null;
+  axes?: AxisLine[];
+  axisLinkStructure?: boolean;
+  onToggleAxisLinkStructure?: () => void;
+  onMoveAxis?: (axisId: string, nextCoord: number) => void;
+  onAddParallelAxis?: (sourceAxisId: string) => void;
+  onRelabelAxes?: () => void;
   onUpdateModel: (updater: (prev: FloorPlanModel) => FloorPlanModel) => void;
   onRotateSelected: (deltaDeg: number) => void;
   onDuplicateSelected: () => void;
@@ -94,6 +103,13 @@ export function FloorPlanInspector({
   selectedSlabVoid,
   selectedStair,
   selectedRoom,
+  selectedAxis = null,
+  axes = [],
+  axisLinkStructure = true,
+  onToggleAxisLinkStructure,
+  onMoveAxis,
+  onAddParallelAxis,
+  onRelabelAxes,
   onUpdateModel,
   onRotateSelected,
   onDuplicateSelected,
@@ -103,6 +119,24 @@ export function FloorPlanInspector({
   onQuickBuild,
   onPickTool,
 }: FloorPlanInspectorProps) {
+  const updateColumnAndClampOpenings = (
+    colId: string,
+    patch: (c: PlanColumn) => PlanColumn,
+  ) => {
+    onUpdateModel((prev) => {
+      const nextColumns = prev.columns.map((c) => (c.id === colId ? patch(c) : c));
+      const wMap = new Map(prev.walls.map((w) => [w.id, w]));
+      return {
+        ...prev,
+        columns: nextColumns,
+        openings: (prev.openings ?? []).map((o) => {
+          const hw = wMap.get(o.wallId);
+          return hw ? clampOpeningToWall(o, hw, nextColumns) : o;
+        }),
+      };
+    });
+  };
+
   if (selectedWall) {
     const curLen = wallLengthM(selectedWall);
     return (
@@ -179,7 +213,7 @@ export function FloorPlanInspector({
                     walls: nextWalls,
                     openings: updatedWall
                       ? (prev.openings ?? []).map((o) =>
-                          o.wallId === updatedWall.id ? clampOpeningToWall(o, updatedWall) : o,
+                          o.wallId === updatedWall.id ? clampOpeningToWall(o, updatedWall, prev.columns) : o,
                         )
                       : prev.openings,
                   };
@@ -215,7 +249,7 @@ export function FloorPlanInspector({
                     walls: nextWalls,
                     openings: updatedWall
                       ? (prev.openings ?? []).map((o) =>
-                          o.wallId === updatedWall.id ? clampOpeningToWall(o, updatedWall) : o,
+                          o.wallId === updatedWall.id ? clampOpeningToWall(o, updatedWall, prev.columns) : o,
                         )
                       : prev.openings,
                   };
@@ -287,7 +321,7 @@ export function FloorPlanInspector({
                       heightM: meta.defaultHeightM,
                       sillHeightM: meta.defaultSillM,
                     };
-                    return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                    return hostWall ? clampOpeningToWall(next, hostWall, prev.columns) : next;
                   }),
                 }));
               }}
@@ -316,7 +350,7 @@ export function FloorPlanInspector({
                   openings: (prev.openings ?? []).map((o) => {
                     if (o.id !== selectedOpening.id) return o;
                     const next: PlanOpening = { ...o, offsetM };
-                    return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                    return hostWall ? clampOpeningToWall(next, hostWall, prev.columns) : next;
                   }),
                 }));
               }}
@@ -340,7 +374,7 @@ export function FloorPlanInspector({
                   openings: (prev.openings ?? []).map((o) => {
                     if (o.id !== selectedOpening.id) return o;
                     const next: PlanOpening = { ...o, sillHeightM };
-                    return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                    return hostWall ? clampOpeningToWall(next, hostWall, prev.columns) : next;
                   }),
                 }));
               }}
@@ -364,7 +398,7 @@ export function FloorPlanInspector({
                   openings: (prev.openings ?? []).map((o) => {
                     if (o.id !== selectedOpening.id) return o;
                     const next: PlanOpening = { ...o, widthM };
-                    return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                    return hostWall ? clampOpeningToWall(next, hostWall, prev.columns) : next;
                   }),
                 }));
               }}
@@ -388,7 +422,7 @@ export function FloorPlanInspector({
                   openings: (prev.openings ?? []).map((o) => {
                     if (o.id !== selectedOpening.id) return o;
                     const next: PlanOpening = { ...o, heightM };
-                    return hostWall ? clampOpeningToWall(next, hostWall) : next;
+                    return hostWall ? clampOpeningToWall(next, hostWall, prev.columns) : next;
                   }),
                 }));
               }}
@@ -400,6 +434,26 @@ export function FloorPlanInspector({
         <div className="flex flex-col gap-1.5 border-t border-line pt-3">
           <span className="eyebrow">构件操作</span>
           <div className="grid gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                onUpdateModel((prev) => {
+                  const hostWall = prev.walls.find((w) => w.id === selectedOpening.wallId);
+                  if (!hostWall) return prev;
+                  return {
+                    ...prev,
+                    openings: (prev.openings ?? []).map((o) =>
+                      o.id === selectedOpening.id
+                        ? centerOpeningInClearSpan(o, hostWall, prev.columns)
+                        : o,
+                    ),
+                  };
+                })
+              }
+            >
+              跨中对齐（避柱）
+            </Button>
             {OPENING_KIND_META[selectedOpening.kind].category === 'door' ? (
               <Button
                 size="sm"
@@ -442,23 +496,16 @@ export function FloorPlanInspector({
               value={selectedColumn.shape}
               onChange={(e) => {
                 const shape = e.target.value as ColumnShape;
-                onUpdateModel((prev) => ({
-                  ...prev,
-                  columns: prev.columns.map((c) =>
-                    c.id === selectedColumn.id
-                      ? {
-                          ...c,
-                          shape,
-                          slantDx:
-                            shape === 'slanted'
-                              ? (c.slantDx ?? 0.9)
-                              : shape === 'tie'
-                                ? (c.slantDx ?? 1.2)
-                                : c.slantDx,
-                          slantDy: shape === 'slanted' ? (c.slantDy ?? 0.4) : c.slantDy,
-                        }
-                      : c,
-                  ),
+                updateColumnAndClampOpenings(selectedColumn.id, (c) => ({
+                  ...c,
+                  shape,
+                  slantDx:
+                    shape === 'slanted'
+                      ? (c.slantDx ?? 0.9)
+                      : shape === 'tie'
+                        ? (c.slantDx ?? 1.2)
+                        : c.slantDx,
+                  slantDy: shape === 'slanted' ? (c.slantDy ?? 0.4) : c.slantDy,
                 }));
               }}
               className={INSPECTOR_SELECT}
@@ -479,10 +526,7 @@ export function FloorPlanInspector({
               value={selectedColumn.x}
               onChange={(e) => {
                 const x = Math.round((Number(e.target.value) || 0) * 100) / 100;
-                onUpdateModel((prev) => ({
-                  ...prev,
-                  columns: prev.columns.map((c) => (c.id === selectedColumn.id ? { ...c, x } : c)),
-                }));
+                updateColumnAndClampOpenings(selectedColumn.id, (c) => ({ ...c, x }));
               }}
               className={INSPECTOR_INPUT}
             />
@@ -496,10 +540,7 @@ export function FloorPlanInspector({
               value={selectedColumn.y}
               onChange={(e) => {
                 const y = Math.round((Number(e.target.value) || 0) * 100) / 100;
-                onUpdateModel((prev) => ({
-                  ...prev,
-                  columns: prev.columns.map((c) => (c.id === selectedColumn.id ? { ...c, y } : c)),
-                }));
+                updateColumnAndClampOpenings(selectedColumn.id, (c) => ({ ...c, y }));
               }}
               className={INSPECTOR_INPUT}
             />
@@ -515,12 +556,7 @@ export function FloorPlanInspector({
               value={selectedColumn.widthMm}
               onChange={(e) => {
                 const widthMm = Math.max(200, Number(e.target.value) || 600);
-                onUpdateModel((prev) => ({
-                  ...prev,
-                  columns: prev.columns.map((c) =>
-                    c.id === selectedColumn.id ? { ...c, widthMm } : c,
-                  ),
-                }));
+                updateColumnAndClampOpenings(selectedColumn.id, (c) => ({ ...c, widthMm }));
               }}
               className={INSPECTOR_INPUT}
             />
@@ -536,12 +572,7 @@ export function FloorPlanInspector({
               value={selectedColumn.depthMm}
               onChange={(e) => {
                 const depthMm = Math.max(200, Number(e.target.value) || 600);
-                onUpdateModel((prev) => ({
-                  ...prev,
-                  columns: prev.columns.map((c) =>
-                    c.id === selectedColumn.id ? { ...c, depthMm } : c,
-                  ),
-                }));
+                updateColumnAndClampOpenings(selectedColumn.id, (c) => ({ ...c, depthMm }));
               }}
               className={INSPECTOR_INPUT}
             />
@@ -553,13 +584,10 @@ export function FloorPlanInspector({
               value={selectedColumn.startFloor}
               onChange={(e) => {
                 const startFloor = Number(e.target.value);
-                onUpdateModel((prev) => ({
-                  ...prev,
-                  columns: prev.columns.map((c) =>
-                    c.id === selectedColumn.id
-                      ? { ...c, startFloor, endFloor: Math.max(startFloor, c.endFloor) }
-                      : c,
-                  ),
+                updateColumnAndClampOpenings(selectedColumn.id, (c) => ({
+                  ...c,
+                  startFloor,
+                  endFloor: Math.max(startFloor, c.endFloor),
                 }));
               }}
               className={INSPECTOR_SELECT}
@@ -578,13 +606,10 @@ export function FloorPlanInspector({
               value={selectedColumn.endFloor}
               onChange={(e) => {
                 const endFloor = Number(e.target.value);
-                onUpdateModel((prev) => ({
-                  ...prev,
-                  columns: prev.columns.map((c) =>
-                    c.id === selectedColumn.id
-                      ? { ...c, endFloor, startFloor: Math.min(c.startFloor, endFloor) }
-                      : c,
-                  ),
+                updateColumnAndClampOpenings(selectedColumn.id, (c) => ({
+                  ...c,
+                  endFloor,
+                  startFloor: Math.min(c.startFloor, endFloor),
                 }));
               }}
               className={INSPECTOR_SELECT}
@@ -607,12 +632,7 @@ export function FloorPlanInspector({
               value={selectedColumn.rotDeg}
               onChange={(e) => {
                 const rotDeg = ((Number(e.target.value) || 0) % 360 + 360) % 360;
-                onUpdateModel((prev) => ({
-                  ...prev,
-                  columns: prev.columns.map((c) =>
-                    c.id === selectedColumn.id ? { ...c, rotDeg } : c,
-                  ),
-                }));
+                updateColumnAndClampOpenings(selectedColumn.id, (c) => ({ ...c, rotDeg }));
               }}
               className={INSPECTOR_INPUT}
             />
@@ -628,12 +648,7 @@ export function FloorPlanInspector({
                   value={selectedColumn.slantDx ?? 0.9}
                   onChange={(e) => {
                     const slantDx = Number(e.target.value) || 0;
-                    onUpdateModel((prev) => ({
-                      ...prev,
-                      columns: prev.columns.map((c) =>
-                        c.id === selectedColumn.id ? { ...c, slantDx } : c,
-                      ),
-                    }));
+                    updateColumnAndClampOpenings(selectedColumn.id, (c) => ({ ...c, slantDx }));
                   }}
                   className={INSPECTOR_INPUT}
                 />
@@ -647,12 +662,7 @@ export function FloorPlanInspector({
                   value={selectedColumn.slantDy ?? 0.4}
                   onChange={(e) => {
                     const slantDy = Number(e.target.value) || 0;
-                    onUpdateModel((prev) => ({
-                      ...prev,
-                      columns: prev.columns.map((c) =>
-                        c.id === selectedColumn.id ? { ...c, slantDy } : c,
-                      ),
-                    }));
+                    updateColumnAndClampOpenings(selectedColumn.id, (c) => ({ ...c, slantDy }));
                   }}
                   className={INSPECTOR_INPUT}
                 />
@@ -1029,6 +1039,140 @@ export function FloorPlanInspector({
     );
   }
 
+  if (selectedAxis) {
+    const isVert = selectedAxis.orientation === 'vertical';
+    const sameAxes = axes
+      .filter((a) => a.orientation === selectedAxis.orientation)
+      .sort((a, b) => a.coord - b.coord);
+    const idx = sameAxes.findIndex((a) => a.id === selectedAxis.id);
+    const prevAxis = idx > 0 ? sameAxes[idx - 1]! : null;
+    const spanFromPrev = prevAxis ? Math.round((selectedAxis.coord - prevAxis.coord) * 100) / 100 : null;
+    return (
+      <div className="flex flex-col gap-3.5 p-3.5 text-xs">
+        <InspectorHeader
+          title={`轴 ${selectedAxis.label} · ${isVert ? '纵轴 (X)' : '横轴 (Y)'}`}
+          badge="结构轴线"
+        />
+        <div className="grid grid-cols-2 gap-2.5">
+          <label className="flex flex-col gap-1">
+            <span className={FIELD_LABEL}>轴号</span>
+            <input
+              aria-label="编辑轴号"
+              type="text"
+              value={selectedAxis.label}
+              onChange={(e) => {
+                const label = e.target.value;
+                onUpdateModel((prev) => ({
+                  ...prev,
+                  axes: prev.axes.map((a) => (a.id === selectedAxis.id ? { ...a, label } : a)),
+                }));
+              }}
+              className={INSPECTOR_INPUT}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className={FIELD_LABEL}>{isVert ? 'X 坐标 (m)' : 'Y 坐标 (m)'}</span>
+            <input
+              aria-label="编辑轴线坐标"
+              type="number"
+              step={0.1}
+              value={selectedAxis.coord}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                if (!Number.isFinite(next)) return;
+                if (onMoveAxis) onMoveAxis(selectedAxis.id, next);
+                else {
+                  onUpdateModel((prev) => ({
+                    ...prev,
+                    axes: prev.axes.map((a) =>
+                      a.id === selectedAxis.id ? { ...a, coord: Math.round(next * 100) / 100 } : a,
+                    ),
+                  }));
+                }
+              }}
+              className={INSPECTOR_INPUT}
+            />
+          </label>
+          {prevAxis && spanFromPrev !== null ? (
+            <label className="col-span-2 flex flex-col gap-1">
+              <span className={FIELD_LABEL}>距前轴（{prevAxis.label}）跨距 (m)</span>
+              <input
+                aria-label="编辑距前轴跨距"
+                type="number"
+                min={0.5}
+                max={60}
+                step={0.1}
+                value={spanFromPrev}
+                onChange={(e) => {
+                  const span = Math.max(0.5, Number(e.target.value) || spanFromPrev);
+                  const nextCoord = Math.round((prevAxis.coord + span) * 100) / 100;
+                  if (onMoveAxis) onMoveAxis(selectedAxis.id, nextCoord);
+                }}
+                className={INSPECTOR_INPUT}
+              />
+            </label>
+          ) : null}
+        </div>
+
+        <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+          <span className="eyebrow">微调位置</span>
+          <div className="grid grid-cols-4 gap-1">
+            {[-0.5, -0.1, 0.1, 0.5].map((step) => (
+              <button
+                key={step}
+                type="button"
+                onClick={() => {
+                  const nextCoord = Math.round((selectedAxis.coord + step) * 100) / 100;
+                  if (onMoveAxis) onMoveAxis(selectedAxis.id, nextCoord);
+                }}
+                className="num rounded-md border border-line bg-surface-2 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-accent-soft"
+              >
+                {step > 0 ? `+${step}` : step}m
+              </button>
+            ))}
+          </div>
+          {onToggleAxisLinkStructure ? (
+            <button
+              type="button"
+              aria-pressed={axisLinkStructure}
+              onClick={onToggleAxisLinkStructure}
+              className={`mt-1 flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                axisLinkStructure
+                  ? 'border-accent/35 bg-accent-soft text-ink'
+                  : 'border-line bg-surface-2 text-muted'
+              }`}
+            >
+              <span>联动柱网与墙梁</span>
+              <span className="text-[10px]">{axisLinkStructure ? '已开启' : '仅移轴线'}</span>
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+          <span className="eyebrow">轴网操作</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {onAddParallelAxis ? (
+              <Button size="sm" variant="secondary" onClick={() => onAddParallelAxis(selectedAxis.id)}>
+                + 新增平行轴线
+              </Button>
+            ) : null}
+            {onRelabelAxes ? (
+              <Button size="sm" variant="secondary" onClick={onRelabelAxes}>
+                重排轴号
+              </Button>
+            ) : null}
+            <Button size="sm" variant="danger" className="col-span-2" onClick={onDeleteSelected}>
+              删除此轴线
+            </Button>
+          </div>
+          <p className="text-[10.5px] leading-relaxed text-faint">
+            提示：在 2D 平面直接拖拽轴号圆圈或轴线即可调整位置；移动后可按 ⌘Z 一步撤销。
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (selectedStair) {
     return (
       <div className="flex flex-col gap-3.5 p-3.5 text-xs">
@@ -1106,43 +1250,89 @@ export function FloorPlanInspector({
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className={FIELD_LABEL}>宽度 (m)</span>
+            <span className={FIELD_LABEL}>
+              {selectedStair.kind === 'spiral' ? '直径 (m)' : '宽度 (m)'}
+            </span>
             <input
               aria-label="楼梯间宽度"
               type="number"
-              min={2}
-              max={12}
-              step={0.2}
+              min={1.2}
+              max={16}
+              step={0.1}
               value={selectedStair.width}
               onChange={(e) => {
-                const width = Math.max(2, Number(e.target.value) || 3.6);
+                const width = Math.max(1.2, Math.min(16, Math.round((Number(e.target.value) || 3.6) * 100) / 100));
                 onUpdateModel((prev) => ({
                   ...prev,
-                  stairs: prev.stairs.map((s) => (s.id === selectedStair.id ? { ...s, width } : s)),
+                  stairs: prev.stairs.map((s) =>
+                    s.id === selectedStair.id
+                      ? s.kind === 'spiral'
+                        ? { ...s, width, depth: width }
+                        : { ...s, width }
+                      : s,
+                  ),
                 }));
               }}
               className={INSPECTOR_INPUT}
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className={FIELD_LABEL}>深度 (m)</span>
+            <span className={FIELD_LABEL}>
+              {selectedStair.kind === 'spiral' ? '深度 (同步)' : '深度 (m)'}
+            </span>
             <input
               aria-label="楼梯间深度"
               type="number"
-              min={3}
-              max={16}
-              step={0.2}
+              min={1.5}
+              max={24}
+              step={0.1}
               value={selectedStair.depth}
               onChange={(e) => {
-                const depth = Math.max(3, Number(e.target.value) || 6.6);
+                const depth = Math.max(1.5, Math.min(24, Math.round((Number(e.target.value) || 6.6) * 100) / 100));
                 onUpdateModel((prev) => ({
                   ...prev,
-                  stairs: prev.stairs.map((s) => (s.id === selectedStair.id ? { ...s, depth } : s)),
+                  stairs: prev.stairs.map((s) =>
+                    s.id === selectedStair.id
+                      ? s.kind === 'spiral'
+                        ? { ...s, width: depth, depth }
+                        : { ...s, depth }
+                      : s,
+                  ),
                 }));
               }}
               className={INSPECTOR_INPUT}
             />
           </label>
+          <div className="col-span-2 flex flex-col gap-1">
+            <span className={FIELD_LABEL}>常用尺寸预设</span>
+            <div className="grid grid-cols-2 gap-1">
+              {(
+                [
+                  ['紧凑 2.6×5.0', 2.6, 5.0, 'double-flight'],
+                  ['标准 3.6×6.6', 3.6, 6.6, 'double-flight'],
+                  ['宽厅 4.4×7.8', 4.4, 7.8, 'double-flight'],
+                  ['旋梯 Ø3.2', 3.2, 3.2, 'spiral'],
+                ] as [string, number, number, StairKind][]
+              ).map(([label, w, d, k]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() =>
+                    onUpdateModel((prev) => ({
+                      ...prev,
+                      stairs: prev.stairs.map((s) =>
+                        s.id === selectedStair.id ? { ...s, width: w, depth: d, kind: k } : s,
+                      ),
+                    }))
+                  }
+                  className="num rounded-md border border-line bg-surface-2 px-1.5 py-1 text-[10.5px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-accent-soft"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[10px] text-faint">可在 2D 画布直接拖曳边缘或角点调整楼梯尺寸</span>
+          </div>
           <label className="flex flex-col gap-1">
             <span className={FIELD_LABEL}>起始楼层</span>
             <select
@@ -1396,10 +1586,10 @@ export function FloorPlanInspector({
             {onPickTool ? (
               <>
                 <Button size="sm" variant="secondary" onClick={() => onPickTool('wall')}>
-                  画墙笔刷
+                  柱间放墙
                 </Button>
                 <Button size="sm" variant="secondary" onClick={() => onPickTool('opening')}>
-                  放门窗
+                  跨中放窗
                 </Button>
                 <Button size="sm" variant="secondary" onClick={() => onPickTool('room')}>
                   房间标注

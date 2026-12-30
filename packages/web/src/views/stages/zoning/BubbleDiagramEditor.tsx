@@ -67,6 +67,7 @@ export function BubbleDiagramEditor({
 
   // 交互模式：拖拽排布 vs 点击两个泡泡连线
   const [mode, setMode] = useState<'drag' | 'link'>('drag');
+  const [solveMode, setSolveMode] = useState<'organic' | 'packed'>('organic');
   const [activeRelation, setActiveRelation] = useState<BubbleRelation>('strong');
   const [linkFromId, setLinkFromId] = useState<string | null>(null);
 
@@ -198,7 +199,7 @@ export function BubbleDiagramEditor({
     if (nodes.length === 0) return;
     const relaxed = relaxBubbleTopology(nodes, edges, 25);
     setNodes(relaxed);
-    const solved = solveBubblesToZones(relaxed, edges, siteArea);
+    const solved = solveBubblesToZones(relaxed, edges, siteArea, { mode: solveMode });
     onGenerateFromBubbles({
       zones: solved.zones,
       programBindings: solved.programBindings,
@@ -251,6 +252,26 @@ export function BubbleDiagramEditor({
           >
             ✦ 理顺泡泡关系
           </Button>
+          <div className="flex items-center rounded-md border border-line bg-surface-2 p-0.5 text-[10.5px]">
+            <button
+              type="button"
+              onClick={() => setSolveMode('organic')}
+              className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                solveMode === 'organic' ? 'bg-surface text-ink shadow-card' : 'text-muted hover:text-ink'
+              }`}
+            >
+              留白自由落位
+            </button>
+            <button
+              type="button"
+              onClick={() => setSolveMode('packed')}
+              className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                solveMode === 'packed' ? 'bg-surface text-ink shadow-card' : 'text-muted hover:text-ink'
+              }`}
+            >
+              铺满划分
+            </button>
+          </div>
           <Button
             size="sm"
             variant="primary"

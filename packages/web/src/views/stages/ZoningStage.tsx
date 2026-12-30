@@ -35,6 +35,8 @@ const BOX_TOL_M = 0.01;
 
 const STRATEGY_OPTIONS = [
   { key: 'auto', label: '自动承接' },
+  { key: 'cluster', label: '聚落街巷（留白）' },
+  { key: 'campus', label: '错落院落（不规则）' },
   { key: 'brief', label: '任务书精准排布' },
   { key: 'atrium', label: '中庭串联' },
   { key: 'courtyard', label: '院落围合' },
@@ -47,6 +49,8 @@ const STRATEGY_BADGE: Record<string, string> = {
   atrium: '中庭串联',
   courtyard: '院落围合',
   linear: '沿街带状',
+  cluster: '聚落街巷',
+  campus: '错落院落',
   concept: '骨架概念',
   bubble: '泡泡图规划',
 };
@@ -65,8 +69,8 @@ function boundaryBox(boundary: { x: number; y: number }[]) {
   );
 }
 
-/** 一版分区的面积汇总：合计与最大区。 */
-function ZoneTally({ zones }: { zones: Zone[] }) {
+/** 一版分区的面积汇总：合计、开放/路网留白与最大区。 */
+function ZoneTally({ zones, siteArea }: { zones: Zone[]; siteArea?: number }) {
   const { total, largest } = zones.reduce(
     (acc, zone) => ({
       total: acc.total + zone.area,
@@ -74,6 +78,8 @@ function ZoneTally({ zones }: { zones: Zone[] }) {
     }),
     { total: 0, largest: null as Zone | null },
   );
+  const openArea = siteArea && siteArea > 0 ? Math.max(0, Math.round(siteArea - total)) : null;
+  const openPct = siteArea && siteArea > 0 ? Math.max(0, Math.round((1 - total / siteArea) * 100)) : null;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line bg-surface-2/60 px-3 py-2 text-[11px] text-muted">
       <span>
@@ -82,6 +88,11 @@ function ZoneTally({ zones }: { zones: Zone[] }) {
       <span>
         合计 <strong className="num font-semibold text-ink">{Math.round(total)}</strong> m²
       </span>
+      {openArea !== null && openPct !== null ? (
+        <span>
+          开放/路网留白 <strong className="num font-semibold text-ink">{openArea}</strong> m²（{openPct}%）
+        </span>
+      ) : null}
       <span>
         最大 <strong className="font-semibold text-ink">{largest ? largest.label : '—'}</strong>{' '}
         <span className="num">{Math.round(largest ? largest.area : 0)}</span> m²
@@ -206,8 +217,8 @@ export function ZoningStage({ projectId }: { projectId: number }) {
     setComparingMulti(true);
     try {
       const variants = [
-        { key: 'atrium', title: '方案比选 · 中庭串联' },
-        { key: 'courtyard', title: '方案比选 · 院落围合' },
+        { key: 'cluster', title: '方案比选 · 聚落街巷（留白）' },
+        { key: 'campus', title: '方案比选 · 错落院落（不规则）' },
         { key: 'linear', title: '方案比选 · 沿街带状' },
       ];
       let latestId: number | null = null;
@@ -396,7 +407,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
           }
           bodyClassName="grid gap-3.5 p-4"
         >
-          {editing ? null : <ZoneTally zones={activeZoning.zones} />}
+          {editing ? null : <ZoneTally zones={activeZoning.zones} siteArea={activeZoning.site_area} />}
           {editing ? (
             <ZoneEditor
               zoning={activeZoning}
@@ -416,7 +427,10 @@ export function ZoningStage({ projectId }: { projectId: number }) {
               readOnly
             />
           )}
-          {activeZoning.legacy_note ? <Callout tone="warn">{activeZoning.legacy_note}</Callout> : null}
+          {/* 仅当存在真实重叠时提示旧版示意图告警，开放街巷/留白布局不误报 */}
+          {activeZoning.legacy_note && activeZoning.legacy_note.includes('重叠') ? (
+            <Callout tone="warn">{activeZoning.legacy_note}</Callout>
+          ) : null}
           {activeZoning.analysis ? (
             <div className="rounded-lg border border-line bg-surface-2/50 px-3.5 py-2.5">
               <Label>布局分析与承接说明</Label>

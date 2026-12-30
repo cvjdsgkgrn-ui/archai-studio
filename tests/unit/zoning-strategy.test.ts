@@ -49,8 +49,8 @@ describe('zoning-strategy 多策略与任务书承接引擎', () => {
     expect(res!.programBindings['社区展厅']).toEqual(['prog-3']);
   });
 
-  it('brief / atrium / courtyard / linear 四种策略生成的分区均满足零重叠且落在 0-100 范围内', () => {
-    for (const strategy of ['brief', 'atrium', 'courtyard', 'linear'] as const) {
+  it('brief / atrium / courtyard / linear / cluster / campus 六种策略生成的分区均满足零重叠且落在 0-100 范围内', () => {
+    for (const strategy of ['brief', 'atrium', 'courtyard', 'linear', 'cluster', 'campus'] as const) {
       const res = buildStrategicZones({
         strategy,
         siteArea: 3200,
@@ -70,6 +70,11 @@ describe('zoning-strategy 多策略与任务书承接引擎', () => {
         for (let j = i + 1; j < zones.length; j += 1) {
           expect(rectsOverlap(zones[i]!, zones[j]!)).toBe(false);
         }
+      }
+      if (strategy === 'cluster' || strategy === 'campus') {
+        expect(zones.some((z) => Array.isArray(z.polygon) && z.polygon.length >= 5)).toBe(true);
+        const total = zones.reduce((s, z) => s + z.area, 0);
+        expect(total / 3200).toBeLessThan(0.72);
       }
     }
   });

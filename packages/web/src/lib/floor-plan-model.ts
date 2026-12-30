@@ -27,7 +27,10 @@ export type FloorPlanSelection =
   | { type: 'beam'; id: string }
   | { type: 'slab-void'; id: string }
   | { type: 'room'; id: string }
+  | { type: 'axis'; id: string }
   | null;
+
+export type StairResizeHandle = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
 
 export interface FloorLevelInfo {
   floor: number; // 1-based: 1F, 2F, ...
@@ -811,19 +814,569 @@ export function splitWallByCutOpenings(
   return segments;
 }
 
-/** 将门窗洞口的宽度、偏移、窗台高与洞高约束在宿主墙体有效范围内，防止越界。 */
-export function clampOpeningToWall(opening: PlanOpening, wall: PlanWall): PlanOpening {
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function columnLocalPolygon(col: PlanColumn): [number, number][] | null {
+  const w = Math.max(0.25, col.widthMm / 1000);
+  const d = Math.max(0.25, col.depthMm / 1000);
+  const arm = Math.max(0.18, w * 0.4);
+  if (col.shape === 'l-shape') {
+    return [
+      [-w / 2, -d / 2],
+      [w / 2, -d / 2],
+      [w / 2, -d / 2 + arm],
+      [-w / 2 + arm, -d / 2 + arm],
+      [-w / 2 + arm, d / 2],
+      [-w / 2, d / 2],
+    ];
+  }
+  if (col.shape === 't-shape') {
+    return [
+      [-w / 2, -d / 2],
+      [w / 2, -d / 2],
+      [w / 2, -d / 2 + arm],
+      [arm / 2, -d / 2 + arm],
+      [arm / 2, d / 2],
+      [-arm / 2, d / 2],
+      [-arm / 2, -d / 2 + arm],
+      [-w / 2, -d / 2 + arm],
+    ];
+  }
+  return null;
+}
+
+function columnExtentsOnAxis(
+  col: PlanColumn,
+  ux: number,
+  uy: number,
+): { halfAlong: number; halfPerp: number } {
+  const w = Math.max(0.25, col.widthMm / 1000);
+  const d = Math.max(0.25, col.depthMm / 1000);
+  if (col.shape === 'round') {
+    const r = Math.max(w, d) / 2;
+    return { halfAlong: r, halfPerp: r };
+  }
+  const rad = -((Number(col.rotDeg) || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const lux = ux * cos - uy * sin;
+  const luy = ux * sin + uy * cos;
+  return {
+    halfAlong: (w / 2) * Math.abs(lux) + (d / 2) * Math.abs(luy),
+    halfPerp: (w / 2) * Math.abs(luy) + (d / 2) * Math.abs(lux),
+  };
+}
+
+function rayDistanceToColumnFace(
+  col: PlanColumn,
+  dirX: number,
+  dirY: number,
+  wallHalfT: number,
+): number {
+  const w = Math.max(0.25, col.widthMm / 1000);
+  const d = Math.max(0.25, col.depthMm / 1000);
+  const { halfAlong } = columnExtentsOnAxis(col, dirX, dirY);
+  if (col.shape === 'round') {
+    const r = Math.max(w, d) / 2;
+    return r > wallHalfT ? Math.sqrt(r * r - wallHalfT * wallHalfT) : r * 0.5;
+  }
+  const poly = columnLocalPolygon(col);
+  if (poly) {
+    const rad = -((Number(col.rotDeg) || 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const ldx = dirX * cos - dirY * sin;
+    const ldy = dirX * sin + dirY * cos;
+    let maxT = -1;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      const ex = b[0] - a[0];
+      const ey = b[1] - a[1];
+      const denom = ldx * ey - ldy * ex;
+      if (Math.abs(denom) < 1e-9) continue;
+      const t = (a[0] * ey - a[1] * ex) / denom;
+      const s = (a[0] * ldy - a[1] * ldx) / denom;
+      if (t >= 0 && s >= -1e-6 && s <= 1 + 1e-6 && t > maxT) {
+        maxT = t;
+      }
+    }
+    if (maxT > 0.08) {
+      return Math.min(halfAlong, maxT);
+    }
+  }
+  return halfAlong;
+}
+
+function columnBlockedIntervalOnWall(
+  wall: PlanWall,
+  col: PlanColumn,
+  clearanceM: number,
+): [number, number] | null {
+  if (wall.floor < col.startFloor || wall.floor > col.endFloor) return null;
+  const dx = wall.x2 - wall.x1;
+  const dy = wall.y2 - wall.y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.05) return null;
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+  const wallHalfT = Math.max(0.08, wall.thicknessMm / 2000);
+  const { halfAlong, halfPerp } = columnExtentsOnAxis(col, ux, uy);
+
+  const tBase = (col.x - wall.x1) * ux + (col.y - wall.y1) * uy;
+  const pBaseSigned = (col.x - wall.x1) * nx + (col.y - wall.y1) * ny;
+  let minT = tBase;
+  let maxT = tBase;
+  let minPerp = Math.abs(pBaseSigned);
+
+  if (col.shape === 'slanted') {
+    const tx = col.x + Number(col.slantDx ?? 0.9);
+    const ty = col.y + Number(col.slantDy ?? 0.4);
+    const tTop = (tx - wall.x1) * ux + (ty - wall.y1) * uy;
+    const pTopSigned = (tx - wall.x1) * nx + (ty - wall.y1) * ny;
+    minT = Math.min(tBase, tTop);
+    maxT = Math.max(tBase, tTop);
+    minPerp =
+      pBaseSigned * pTopSigned <= 0
+        ? 0
+        : Math.min(Math.abs(pBaseSigned), Math.abs(pTopSigned));
+  }
+
+  if (minPerp > halfPerp + wallHalfT + 0.08) return null;
+  const start = minT - halfAlong - clearanceM;
+  const end = maxT + halfAlong + clearanceM;
+  if (end <= 0 || start >= len) return null;
+  return [start, end];
+}
+
+function mergeIntervals(intervals: [number, number][]): [number, number][] {
+  if (intervals.length <= 1) return intervals.map(([s, e]) => [s, e]);
+  const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const [s, e] of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+  return merged;
+}
+
+/** 计算指定墙体扣除所有相交结构柱截面及净距后的可用净跨区间列表（沿墙起点→终点，单位米）。 */
+export function computeWallClearSpans(
+  wall: PlanWall,
+  columns: PlanColumn[],
+  clearanceM = 0.15,
+): [number, number][] {
+  const len = wallLengthM(wall);
+  const baseStart = 0.08;
+  const baseEnd = len - 0.08;
+  if (baseEnd - baseStart < 0.35) return [];
+
+  const blocked: [number, number][] = [];
+  for (const col of columns) {
+    const iv = columnBlockedIntervalOnWall(wall, col, clearanceM);
+    if (iv) blocked.push(iv);
+  }
+  const merged = mergeIntervals(blocked);
+
+  const spans: [number, number][] = [];
+  let cursor = baseStart;
+  for (const [bs, be] of merged) {
+    if (be <= cursor) continue;
+    if (bs >= baseEnd) break;
+    if (bs - cursor >= 0.35) {
+      const s = Math.ceil(cursor * 100 - 1e-9) / 100;
+      const e = Math.floor(Math.min(bs, baseEnd) * 100 + 1e-9) / 100;
+      if (e - s >= 0.35) spans.push([s, e]);
+    }
+    cursor = Math.max(cursor, be);
+  }
+  if (baseEnd - cursor >= 0.35) {
+    const s = Math.ceil(cursor * 100 - 1e-9) / 100;
+    const e = Math.floor(baseEnd * 100 + 1e-9) / 100;
+    if (e - s >= 0.35) spans.push([s, e]);
+  }
+  return spans;
+}
+
+export interface ColumnBay {
+  id: string;
+  colA: PlanColumn;
+  colB: PlanColumn;
+  centerX1: number;
+  centerY1: number;
+  centerX2: number;
+  centerY2: number;
+  /** 扣除两端柱截面后的净跨起止点（墙体落位坐标） */
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  centerSpanM: number;
+  clearSpanM: number;
+  existingWallId: string | null;
+  isExterior: boolean;
+  orientation: 'horizontal' | 'vertical' | 'angled';
+}
+
+/** 扫描当前楼层所有相邻柱间净跨（不跨越中间柱、不横穿中庭/街道留白，并识别已有墙段）。 */
+export function computeColumnBays(
+  columns: PlanColumn[],
+  walls: PlanWall[],
+  floor: number,
+  massing: Massing | null,
+  wallThicknessMm = 240,
+): ColumnBay[] {
+  const active = columns.filter((c) => floor >= c.startFloor && floor <= c.endFloor);
+  if (active.length < 2) return [];
+
+  const activePolys = (massing?.blocks ?? [])
+    .filter((b) => floor <= Math.max(1, Math.round(Number(b.layers) || 1)))
+    .map((b) => getBlockFloorPolygonWorld(b, Math.max(0, floor - 1)))
+    .filter((p) => p.length >= 3);
+
+  const pairMap = new Map<string, [PlanColumn, PlanColumn]>();
+  const addPair = (a: PlanColumn, b: PlanColumn) => {
+    if (a.id === b.id) return;
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    if (dist < 0.8 || dist > 26) return;
+    const [first, second] = a.id < b.id ? [a, b] : [b, a];
+    const key = `bay_${first.id}_${second.id}`;
+    if (!pairMap.has(key)) pairMap.set(key, [first, second]);
+  };
+
+  const tol = 0.35;
+
+  // 1) 水平方向相邻柱对
+  const rows: PlanColumn[][] = [];
+  for (const col of active) {
+    const row = rows.find((r) => Math.abs(r[0]!.y - col.y) <= tol);
+    if (row) row.push(col);
+    else rows.push([col]);
+  }
+  for (const row of rows) {
+    row.sort((a, b) => a.x - b.x);
+    for (let i = 0; i < row.length - 1; i++) addPair(row[i]!, row[i + 1]!);
+  }
+
+  // 2) 竖直方向相邻柱对
+  const colGroups: PlanColumn[][] = [];
+  for (const col of active) {
+    const grp = colGroups.find((g) => Math.abs(g[0]!.x - col.x) <= tol);
+    if (grp) grp.push(col);
+    else colGroups.push([col]);
+  }
+  for (const grp of colGroups) {
+    grp.sort((a, b) => a.y - b.y);
+    for (let i = 0; i < grp.length - 1; i++) addPair(grp[i]!, grp[i + 1]!);
+  }
+
+  // 3) 斜向/旋转体块边上的相邻柱对
+  for (const poly of activePolys) {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      const ex = b.x - a.x;
+      const ey = b.y - a.y;
+      const edgeLen = Math.hypot(ex, ey);
+      if (edgeLen < 0.8) continue;
+      const eux = ex / edgeLen;
+      const euy = ey / edgeLen;
+      const onEdge: { col: PlanColumn; proj: number }[] = [];
+      for (const col of active) {
+        const d = pointToSegmentDist2D(col.x, col.y, a.x, a.y, b.x, b.y);
+        if (d <= 0.45) {
+          const proj = (col.x - a.x) * eux + (col.y - a.y) * euy;
+          onEdge.push({ col, proj });
+        }
+      }
+      onEdge.sort((p, q) => p.proj - q.proj);
+      for (let k = 0; k < onEdge.length - 1; k++) addPair(onEdge[k]!.col, onEdge[k + 1]!.col);
+    }
+  }
+
+  const wallHalfT = Math.max(0.08, wallThicknessMm / 2000);
+  const floorWalls = walls.filter((w) => w.floor === floor);
+  const bays: ColumnBay[] = [];
+
+  for (const [id, [colA, colB]] of pairMap) {
+    const dx = colB.x - colA.x;
+    const dy = colB.y - colA.y;
+    const centerSpan = Math.hypot(dx, dy);
+    if (centerSpan < 0.8) continue;
+
+    const midX = (colA.x + colB.x) / 2;
+    const midY = (colA.y + colB.y) / 2;
+
+    // 防止柱网跨过 L 形内庭或两个体块之间的街道留白
+    if (activePolys.length > 0) {
+      const aIn = activePolys.some((poly) => pointInPolygon2D(colA.x, colA.y, poly, 0.45));
+      const bIn = activePolys.some((poly) => pointInPolygon2D(colB.x, colB.y, poly, 0.45));
+      if (aIn && bIn) {
+        const midIn = activePolys.some((poly) => pointInPolygon2D(midX, midY, poly, 0.45));
+        if (!midIn) continue;
+      }
+    }
+
+    const ux = dx / centerSpan;
+    const uy = dy / centerSpan;
+    const nx = -uy;
+    const ny = ux;
+    const trimA = rayDistanceToColumnFace(colA, ux, uy, wallHalfT);
+    const trimB = rayDistanceToColumnFace(colB, -ux, -uy, wallHalfT);
+    const clearSpan = centerSpan - trimA - trimB;
+    if (clearSpan < 0.5) continue;
+
+    const x1 = round2(colA.x + ux * trimA);
+    const y1 = round2(colA.y + uy * trimA);
+    const x2 = round2(colB.x - ux * trimB);
+    const y2 = round2(colB.y - uy * trimB);
+
+    const isExterior = activePolys.some((poly) => minDistToPolygonEdges(midX, midY, poly) <= 0.45);
+
+    let existingWallId: string | null = null;
+    const clearStartT = trimA;
+    const clearEndT = centerSpan - trimB;
+    for (const w of floorWalls) {
+      const p1 = Math.abs((w.x1 - colA.x) * nx + (w.y1 - colA.y) * ny);
+      const p2 = Math.abs((w.x2 - colA.x) * nx + (w.y2 - colA.y) * ny);
+      if (p1 > 0.35 || p2 > 0.35) continue;
+      const t1 = (w.x1 - colA.x) * ux + (w.y1 - colA.y) * uy;
+      const t2 = (w.x2 - colA.x) * ux + (w.y2 - colA.y) * uy;
+      const overlap = Math.min(Math.max(t1, t2), clearEndT) - Math.max(Math.min(t1, t2), clearStartT);
+      if (overlap >= clearSpan * 0.5) {
+        existingWallId = w.id;
+        break;
+      }
+    }
+
+    const orientation: ColumnBay['orientation'] =
+      Math.abs(dy) <= 0.35 ? 'horizontal' : Math.abs(dx) <= 0.35 ? 'vertical' : 'angled';
+
+    bays.push({
+      id,
+      colA,
+      colB,
+      centerX1: colA.x,
+      centerY1: colA.y,
+      centerX2: colB.x,
+      centerY2: colB.y,
+      x1,
+      y1,
+      x2,
+      y2,
+      centerSpanM: round2(centerSpan),
+      clearSpanM: round2(clearSpan),
+      existingWallId,
+      isExterior,
+      orientation,
+    });
+  }
+
+  return bays;
+}
+
+export interface WallBayOpeningPreview {
+  wall: PlanWall;
+  clearStart: number;
+  clearEnd: number;
+  clearSpanM: number;
+  centerOffsetM: number;
+  worldX: number;
+  worldY: number;
+  angleDeg: number;
+  status: 'add' | 'replace' | 'remove' | 'too-narrow';
+  existingOpening?: PlanOpening;
+  candidateOpening?: PlanOpening;
+  reason?: string;
+}
+
+/** 将门窗洞口的宽度、偏移、窗台高与洞高约束在宿主墙体有效范围内；传入 columns 时额外避开结构柱净距。 */
+export function clampOpeningToWall(
+  opening: PlanOpening,
+  wall: PlanWall,
+  columns?: PlanColumn[],
+): PlanOpening {
   const len = Math.max(0.6, wallLengthM(wall));
-  const maxW = Math.max(0.4, Math.round((len - 0.16) * 100) / 100);
-  const widthM = Math.max(0.4, Math.min(maxW, Math.round(opening.widthM * 100) / 100));
+  let spanStart = 0.08;
+  let spanEnd = len - 0.08;
+
+  if (columns && columns.length > 0) {
+    const clearSpans = computeWallClearSpans(wall, columns, 0.15);
+    const usable = clearSpans.filter(([s, e]) => e - s >= 0.4);
+    const candidates = usable.length > 0 ? usable : clearSpans;
+    if (candidates.length > 0) {
+      let best = candidates[0]!;
+      let bestDist = Infinity;
+      for (const [s, e] of candidates) {
+        const d = opening.offsetM < s ? s - opening.offsetM : opening.offsetM > e ? opening.offsetM - e : 0;
+        if (d < bestDist || (d === bestDist && e - s > best[1] - best[0])) {
+          best = [s, e];
+          bestDist = d;
+        }
+      }
+      spanStart = best[0];
+      spanEnd = best[1];
+    }
+  }
+
+  const availW = Math.max(0.4, round2(spanEnd - spanStart));
+  const widthM = Math.max(0.4, Math.min(availW, round2(opening.widthM)));
   const half = widthM / 2;
+  const minOff = spanStart + half;
+  const maxOff = spanEnd - half;
   const offsetM =
-    Math.round(Math.max(half + 0.08, Math.min(len - half - 0.08, opening.offsetM)) * 100) / 100;
-  const maxSill = Math.max(0, Math.round((wall.height - 0.35) * 100) / 100);
-  const sillHeightM = Math.max(0, Math.min(maxSill, Math.round(opening.sillHeightM * 100) / 100));
-  const maxH = Math.max(0.3, Math.round((wall.height - sillHeightM - 0.05) * 100) / 100);
-  const heightM = Math.max(0.3, Math.min(maxH, Math.round(opening.heightM * 100) / 100));
+    minOff <= maxOff
+      ? round2(Math.max(minOff, Math.min(maxOff, opening.offsetM)))
+      : round2((spanStart + spanEnd) / 2);
+
+  const maxSill = Math.max(0, round2(wall.height - 0.35));
+  const sillHeightM = Math.max(0, Math.min(maxSill, round2(opening.sillHeightM)));
+  const maxH = Math.max(0.3, round2(wall.height - sillHeightM - 0.05));
+  const heightM = Math.max(0.3, Math.min(maxH, round2(opening.heightM)));
   return { ...opening, widthM, offsetM, sillHeightM, heightM };
+}
+
+/** 将指定门窗精确对齐到所属柱间净跨的正中位置，并严格避开两端结构柱。 */
+export function centerOpeningInClearSpan(
+  opening: PlanOpening,
+  wall: PlanWall,
+  columns: PlanColumn[],
+): PlanOpening {
+  const clearSpans = computeWallClearSpans(wall, columns, 0.15);
+  if (clearSpans.length === 0) return clampOpeningToWall(opening, wall, columns);
+  let best = clearSpans[0]!;
+  let bestDist = Infinity;
+  for (const [s, e] of clearSpans) {
+    const d = opening.offsetM < s ? s - opening.offsetM : opening.offsetM > e ? opening.offsetM - e : 0;
+    if (d < bestDist) {
+      best = [s, e];
+      bestDist = d;
+    }
+  }
+  const mid = round2((best[0] + best[1]) / 2);
+  return clampOpeningToWall({ ...opening, offsetM: mid }, wall, columns);
+}
+
+/** 计算点击/悬停某段墙体时，对应的柱间单跨跨中放窗预览（确保绝不碰柱，同类型再点即移除）。 */
+export function evaluateOpeningBayTarget(
+  wall: PlanWall,
+  columns: PlanColumn[],
+  existingOpenings: PlanOpening[],
+  clickOffsetM: number,
+  kind: OpeningKind,
+  openingIdSeed?: string,
+): WallBayOpeningPreview | null {
+  const len = wallLengthM(wall);
+  if (len < 0.1) return null;
+  const ux = (wall.x2 - wall.x1) / len;
+  const uy = (wall.y2 - wall.y1) / len;
+  const angleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+  const toWorld = (off: number) => ({
+    worldX: round2(wall.x1 + ux * off),
+    worldY: round2(wall.y1 + uy * off),
+  });
+
+  const clearSpans = computeWallClearSpans(wall, columns, 0.15);
+  if (clearSpans.length === 0) {
+    const mid = round2(len / 2);
+    const { worldX, worldY } = toWorld(mid);
+    return {
+      wall,
+      clearStart: 0,
+      clearEnd: len,
+      clearSpanM: 0,
+      centerOffsetM: mid,
+      worldX,
+      worldY,
+      angleDeg,
+      status: 'too-narrow',
+      reason: '该墙段被柱网占满，无法在不碰柱的前提下开洞',
+    };
+  }
+
+  let best = clearSpans[0]!;
+  let bestDist = Infinity;
+  for (const [s, e] of clearSpans) {
+    const d = clickOffsetM < s ? s - clickOffsetM : clickOffsetM > e ? clickOffsetM - e : 0;
+    if (d < bestDist) {
+      best = [s, e];
+      bestDist = d;
+    }
+  }
+  const [clearStart, clearEnd] = best;
+  const clearSpanM = round2(clearEnd - clearStart);
+  const centerOffsetM = round2((clearStart + clearEnd) / 2);
+  const { worldX, worldY } = toWorld(centerOffsetM);
+
+  const existing = existingOpenings.find(
+    (o) => o.wallId === wall.id && o.offsetM >= clearStart - 0.15 && o.offsetM <= clearEnd + 0.15,
+  );
+
+  if (existing && existing.kind === kind) {
+    return {
+      wall,
+      clearStart,
+      clearEnd,
+      clearSpanM,
+      centerOffsetM,
+      worldX,
+      worldY,
+      angleDeg,
+      status: 'remove',
+      existingOpening: existing,
+    };
+  }
+
+  if (clearSpanM < 0.5) {
+    return {
+      wall,
+      clearStart,
+      clearEnd,
+      clearSpanM,
+      centerOffsetM,
+      worldX,
+      worldY,
+      angleDeg,
+      status: 'too-narrow',
+      reason: `柱间净跨过窄（${clearSpanM}m），避免窗卡入柱体`,
+    };
+  }
+
+  const meta = OPENING_KIND_META[kind];
+  const maxW = Math.max(0.45, round2(clearSpanM - 0.1));
+  const widthM = Math.max(0.45, Math.min(meta.defaultWidthM, maxW));
+  const candidateOpening = clampOpeningToWall(
+    {
+      id: openingIdSeed ?? `op_${Date.now().toString(36)}_${existingOpenings.length + 1}`,
+      wallId: wall.id,
+      kind,
+      offsetM: centerOffsetM,
+      widthM,
+      heightM: meta.defaultHeightM,
+      sillHeightM: meta.defaultSillM,
+      swingDir: existing?.swingDir ?? 1,
+    },
+    wall,
+    columns,
+  );
+
+  return {
+    wall,
+    clearStart,
+    clearEnd,
+    clearSpanM,
+    centerOffsetM: candidateOpening.offsetM,
+    ...toWorld(candidateOpening.offsetM),
+    angleDeg,
+    status: existing ? 'replace' : 'add',
+    existingOpening: existing,
+    candidateOpening,
+  };
 }
 
 /**
@@ -984,18 +1537,31 @@ export function generateAxesAndColumns(
   return { axes, columns };
 }
 
-/** 按当前楼层的体块外轮廓一键生成外围承重墙（完整贴合多边形、退台与旋转角）。 */
+/** 按当前楼层的体块外轮廓一键生成外围承重墙；传入 columns 时自动按柱网分跨并去重重合边。 */
 export function generateExteriorWallsFromMassing(
   massing: Massing | null,
   floor: number,
   floorHeight: number,
   existingCount = 0,
+  columns?: PlanColumn[],
 ): PlanWall[] {
   const blocks = massing?.blocks ?? [];
   const walls: PlanWall[] = [];
   let seq = existingCount + 1;
   const ts = Date.now().toString(36);
-  const h = Math.max(0.5, Math.round(floorHeight * 100) / 100);
+  const h = Math.max(0.5, round2(floorHeight));
+  const thicknessMm = 240;
+  const wallHalfT = thicknessMm / 2000;
+  const activeCols = columns
+    ? columns.filter((c) => floor >= c.startFloor && floor <= c.endFloor)
+    : [];
+
+  const isDuplicateSeg = (x1: number, y1: number, x2: number, y2: number) =>
+    walls.some(
+      (w) =>
+        (Math.hypot(w.x1 - x1, w.y1 - y1) <= 0.15 && Math.hypot(w.x2 - x2, w.y2 - y2) <= 0.15) ||
+        (Math.hypot(w.x1 - x2, w.y1 - y2) <= 0.15 && Math.hypot(w.x2 - x1, w.y2 - y1) <= 0.15),
+    );
 
   for (const b of blocks) {
     if (floor > b.layers) continue;
@@ -1004,18 +1570,73 @@ export function generateExteriorWallsFromMassing(
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i]!;
       const c = poly[(i + 1) % poly.length]!;
-      if (Math.hypot(c.x - a.x, c.y - a.y) < 0.4) continue;
-      walls.push({
-        id: `wall_ext_${ts}_${seq++}`,
-        floor,
-        x1: Math.round(a.x * 100) / 100,
-        y1: Math.round(a.y * 100) / 100,
-        x2: Math.round(c.x * 100) / 100,
-        y2: Math.round(c.y * 100) / 100,
-        thicknessMm: 240,
-        height: h,
-        kind: 'bearing',
-      });
+      const ex = c.x - a.x;
+      const ey = c.y - a.y;
+      const edgeLen = Math.hypot(ex, ey);
+      if (edgeLen < 0.4) continue;
+
+      if (!columns) {
+        walls.push({
+          id: `wall_ext_${ts}_${seq++}`,
+          floor,
+          x1: round2(a.x),
+          y1: round2(a.y),
+          x2: round2(c.x),
+          y2: round2(c.y),
+          thicknessMm,
+          height: h,
+          kind: 'bearing',
+        });
+        continue;
+      }
+
+      const ux = ex / edgeLen;
+      const uy = ey / edgeLen;
+      const nx = -uy;
+      const ny = ux;
+      const blocked: [number, number][] = [];
+      for (const col of activeCols) {
+        const perp = Math.abs((col.x - a.x) * nx + (col.y - a.y) * ny);
+        const { halfPerp } = columnExtentsOnAxis(col, ux, uy);
+        if (perp > halfPerp + wallHalfT + 0.2) continue;
+        const proj = (col.x - a.x) * ux + (col.y - a.y) * uy;
+        const trimBack = rayDistanceToColumnFace(col, -ux, -uy, wallHalfT);
+        const trimFwd = rayDistanceToColumnFace(col, ux, uy, wallHalfT);
+        const s = proj - trimBack;
+        const e = proj + trimFwd;
+        if (e > 0 && s < edgeLen) blocked.push([s, e]);
+      }
+
+      const merged = mergeIntervals(blocked);
+      let cursor = 0;
+      const subSpans: [number, number][] = [];
+      for (const [bs, be] of merged) {
+        if (be <= cursor) continue;
+        if (bs >= edgeLen) break;
+        if (bs - cursor >= 0.5) subSpans.push([cursor, Math.min(bs, edgeLen)]);
+        cursor = Math.max(cursor, be);
+      }
+      if (edgeLen - cursor >= 0.5) subSpans.push([cursor, edgeLen]);
+
+      for (const [s0, s1] of subSpans) {
+        const x1 = round2(a.x + ux * s0);
+        const y1 = round2(a.y + uy * s0);
+        const x2 = round2(a.x + ux * s1);
+        const y2 = round2(a.y + uy * s1);
+        if (Math.hypot(x2 - x1, y2 - y1) < 0.5) continue;
+        if (isDuplicateSeg(x1, y1, x2, y2)) continue;
+        walls.push({
+          id: `wall_ext_${ts}_${seq++}`,
+          floor,
+          x1,
+          y1,
+          x2,
+          y2,
+          thicknessMm,
+          height: h,
+          kind: 'bearing',
+        });
+      }
     }
   }
   return walls;
@@ -1098,9 +1719,9 @@ export function generateBeamsFromColumns(
 
 /**
  * 一键生成整栋建筑基础围护与结构骨架：
- * - 每层按体块真实多边形生成外围承重墙；
- * - 首层最长外墙居中开 1 扇双开主入口门；
- * - 各层长度 >= 4.5m 的外墙按 ~4.5m 节律自动布置常规窗（避开主入口门）；
+ * - 每层按体块真实多边形与柱网自动切分为柱间净跨外围承重墙；
+ * - 首层最宽柱间外墙居中开 1 扇双开主入口门；
+ * - 其余净跨 >= 2.2m 的柱间外墙各在跨中布置 1 扇常规窗（严格避柱、绝不卡柱）；
  * - 按柱网自动生成每层结构主梁。
  */
 export function generateFullBuildingShell(
@@ -1120,71 +1741,41 @@ export function generateFullBuildingShell(
       lv.floor,
       lv.floorHeight,
       walls.length,
+      columns,
     );
     walls.push(...floorWalls);
 
-    // 挑选首层最长外墙居中设双开主入口门
+    // 挑选首层最宽柱间外墙居中设双开主入口门
     let entryWallId: string | null = null;
-    let entryCenterOffset = -1;
     if (lv.floor === 1 && floorWalls.length > 0) {
-      let longest = floorWalls[0]!;
-      let longestLen = wallLengthM(longest);
+      let bestWall: PlanWall | null = null;
+      let bestClear = 0;
       for (const w of floorWalls) {
-        const l = wallLengthM(w);
-        if (l > longestLen) {
-          longest = w;
-          longestLen = l;
+        const spans = computeWallClearSpans(w, columns, 0.15);
+        const maxSpan = spans.reduce((m, [s, e]) => Math.max(m, e - s), 0);
+        if (maxSpan > bestClear) {
+          bestClear = maxSpan;
+          bestWall = w;
         }
       }
-      if (longestLen >= 3.0) {
-        entryWallId = longest.id;
-        entryCenterOffset = longestLen / 2;
-        const doorW = Math.min(2.0, Math.round((longestLen - 1.0) * 100) / 100);
-        const doorH = Math.min(2.4, Math.round((longest.height - 0.3) * 100) / 100);
-        openings.push(
-          clampOpeningToWall(
-            {
-              id: `op_shell_${ts}_${opSeq++}`,
-              wallId: longest.id,
-              kind: 'double-door',
-              offsetM: entryCenterOffset,
-              widthM: doorW,
-              heightM: doorH,
-              sillHeightM: 0,
-              swingDir: 1,
-            },
-            longest,
-          ),
-        );
+      if (bestWall && bestClear >= 2.2) {
+        const door = createCenteredOpeningOnWall(bestWall, [], 'double-door', columns);
+        if (door) {
+          entryWallId = bestWall.id;
+          openings.push({ ...door, id: `op_shell_${ts}_${opSeq++}` });
+        }
       }
     }
 
-    // 沿各层外墙按 ~4.5m 节律自动布置常规窗（避开主入口门与转角端垛）
+    // 其余每段柱间外墙（净跨 >= 2.2m 且墙高 >= 2.6m）仅在单体跨中设 1 扇避柱常规窗
     for (const w of floorWalls) {
-      const len = wallLengthM(w);
-      if (len < 4.5 || w.height < 2.6) continue;
-      const winCount = Math.max(1, Math.floor((len - 2.4) / 4.5));
-      for (let i = 0; i < winCount; i++) {
-        const offsetM =
-          winCount === 1
-            ? len / 2
-            : 1.2 + ((len - 2.4) * (i + 0.5)) / winCount;
-        if (w.id === entryWallId && Math.abs(offsetM - entryCenterOffset) < 2.15) continue;
-        openings.push(
-          clampOpeningToWall(
-            {
-              id: `op_shell_${ts}_${opSeq++}`,
-              wallId: w.id,
-              kind: 'window',
-              offsetM: Math.round(offsetM * 100) / 100,
-              widthM: 1.8,
-              heightM: 1.5,
-              sillHeightM: 0.9,
-              swingDir: 1,
-            },
-            w,
-          ),
-        );
+      if (w.id === entryWallId || w.height < 2.6) continue;
+      const spans = computeWallClearSpans(w, columns, 0.15);
+      const maxSpan = spans.reduce((m, [s, e]) => Math.max(m, e - s), 0);
+      if (maxSpan < 2.2) continue;
+      const win = createCenteredOpeningOnWall(w, [], 'window', columns);
+      if (win) {
+        openings.push({ ...win, id: `op_shell_${ts}_${opSeq++}` });
       }
     }
 
@@ -1236,15 +1827,21 @@ export function splitWallAtMidpoint(
   return { wallA, wallB, openings: nextOpenings };
 }
 
-/** 在指定墙体的最宽空闲实墙段居中插入一扇指定类型的门/窗，无足够净宽时返回 null。 */
+/** 在指定墙体的最宽空闲实墙段居中插入一扇指定类型的门/窗；传入 columns 时严格避开结构柱。 */
 export function createCenteredOpeningOnWall(
   wall: PlanWall,
   existingOpenings: PlanOpening[],
   kind: OpeningKind,
+  columns?: PlanColumn[],
 ): PlanOpening | null {
   const len = wallLengthM(wall);
   const meta = OPENING_KIND_META[kind];
   if (len < 0.7) return null;
+
+  const baseSpans: [number, number][] =
+    columns && columns.length > 0
+      ? computeWallClearSpans(wall, columns, 0.15)
+      : [[0.08, len - 0.08]];
 
   const occupied: [number, number][] = existingOpenings
     .filter((o) => o.wallId === wall.id)
@@ -1252,12 +1849,16 @@ export function createCenteredOpeningOnWall(
   occupied.sort((a, b) => a[0] - b[0]);
 
   const gaps: [number, number][] = [];
-  let cursor = 0.08;
-  for (const [s, e] of occupied) {
-    if (s - 0.08 > cursor) gaps.push([cursor, s - 0.08]);
-    cursor = Math.max(cursor, e + 0.08);
+  for (const [spanStart, spanEnd] of baseSpans) {
+    let cursor = spanStart;
+    for (const [s, e] of occupied) {
+      if (e + 0.08 <= cursor) continue;
+      if (s - 0.08 >= spanEnd) break;
+      if (s - 0.08 > cursor) gaps.push([cursor, Math.min(spanEnd, s - 0.08)]);
+      cursor = Math.max(cursor, e + 0.08);
+    }
+    if (spanEnd > cursor) gaps.push([cursor, spanEnd]);
   }
-  if (len - 0.08 > cursor) gaps.push([cursor, len - 0.08]);
 
   let bestGap: [number, number] | null = null;
   for (const g of gaps) {
@@ -1266,8 +1867,8 @@ export function createCenteredOpeningOnWall(
   if (!bestGap || bestGap[1] - bestGap[0] < 0.55) return null;
 
   const availW = bestGap[1] - bestGap[0];
-  const widthM = Math.max(0.5, Math.min(meta.defaultWidthM, Math.round(availW * 100) / 100));
-  const offsetM = Math.round(((bestGap[0] + bestGap[1]) / 2) * 100) / 100;
+  const widthM = Math.max(0.5, Math.min(meta.defaultWidthM, round2(availW)));
+  const offsetM = round2((bestGap[0] + bestGap[1]) / 2);
 
   return clampOpeningToWall(
     {
@@ -1281,6 +1882,7 @@ export function createCenteredOpeningOnWall(
       swingDir: 1,
     },
     wall,
+    columns,
   );
 }
 
@@ -1472,4 +2074,273 @@ export function computePlanBounds(massing: Massing | null, model: FloorPlanModel
 /** 墙段 / 梁段长度（米） */
 export function wallLengthM(wall: Pick<PlanWall, 'x1' | 'y1' | 'x2' | 'y2'>): number {
   return Math.round(Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) * 100) / 100;
+}
+
+/** 根据拖拽手柄（锚定对边/对角，支持任意旋转角）调整楼梯间宽高。 */
+export function resizeStairFromHandle(
+  orig: PlanStair,
+  handle: StairResizeHandle,
+  worldX: number,
+  worldY: number,
+  snapStep: number,
+): PlanStair {
+  const rad = ((Number(orig.rotDeg) || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = worldX - orig.x;
+  const dy = worldY - orig.y;
+  const lx = dx * cos + dy * sin;
+  const ly = -dx * sin + dy * cos;
+
+  const step = snapStep > 0 ? snapStep : 0.05;
+  const snapVal = (v: number) => Math.round(v / step) * step;
+  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+  if (orig.kind === 'spiral') {
+    const rawDiam =
+      handle === 'e' || handle === 'w'
+        ? Math.abs(lx) * 2
+        : handle === 'n' || handle === 's'
+          ? Math.abs(ly) * 2
+          : Math.hypot(lx, ly) * Math.SQRT2;
+    const diam = round2(clamp(snapVal(rawDiam), 1.6, 12));
+    return { ...orig, width: diam, depth: diam };
+  }
+
+  let left = -orig.width / 2;
+  let right = orig.width / 2;
+  let top = -orig.depth / 2;
+  let bottom = orig.depth / 2;
+
+  if (handle.includes('e')) {
+    const w = clamp(snapVal(lx - left), 1.2, 16);
+    right = left + w;
+  }
+  if (handle.includes('w')) {
+    const w = clamp(snapVal(right - lx), 1.2, 16);
+    left = right - w;
+  }
+  if (handle.includes('s')) {
+    const d = clamp(snapVal(ly - top), 1.5, 24);
+    bottom = top + d;
+  }
+  if (handle.includes('n')) {
+    const d = clamp(snapVal(bottom - ly), 1.5, 24);
+    top = bottom - d;
+  }
+
+  const localCx = (left + right) / 2;
+  const localCy = (top + bottom) / 2;
+  const nx = orig.x + localCx * cos - localCy * sin;
+  const ny = orig.y + localCx * sin + localCy * cos;
+
+  return {
+    ...orig,
+    x: round2(nx),
+    y: round2(ny),
+    width: round2(right - left),
+    depth: round2(bottom - top),
+  };
+}
+
+/**
+ * 移动指定轴线到新坐标（必须从拖拽起点的 baseModel 快照计算，防止滑过他轴时误吞构件）。
+ * linkStructure=true 时同步联动：轴上结构柱、梁端点、墙端点（含贴合柱面的柱间净跨墙）及门窗避柱居中。
+ */
+export function moveAxisInModel(
+  baseModel: FloorPlanModel,
+  axisId: string,
+  nextCoord: number,
+  linkStructure = true,
+): FloorPlanModel {
+  const target = baseModel.axes.find((a) => a.id === axisId);
+  if (!target) return baseModel;
+  const clampedCoord = round2(nextCoord);
+  const delta = round2(clampedCoord - target.coord);
+  if (Math.abs(delta) < 1e-4) return baseModel;
+
+  const nextAxes = baseModel.axes.map((a) =>
+    a.id === axisId ? { ...a, coord: clampedCoord } : a,
+  );
+  if (!linkStructure) {
+    return { ...baseModel, axes: nextAxes };
+  }
+
+  const isVert = target.orientation === 'vertical';
+  const origCoord = target.coord;
+  const tol = 0.15;
+
+  const linkedCols = baseModel.columns.filter((c) =>
+    Math.abs((isVert ? c.x : c.y) - origCoord) <= tol,
+  );
+  const linkedColIds = new Set(linkedCols.map((c) => c.id));
+
+  const nextColumns = baseModel.columns.map((c) => {
+    if (!linkedColIds.has(c.id)) return c;
+    return isVert ? { ...c, x: round2(c.x + delta) } : { ...c, y: round2(c.y + delta) };
+  });
+
+  const nextBeams = (baseModel.beams ?? []).map((bm) => {
+    const move1 = Math.abs((isVert ? bm.x1 : bm.y1) - origCoord) <= tol;
+    const move2 = Math.abs((isVert ? bm.x2 : bm.y2) - origCoord) <= tol;
+    if (!move1 && !move2) return bm;
+    return {
+      ...bm,
+      x1: move1 && isVert ? round2(bm.x1 + delta) : bm.x1,
+      y1: move1 && !isVert ? round2(bm.y1 + delta) : bm.y1,
+      x2: move2 && isVert ? round2(bm.x2 + delta) : bm.x2,
+      y2: move2 && !isVert ? round2(bm.y2 + delta) : bm.y2,
+    };
+  });
+
+  const endpointFollowsAxis = (px: number, py: number, wall: PlanWall): boolean => {
+    if (Math.abs((isVert ? px : py) - origCoord) <= tol) return true;
+    const wallHalfT = Math.max(0.08, wall.thicknessMm / 2000);
+    for (const col of linkedCols) {
+      if (wall.floor < col.startFloor || wall.floor > col.endFloor) continue;
+      const ext = columnExtentsOnAxis(col, isVert ? 1 : 0, isVert ? 0 : 1);
+      const dAlong = Math.abs((isVert ? px - col.x : py - col.y));
+      const dPerp = Math.abs((isVert ? py - col.y : px - col.x));
+      if (dAlong <= ext.halfAlong + tol && dPerp <= ext.halfPerp + wallHalfT + tol) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const oldWallById = new Map(baseModel.walls.map((w) => [w.id, w]));
+  const changedWallIds = new Set<string>();
+
+  const nextWalls = baseModel.walls.map((w) => {
+    const move1 = endpointFollowsAxis(w.x1, w.y1, w);
+    const move2 = endpointFollowsAxis(w.x2, w.y2, w);
+    if (!move1 && !move2) return w;
+    changedWallIds.add(w.id);
+    return {
+      ...w,
+      x1: move1 && isVert ? round2(w.x1 + delta) : w.x1,
+      y1: move1 && !isVert ? round2(w.y1 + delta) : w.y1,
+      x2: move2 && isVert ? round2(w.x2 + delta) : w.x2,
+      y2: move2 && !isVert ? round2(w.y2 + delta) : w.y2,
+    };
+  });
+
+  const nextWallById = new Map(nextWalls.map((w) => [w.id, w]));
+
+  const nextOpenings = (baseModel.openings ?? []).map((op) => {
+    if (!changedWallIds.has(op.wallId)) return op;
+    const oldWall = oldWallById.get(op.wallId);
+    const nextWall = nextWallById.get(op.wallId);
+    if (!oldWall || !nextWall) return op;
+    const oldSpans = computeWallClearSpans(oldWall, baseModel.columns, 0.15);
+    const wasCentered = oldSpans.some(([s, e]) => Math.abs(op.offsetM - (s + e) / 2) <= 0.18);
+    return wasCentered
+      ? centerOpeningInClearSpan(op, nextWall, nextColumns)
+      : clampOpeningToWall(op, nextWall, nextColumns);
+  });
+
+  return {
+    ...baseModel,
+    axes: nextAxes,
+    columns: nextColumns,
+    beams: nextBeams,
+    walls: nextWalls,
+    openings: nextOpenings,
+  };
+}
+
+/** 从选中轴线平行偏移生成一条新轴线；linkColumns=true 时同步在垂直轴交点复制柱网。 */
+export function addParallelAxisToModel(
+  model: FloorPlanModel,
+  sourceAxisId: string,
+  offsetM = 4,
+  linkColumns = true,
+): { model: FloorPlanModel; axis: AxisLine } {
+  const src = model.axes.find((a) => a.id === sourceAxisId);
+  if (!src) {
+    const fallback: AxisLine = {
+      id: `ax_v_${Date.now().toString(36)}`,
+      label: formatVerticalAxisLabel(model.axes.filter((a) => a.orientation === 'vertical').length),
+      orientation: 'vertical',
+      coord: 0,
+    };
+    return { model: { ...model, axes: [...model.axes, fallback] }, axis: fallback };
+  }
+
+  const isVert = src.orientation === 'vertical';
+  const sameAxes = model.axes.filter((a) => a.orientation === src.orientation);
+  const newCoord = round2(src.coord + offsetM);
+  const ts = Date.now().toString(36);
+  const newAxis: AxisLine = {
+    id: `ax_${isVert ? 'v' : 'h'}_${ts}_${sameAxes.length + 1}`,
+    label: isVert
+      ? formatVerticalAxisLabel(sameAxes.length)
+      : formatHorizontalAxisLabel(sameAxes.length),
+    orientation: src.orientation,
+    coord: newCoord,
+  };
+
+  let nextColumns = model.columns;
+  if (linkColumns) {
+    const perpAxes = model.axes.filter((a) => a.orientation !== src.orientation);
+    const added: PlanColumn[] = [];
+    let seq = model.columns.length + 1;
+    for (const pAxis of perpAxes) {
+      const srcCol = model.columns.find((c) => {
+        const along = isVert ? c.x : c.y;
+        const perp = isVert ? c.y : c.x;
+        return Math.abs(along - src.coord) <= 0.15 && Math.abs(perp - pAxis.coord) <= 0.15;
+      });
+      if (!srcCol) continue;
+      const cx = isVert ? newCoord : pAxis.coord;
+      const cy = isVert ? pAxis.coord : newCoord;
+      const exists = model.columns.some(
+        (c) => Math.abs(c.x - cx) <= 0.25 && Math.abs(c.y - cy) <= 0.25,
+      );
+      if (exists) continue;
+      added.push({
+        ...srcCol,
+        id: `col_ax_${ts}_${seq++}`,
+        x: round2(cx),
+        y: round2(cy),
+        axisRef: isVert ? `${newAxis.label}-${pAxis.label}` : `${pAxis.label}-${newAxis.label}`,
+      });
+    }
+    if (added.length > 0) nextColumns = [...model.columns, ...added];
+  }
+
+  return {
+    model: {
+      ...model,
+      axes: [...model.axes, newAxis],
+      columns: nextColumns,
+    },
+    axis: newAxis,
+  };
+}
+
+/** 按坐标升序重排全部纵/横轴号（GB/T 50104，字母跳过 I/O/Z），并刷新柱子 axisRef。 */
+export function relabelAxesByCoord(model: FloorPlanModel): FloorPlanModel {
+  const vSorted = model.axes
+    .filter((a) => a.orientation === 'vertical')
+    .sort((a, b) => a.coord - b.coord)
+    .map((a, idx) => ({ ...a, label: formatVerticalAxisLabel(idx) }));
+  const hSorted = model.axes
+    .filter((a) => a.orientation === 'horizontal')
+    .sort((a, b) => a.coord - b.coord)
+    .map((a, idx) => ({ ...a, label: formatHorizontalAxisLabel(idx) }));
+
+  const byId = new Map<string, AxisLine>([...vSorted, ...hSorted].map((a) => [a.id, a]));
+  const nextAxes = model.axes.map((a) => byId.get(a.id) ?? a);
+
+  const nextColumns = model.columns.map((c) => {
+    const vHit = vSorted.find((a) => Math.abs(a.coord - c.x) <= 0.15);
+    const hHit = hSorted.find((a) => Math.abs(a.coord - c.y) <= 0.15);
+    if (vHit && hHit) {
+      return { ...c, axisRef: `${vHit.label}-${hHit.label}` };
+    }
+    return c;
+  });
+
+  return { ...model, axes: nextAxes, columns: nextColumns };
 }

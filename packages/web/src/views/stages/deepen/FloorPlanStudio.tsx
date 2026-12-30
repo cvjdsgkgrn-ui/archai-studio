@@ -11,15 +11,20 @@ import {
   COLUMN_SHAPE_META,
   OPENING_KIND_META,
   ROOM_COLOR_PRESETS,
+  STAIR_KIND_META,
   WALL_KIND_META,
+  addParallelAxisToModel,
   buildInitialFloorPlanModel,
   clampOpeningToWall,
   computeAxisDimensions,
+  computeColumnBays,
   computeCutElevation,
   computeFloorPlanStats,
   computePlanBounds,
+  computeWallClearSpans,
   createCenteredOpeningOnWall,
   evaluateBeamVisible,
+  evaluateOpeningBayTarget,
   evaluateRoomVisible,
   evaluateSlabVoidVisible,
   evaluateWallCutStatus,
@@ -28,13 +33,18 @@ import {
   generateBeamsFromColumns,
   generateExteriorWallsFromMassing,
   generateFullBuildingShell,
+  moveAxisInModel,
   projectPointOntoWall,
   recomputeLevelElevations,
+  relabelAxesByCoord,
+  resizeStairFromHandle,
   resolveFloorLevels,
   roomAreaSqm,
   splitWallAtMidpoint,
   wallLengthM,
+  type AxisLine,
   type BeamKind,
+  type ColumnBay,
   type ColumnShape,
   type FloorLevelInfo,
   type FloorPlanModel,
@@ -48,6 +58,8 @@ import {
   type PlanSnapKind,
   type PlanStair,
   type PlanWall,
+  type StairKind,
+  type WallBayOpeningPreview,
   type WallKind,
 } from '../../../lib/floor-plan-model.js';
 import type { Massing, Project } from '../../../lib/types.js';
@@ -59,6 +71,7 @@ import {
   constrainAngle45,
   snapCoord,
   type OpenMenu,
+  type PlanDragState,
   type SnapStepOption,
   type ToolMode,
   type ViewMode,
@@ -214,9 +227,17 @@ export function FloorPlanStudio({
   const [brushBeamWidth, setBrushBeamWidth] = useState<number>(300);
   const [brushBeamDepth, setBrushBeamDepth] = useState<number>(650);
 
-  // 放门窗 / 放柱预设
-  const [placeOpeningKind, setPlaceOpeningKind] = useState<OpeningKind>('door');
+  // 放门窗 / 放柱 / 放楼梯 / 轴网联动预设
+  const [placeOpeningKind, setPlaceOpeningKind] = useState<OpeningKind>('window');
   const [placeColShape, setPlaceColShape] = useState<ColumnShape>('square');
+  const [placeStairKind, setPlaceStairKind] = useState<StairKind>('double-flight');
+  const [placeStairWidth, setPlaceStairWidth] = useState<number>(3.6);
+  const [placeStairDepth, setPlaceStairDepth] = useState<number>(6.6);
+  const [axisLinkStructure, setAxisLinkStructure] = useState<boolean>(true);
+  const [hoveredAxisId, setHoveredAxisId] = useState<string | null>(null);
+  const [wallDrawMode, setWallDrawMode] = useState<'bay' | 'free'>('bay');
+  const [hoveredBayId, setHoveredBayId] = useState<string | null>(null);
+  const [openingPreview, setOpeningPreview] = useState<WallBayOpeningPreview | null>(null);
 
   // 画墙 / 画梁交互草稿
   const [lineDraft, setLineDraft] = useState<{
@@ -239,25 +260,7 @@ export function FloorPlanStudio({
   const panDragRef = useRef<{ startClientX: number; startClientY: number; origPanX: number; origPanY: number } | null>(
     null,
   );
-  const dragRef = useRef<{
-    type:
-      | 'wall'
-      | 'wall-p1'
-      | 'wall-p2'
-      | 'beam'
-      | 'beam-p1'
-      | 'beam-p2'
-      | 'opening'
-      | 'column'
-      | 'stair'
-      | 'slab-void'
-      | 'room';
-    id: string;
-    startX: number;
-    startY: number;
-    orig: PlanWall | PlanBeam | PlanOpening | PlanColumn | PlanStair | PlanSlabVoid | PlanRoom;
-    snapshotPushed: boolean;
-  } | null>(null);
+  const dragRef = useRef<PlanDragState | null>(null);
 
   const bounds = useMemo(() => computePlanBounds(latestMassing, model), [latestMassing, model]);
   const margin = Math.max(7.2, Math.min(11, Math.max(bounds.width, bounds.height) * 0.2));
@@ -393,36 +396,126 @@ export function FloorPlanStudio({
     setSelection({ type: 'beam', id: beam.id });
   };
 
-  const placeOpeningAt = (wx: number, wy: number) => {
-    let bestWall: PlanWall | null = null;
-    let bestProj: { dist: number; offsetM: number; wallLen: number } | null = null;
+  const columnBays = useMemo(
+    () =>
+      computeColumnBays(
+        model.columns,
+        model.walls,
+        currentFloor,
+        latestMassing,
+        brushWallThickness,
+      ),
+    [model.columns, model.walls, currentFloor, latestMassing, brushWallThickness],
+  );
+
+  const clearSpansByWallId = useMemo(() => {
+    const map = new Map<string, [number, number][]>();
+    if (tool !== 'opening') return map;
     for (const w of model.walls) {
       if (evaluateWallCutStatus(w, currentFloor, model.cutOffsetM, levels) === 'hidden') continue;
-      const proj = projectPointOntoWall(wx, wy, w);
-      if (proj.wallLen < 0.6) continue;
-      if (!bestProj || proj.dist < bestProj.dist) {
-        bestWall = w;
-        bestProj = proj;
-      }
+      map.set(w.id, computeWallClearSpans(w, model.columns, 0.15));
     }
-    if (!bestWall || !bestProj || bestProj.dist > 2.5) return;
+    return map;
+  }, [tool, model.walls, model.columns, model.cutOffsetM, currentFloor, levels]);
 
-    const meta = OPENING_KIND_META[placeOpeningKind];
-    const opening = clampOpeningToWall(
-      {
-        id: `op_${Date.now().toString(36)}_${(model.openings ?? []).length + 1}`,
-        wallId: bestWall.id,
-        kind: placeOpeningKind,
-        offsetM: bestProj.offsetM,
-        widthM: meta.defaultWidthM,
-        heightM: meta.defaultHeightM,
-        sillHeightM: meta.defaultSillM,
-        swingDir: 1,
-      },
-      bestWall,
+  const handleToggleBayWall = useCallback(
+    (bay: ColumnBay) => {
+      if (bay.existingWallId) {
+        const removeId = bay.existingWallId;
+        updateModel((prev) => ({
+          ...prev,
+          walls: prev.walls.filter((w) => w.id !== removeId),
+          openings: (prev.openings ?? []).filter((o) => o.wallId !== removeId),
+        }));
+        setSelection(null);
+        setExportNotice('已移除此柱间墙体（⌘Z 可撤销）');
+        return;
+      }
+      const h = Math.max(0.3, Number(brushWallHeight) || currentLevel.floorHeight);
+      const wall: PlanWall = {
+        id: `wall_bay_${Date.now().toString(36)}_${model.walls.length + 1}`,
+        floor: currentFloor,
+        x1: bay.x1,
+        y1: bay.y1,
+        x2: bay.x2,
+        y2: bay.y2,
+        thicknessMm: brushWallThickness,
+        height: Math.round(h * 100) / 100,
+        kind: brushWallKind,
+      };
+      updateModel((prev) => ({ ...prev, walls: [...prev.walls, wall] }));
+      setSelection({ type: 'wall', id: wall.id });
+    },
+    [brushWallHeight, brushWallKind, brushWallThickness, currentFloor, currentLevel.floorHeight, model.walls.length],
+  );
+
+  const findNearestWallForOpening = useCallback(
+    (wx: number, wy: number): { wall: PlanWall; offsetM: number; dist: number } | null => {
+      let best: { wall: PlanWall; offsetM: number; dist: number; inside: boolean } | null = null;
+      for (const w of model.walls) {
+        if (evaluateWallCutStatus(w, currentFloor, model.cutOffsetM, levels) === 'hidden') continue;
+        const proj = projectPointOntoWall(wx, wy, w);
+        if (proj.wallLen < 0.6 || proj.dist > 2.5) continue;
+        const inside = proj.offsetM >= 0.05 && proj.offsetM <= proj.wallLen - 0.05;
+        if (
+          !best ||
+          (inside && !best.inside && proj.dist <= best.dist + 0.6) ||
+          (inside === best.inside && proj.dist < best.dist)
+        ) {
+          best = { wall: w, offsetM: proj.offsetM, dist: proj.dist, inside };
+        }
+      }
+      return best ? { wall: best.wall, offsetM: best.offsetM, dist: best.dist } : null;
+    },
+    [currentFloor, levels, model.cutOffsetM, model.walls],
+  );
+
+  const placeOpeningAt = (wx: number, wy: number) => {
+    const hit = findNearestWallForOpening(wx, wy);
+    if (!hit) return;
+    const target = evaluateOpeningBayTarget(
+      hit.wall,
+      model.columns,
+      model.openings ?? [],
+      hit.offsetM,
+      placeOpeningKind,
+      `op_${Date.now().toString(36)}_${(model.openings ?? []).length + 1}`,
     );
-    updateModel((prev) => ({ ...prev, openings: [...(prev.openings ?? []), opening] }));
-    setSelection({ type: 'opening', id: opening.id });
+    if (!target) return;
+
+    if (target.status === 'too-narrow') {
+      setExportNotice(target.reason ?? '该柱间净跨过窄，无法在不碰柱的情况下开洞');
+      return;
+    }
+
+    if (target.status === 'remove' && target.existingOpening) {
+      const rmId = target.existingOpening.id;
+      updateModel((prev) => ({
+        ...prev,
+        openings: (prev.openings ?? []).filter((o) => o.id !== rmId),
+      }));
+      setSelection(null);
+      setExportNotice(`已移除此跨${OPENING_KIND_META[placeOpeningKind].label}（⌘Z 可撤销）`);
+      return;
+    }
+
+    if (target.status === 'replace' && target.existingOpening && target.candidateOpening) {
+      const repId = target.existingOpening.id;
+      const nextOp = target.candidateOpening;
+      updateModel((prev) => ({
+        ...prev,
+        openings: (prev.openings ?? []).map((o) => (o.id === repId ? nextOp : o)),
+      }));
+      setSelection({ type: 'opening', id: nextOp.id });
+      setExportNotice(`已替换为${OPENING_KIND_META[placeOpeningKind].label}（跨中对齐，避柱）`);
+      return;
+    }
+
+    if (target.candidateOpening) {
+      const nextOp = target.candidateOpening;
+      updateModel((prev) => ({ ...prev, openings: [...(prev.openings ?? []), nextOp] }));
+      setSelection({ type: 'opening', id: nextOp.id });
+    }
   };
 
   const handleWheelZoom = (e: React.WheelEvent<SVGSVGElement>) => {
@@ -448,6 +541,10 @@ export function FloorPlanStudio({
     const pt = clientToWorld(e.clientX, e.clientY, tool !== 'opening');
 
     if (tool === 'wall' || tool === 'beam') {
+      if (tool === 'wall' && wallDrawMode === 'bay') {
+        // 柱间点放模式下，空白处点击不生成墙体（仅点击两柱间虚线跨槽位触发）
+        return;
+      }
       if (!lineDraft || lineDraft.mode !== tool) {
         setLineDraft({ mode: tool, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
       } else {
@@ -461,7 +558,8 @@ export function FloorPlanStudio({
     }
 
     if (tool === 'opening') {
-      placeOpeningAt(pt.x, pt.y);
+      const rawPt = clientToWorldRaw(e.clientX, e.clientY);
+      placeOpeningAt(rawPt.x, rawPt.y);
       return;
     }
 
@@ -504,15 +602,17 @@ export function FloorPlanStudio({
     }
 
     if (tool === 'stair') {
+      const w = Math.max(1.2, Math.min(16, Number(placeStairWidth) || 3.6));
+      const d = placeStairKind === 'spiral' ? w : Math.max(1.5, Math.min(24, Number(placeStairDepth) || 6.6));
       const stair: PlanStair = {
         id: `stair_${Date.now().toString(36)}_${model.stairs.length + 1}`,
         label: `${model.stairs.length + 1}# 楼梯间`,
         x: pt.x,
         y: pt.y,
-        width: 3.6,
-        depth: 6.6,
+        width: Math.round(w * 100) / 100,
+        depth: Math.round(d * 100) / 100,
         rotDeg: 0,
-        kind: 'double-flight',
+        kind: placeStairKind,
         startFloor: 1,
         endFloor: maxFloor,
       };
@@ -563,6 +663,59 @@ export function FloorPlanStudio({
     }
 
     const drag = dragRef.current;
+    if (drag?.type === 'axis') {
+      const shouldRecord = !drag.snapshotPushed;
+      if (shouldRecord) drag.snapshotPushed = true;
+      const origAxis = drag.orig as AxisLine;
+      const rawPt = clientToWorldRaw(e.clientX, e.clientY);
+      const delta = origAxis.orientation === 'vertical' ? rawPt.x - drag.startX : rawPt.y - drag.startY;
+      const nextCoord = snapCoord(origAxis.coord + delta, snapStep > 0 ? snapStep : 0.05);
+      const base = drag.origModel ?? model;
+      updateModel(
+        () => moveAxisInModel(base, drag.id, nextCoord, axisLinkStructure),
+        { recordHistory: shouldRecord },
+      );
+      return;
+    }
+    if (drag?.type === 'stair-resize') {
+      const shouldRecord = !drag.snapshotPushed;
+      if (shouldRecord) drag.snapshotPushed = true;
+      const origStair = drag.orig as PlanStair;
+      const rawPt = clientToWorldRaw(e.clientX, e.clientY);
+      const resized = resizeStairFromHandle(
+        origStair,
+        drag.resizeHandle ?? 'se',
+        rawPt.x,
+        rawPt.y,
+        snapStep,
+      );
+      updateModel(
+        (prev) => ({
+          ...prev,
+          stairs: prev.stairs.map((s) => (s.id === drag.id ? resized : s)),
+        }),
+        { recordHistory: shouldRecord },
+      );
+      return;
+    }
+    if (tool === 'opening' && !drag) {
+      const rawPt = clientToWorldRaw(e.clientX, e.clientY);
+      const hit = findNearestWallForOpening(rawPt.x, rawPt.y);
+      if (!hit) {
+        setOpeningPreview(null);
+      } else {
+        setOpeningPreview(
+          evaluateOpeningBayTarget(
+            hit.wall,
+            model.columns,
+            model.openings ?? [],
+            hit.offsetM,
+            placeOpeningKind,
+          ),
+        );
+      }
+      return;
+    }
     const pt = clientToWorld(e.clientX, e.clientY, tool !== 'opening', drag?.id);
     if ((tool === 'wall' || tool === 'beam') && lineDraft) {
       const endPt = e.shiftKey ? constrainAngle45(lineDraft.x1, lineDraft.y1, pt.x, pt.y) : pt;
@@ -599,7 +752,7 @@ export function FloorPlanStudio({
             walls: nextWalls,
             openings: updatedWall
               ? (prev.openings ?? []).map((o) =>
-                  o.wallId === updatedWall.id ? clampOpeningToWall(o, updatedWall) : o,
+                  o.wallId === updatedWall.id ? clampOpeningToWall(o, updatedWall, prev.columns) : o,
                 )
               : prev.openings,
           };
@@ -637,7 +790,7 @@ export function FloorPlanStudio({
       const rawPt = clientToWorldRaw(e.clientX, e.clientY);
       const proj = projectPointOntoWall(rawPt.x, rawPt.y, hostWall);
       const snappedOffset = snapCoord(proj.offsetM, snapStep > 0 ? Math.min(snapStep, 0.25) : 0);
-      const nextOp = clampOpeningToWall({ ...orig, offsetM: snappedOffset }, hostWall);
+      const nextOp = clampOpeningToWall({ ...orig, offsetM: snappedOffset }, hostWall, model.columns);
       updateModel(
         (prev) => ({
           ...prev,
@@ -693,14 +846,22 @@ export function FloorPlanStudio({
     } else if (drag.type === 'column') {
       const orig = drag.orig as PlanColumn;
       updateModel(
-        (prev) => ({
-          ...prev,
-          columns: prev.columns.map((c) =>
+        (prev) => {
+          const nextColumns = prev.columns.map((c) =>
             c.id === drag.id
               ? { ...c, x: snapCoord(orig.x + dx, snapStep), y: snapCoord(orig.y + dy, snapStep) }
               : c,
-          ),
-        }),
+          );
+          const wMap = new Map(prev.walls.map((w) => [w.id, w]));
+          return {
+            ...prev,
+            columns: nextColumns,
+            openings: (prev.openings ?? []).map((o) => {
+              const hw = wMap.get(o.wallId);
+              return hw ? clampOpeningToWall(o, hw, nextColumns) : o;
+            }),
+          };
+        },
         { recordHistory: shouldRecord },
       );
     } else if (drag.type === 'stair') {
@@ -815,9 +976,9 @@ export function FloorPlanStudio({
   const handleQuickAddOpening = (wallId: string, kind: OpeningKind) => {
     const wall = model.walls.find((w) => w.id === wallId);
     if (!wall) return;
-    const created = createCenteredOpeningOnWall(wall, model.openings ?? [], kind);
+    const created = createCenteredOpeningOnWall(wall, model.openings ?? [], kind, model.columns);
     if (!created) {
-      setExportNotice('该墙段剩余净宽不足，无法自动插入门窗');
+      setExportNotice('该墙段剩余净宽不足，无法在不碰柱的前提下自动插入门窗');
       return;
     }
     updateModel((prev) => ({ ...prev, openings: [...(prev.openings ?? []), created] }));
@@ -847,13 +1008,14 @@ export function FloorPlanStudio({
       currentFloor,
       currentLevel.floorHeight,
       model.walls.length,
+      model.columns,
     );
     if (created.length === 0) {
       setExportNotice('当前楼层没有可用的上游体块轮廓');
       return;
     }
     updateModel((prev) => ({ ...prev, walls: [...prev.walls, ...created] }));
-    setExportNotice(`已按 ${currentLevel.label} 体块轮廓生成 ${created.length} 段外围承重墙`);
+    setExportNotice(`已按 ${currentLevel.label} 体块轮廓生成 ${created.length} 段柱间外围承重墙`);
   };
 
   const handleGenerateColumnBeams = () => {
@@ -938,8 +1100,38 @@ export function FloorPlanStudio({
     });
   };
 
+  const handleMoveAxis = useCallback(
+    (axisId: string, nextCoord: number) => {
+      updateModel((prev) => moveAxisInModel(prev, axisId, nextCoord, axisLinkStructure));
+    },
+    [axisLinkStructure],
+  );
+
+  const handleAddParallelAxis = useCallback(
+    (sourceAxisId: string) => {
+      let createdId: string | null = null;
+      updateModel((prev) => {
+        const res = addParallelAxisToModel(prev, sourceAxisId, 4, axisLinkStructure);
+        createdId = res.axis.id;
+        return res.model;
+      });
+      if (createdId) setSelection({ type: 'axis', id: createdId });
+      setExportNotice('已新增平行轴线（⌘Z 可撤销）');
+    },
+    [axisLinkStructure],
+  );
+
+  const handleRelabelAxes = useCallback(() => {
+    updateModel((prev) => relabelAxesByCoord(prev));
+    setExportNotice('已按坐标顺序重排轴号（GB/T 50104）');
+  }, []);
+
   const handleDuplicateSelected = useCallback(() => {
     if (!selection) return;
+    if (selection.type === 'axis') {
+      handleAddParallelAxis(selection.id);
+      return;
+    }
     const ts = Date.now().toString(36);
     if (selection.type === 'wall') {
       const src = model.walls.find((w) => w.id === selection.id);
@@ -1047,6 +1239,11 @@ export function FloorPlanStudio({
       updateModel((prev) => ({
         ...prev,
         rooms: (prev.rooms ?? []).filter((r) => r.id !== selection.id),
+      }));
+    } else if (selection.type === 'axis') {
+      updateModel((prev) => ({
+        ...prev,
+        axes: prev.axes.filter((a) => a.id !== selection.id),
       }));
     }
     setSelection(null);
@@ -1375,6 +1572,8 @@ export function FloorPlanStudio({
     selection?.type === 'slab-void' ? slabVoids.find((sv) => sv.id === selection.id) ?? null : null;
   const selectedRoom =
     selection?.type === 'room' ? rooms.find((r) => r.id === selection.id) ?? null : null;
+  const selectedAxis =
+    selection?.type === 'axis' ? model.axes.find((a) => a.id === selection.id) ?? null : null;
 
   const visibleColumns = model.columns.filter(
     (c) => currentFloor >= c.startFloor && currentFloor <= c.endFloor,
@@ -1393,6 +1592,8 @@ export function FloorPlanStudio({
   const toggleTool = (next: ToolMode) => {
     setTool(next);
     setLineDraft(null);
+    setHoveredBayId(null);
+    setOpeningPreview(null);
     setOpenMenu('none');
   };
 
@@ -1549,6 +1750,32 @@ export function FloorPlanStudio({
             <div className="flex flex-wrap items-center gap-2">
               {tool === 'wall' ? (
                 <>
+                  <div className="flex items-center overflow-hidden rounded-md border border-line bg-surface-2 p-0.5">
+                    {(
+                      [
+                        ['bay', '柱间点放'],
+                        ['free', '自由画墙'],
+                      ] as const
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        aria-pressed={wallDrawMode === m}
+                        onClick={() => {
+                          setWallDrawMode(m);
+                          setLineDraft(null);
+                          setHoveredBayId(null);
+                        }}
+                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
+                          wallDrawMode === m
+                            ? 'bg-accent text-surface'
+                            : 'text-muted hover:text-ink'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                   <select
                     aria-label="笔刷墙体类型"
                     value={brushWallKind}
@@ -1595,6 +1822,13 @@ export function FloorPlanStudio({
                     />
                     m
                   </label>
+                  {wallDrawMode === 'bay' ? (
+                    <span className="hidden text-faint 2xl:inline">
+                      {columnBays.length === 0
+                        ? '当前层柱网不足，请先放柱或切「自由画墙」'
+                        : '点两柱间虚线跨放墙/移除'}
+                    </span>
+                  ) : null}
                 </>
               ) : null}
 
@@ -1665,6 +1899,7 @@ export function FloorPlanStudio({
                       {OPENING_KIND_META[k].label}
                     </button>
                   ))}
+                  <span className="hidden text-faint xl:inline">点墙跨即在跨中生成/移除（自动避柱）</span>
                 </>
               ) : null}
 
@@ -1692,7 +1927,62 @@ export function FloorPlanStudio({
                 <span className="text-muted">点击画布放置楼板洞口 / 中庭挑空</span>
               ) : null}
               {tool === 'stair' ? (
-                <span className="text-muted">点击画布放置楼梯间（默认 1F → {maxFloor}F）</span>
+                <>
+                  <select
+                    aria-label="笔刷楼梯形式"
+                    value={placeStairKind}
+                    onChange={(e) => {
+                      const nextKind = e.target.value as StairKind;
+                      setPlaceStairKind(nextKind);
+                      if (nextKind === 'spiral') {
+                        setPlaceStairWidth(3.2);
+                        setPlaceStairDepth(3.2);
+                      }
+                    }}
+                    className={compactSelectClass}
+                  >
+                    {(Object.keys(STAIR_KIND_META) as StairKind[]).map((k) => (
+                      <option key={k} value={k}>
+                        {STAIR_KIND_META[k].label}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="flex items-center gap-1 text-muted">
+                    {placeStairKind === 'spiral' ? '直径' : '宽'}
+                    <input
+                      aria-label="笔刷楼梯宽"
+                      type="number"
+                      min={1.2}
+                      max={16}
+                      step={0.1}
+                      value={placeStairWidth}
+                      onChange={(e) => {
+                        const v = Math.max(1.2, Math.min(16, Number(e.target.value) || 3.6));
+                        setPlaceStairWidth(v);
+                        if (placeStairKind === 'spiral') setPlaceStairDepth(v);
+                      }}
+                      className={compactInputClass}
+                    />
+                    m
+                  </label>
+                  {placeStairKind !== 'spiral' ? (
+                    <label className="flex items-center gap-1 text-muted">
+                      深
+                      <input
+                        aria-label="笔刷楼梯深"
+                        type="number"
+                        min={1.5}
+                        max={24}
+                        step={0.1}
+                        value={placeStairDepth}
+                        onChange={(e) => setPlaceStairDepth(Math.max(1.5, Math.min(24, Number(e.target.value) || 6.6)))}
+                        className={compactInputClass}
+                      />
+                      m
+                    </label>
+                  ) : null}
+                  <span className="hidden text-faint 2xl:inline">点击放置；选中可拖边/角缩放</span>
+                </>
               ) : null}
               {tool === 'room' ? (
                 <span className="text-muted">点击画布放置房间标注（自动计算㎡并导出 A-ROOM）</span>
@@ -1727,6 +2017,28 @@ export function FloorPlanStudio({
                     <span className="num inline-flex items-center gap-1 font-medium text-ink">
                       <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
                       已选房间 · {selectedRoom.name} ({roomAreaSqm(selectedRoom)}㎡)
+                    </span>
+                  ) : selectedStair ? (
+                    <span className="num inline-flex items-center gap-1 font-medium text-ink">
+                      <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                      已选楼梯 · {selectedStair.label} ({selectedStair.width}×{selectedStair.depth}m)
+                    </span>
+                  ) : selectedAxis ? (
+                    <span className="num inline-flex items-center gap-1.5 font-medium text-ink">
+                      <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                      已选轴线 · 轴 {selectedAxis.label} ({selectedAxis.orientation === 'vertical' ? 'X' : 'Y'}={selectedAxis.coord}m)
+                      <button
+                        type="button"
+                        aria-pressed={axisLinkStructure}
+                        onClick={() => setAxisLinkStructure((v) => !v)}
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                          axisLinkStructure
+                            ? 'border-accent/40 bg-accent-soft text-ink'
+                            : 'border-line bg-surface-2 text-muted'
+                        }`}
+                      >
+                        {axisLinkStructure ? '联动柱墙梁 ✓' : '仅移轴线'}
+                      </button>
                     </span>
                   ) : (
                     <span className="text-faint">点击 2D/3D 任意构件联动精编</span>
@@ -1796,6 +2108,11 @@ export function FloorPlanStudio({
                 selection={selection}
                 selectedWall={selectedWall}
                 selectedBeam={selectedBeam}
+                selectedStair={selectedStair}
+                selectedAxis={selectedAxis}
+                hoveredAxisId={hoveredAxisId}
+                setHoveredAxisId={setHoveredAxisId}
+                axisLinkStructure={axisLinkStructure}
                 setSelection={setSelection}
                 openings={openings}
                 visibleColumns={visibleColumns}
@@ -1809,6 +2126,14 @@ export function FloorPlanStudio({
                 measureDraft={measureDraft}
                 snapHint={snapHint}
                 setSnapHint={setSnapHint}
+                wallDrawMode={wallDrawMode}
+                columnBays={columnBays}
+                hoveredBayId={hoveredBayId}
+                setHoveredBayId={setHoveredBayId}
+                onToggleBayWall={handleToggleBayWall}
+                openingPreview={openingPreview}
+                setOpeningPreview={setOpeningPreview}
+                clearSpansByWallId={clearSpansByWallId}
                 brushWallThickness={brushWallThickness}
                 brushWallHeight={brushWallHeight}
                 brushBeamWidth={brushBeamWidth}
@@ -1878,6 +2203,13 @@ export function FloorPlanStudio({
             selectedSlabVoid,
             selectedStair,
             selectedRoom,
+            selectedAxis,
+            axes: model.axes,
+            axisLinkStructure,
+            onToggleAxisLinkStructure: () => setAxisLinkStructure((v) => !v),
+            onMoveAxis: handleMoveAxis,
+            onAddParallelAxis: handleAddParallelAxis,
+            onRelabelAxes: handleRelabelAxes,
             onUpdateModel: (updater) => updateModel(updater),
             onRotateSelected: handleRotateSelected,
             onDuplicateSelected: handleDuplicateSelected,

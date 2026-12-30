@@ -266,4 +266,21 @@ describe('facade-elevation', () => {
     expect(roofDxf).toContain('A-ROOF-CANOPY');
     expect(roofDxf.trim().endsWith('EOF')).toBe(true);
   });
+
+  it('无实测门窗的楼层段补齐参数化 suggestedOpenings 且不污染 wwrPct 统计', () => {
+    const spec = FACADE_PRESETS[0]!;
+    const proj = projectElevationView(sampleMassing, sampleFloorPlan, 'south', spec);
+
+    expect(proj.openings).toHaveLength(2);
+    expect(proj.wwrPct).toBe(4.3);
+    expect(proj.suggestedOpenings.length).toBeGreaterThan(0);
+    expect(proj.suggestedOpenings.every((o) => o.isSuggested)).toBe(true);
+    // 1F 已有实测门窗，不应再往 1F 重复塞示意窗
+    expect(proj.suggestedOpenings.every((o) => o.z0 >= 4.0)).toBe(true);
+    // 退台裙房在北/南立面有明确 depthRank 区分前背景
+    const stepped = projectElevationView(steppedFlatMassing, sampleFloorPlan, 'south', spec);
+    expect(stepped.blocks[0]?.depthRank).toBeLessThan(stepped.blocks[1]!.depthRank);
+    expect(stepped.roofBulkheads).toHaveLength(1);
+    expect(stepped.blocks[0]?.floorElevs).toEqual([4.2]);
+  });
 });

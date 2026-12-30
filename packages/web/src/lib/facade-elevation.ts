@@ -9,6 +9,7 @@ import {
   wallLengthM,
   type FloorLevelInfo,
   type FloorPlanModel,
+  type OpeningKind,
 } from './floor-plan-model.js';
 import type { Massing, MassingBlock, Project, StyleRecord } from './types.js';
 
@@ -268,12 +269,26 @@ interface ProjectedBlock {
   roofHeight: number;
   roofType: 'flat' | 'shed' | 'gable' | 'hip';
   depthOrder: number;
+  depthRank: number;
+  floorElevs: number[];
+  steppedTiers?: Array<{ u0: number; u1: number; z0: number; z1: number }>;
   isCut: boolean;
 }
 
 interface ProjectedOpening {
   id: string;
   kind: 'door' | 'window';
+  rawKind?: OpeningKind;
+  isSuggested?: boolean;
+  u0: number;
+  u1: number;
+  z0: number;
+  z1: number;
+}
+
+interface ProjectedRoofBulkhead {
+  id: string;
+  label: string;
   u0: number;
   u1: number;
   z0: number;
@@ -306,6 +321,8 @@ export interface ElevationProjection {
   gridLines: ProjectedGridLine[];
   blocks: ProjectedBlock[];
   openings: ProjectedOpening[];
+  suggestedOpenings: ProjectedOpening[];
+  roofBulkheads: ProjectedRoofBulkhead[];
   stairs: ProjectedStair[];
   facadeAreaM2: number;
   openingAreaM2: number;
@@ -490,6 +507,39 @@ export function projectElevationView(
           : view === 'section-bb'
             ? midX >= b.ox - 0.1 && midX <= b.ox + b.mW + 0.1
             : false;
+      const floorElevs = levels
+        .map((lv) => lv.elev)
+        .filter((ev) => ev > z0 + 0.25 && ev < z1 - 0.25);
+
+      let steppedTiers: Array<{ u0: number; u1: number; z0: number; z1: number }> | undefined;
+      if (Array.isArray(b.insets) && b.insets.some((ins) => ins && (ins.n || ins.s || ins.e || ins.w))) {
+        const layers = Math.max(1, Number(b.layers) || 1);
+        const heights =
+          Array.isArray(b.heights) && b.heights.length >= layers
+            ? b.heights
+            : Array.from({ length: layers }, () => Math.max(3, Number(b.floorH) || 4.0));
+        let curZ = z0;
+        const tiers: Array<{ u0: number; u1: number; z0: number; z1: number }> = [];
+        for (let i = 0; i < layers; i += 1) {
+          const ins = b.insets[i] ?? { n: 0, s: 0, e: 0, w: 0 };
+          const x0 = b.ox + (Number(ins.w) || 0);
+          const x1 = b.ox + b.mW - (Number(ins.e) || 0);
+          const y0 = b.oy + (Number(ins.n) || 0);
+          const y1 = b.oy + b.mD - (Number(ins.s) || 0);
+          const tuA = mapU(x0, y0);
+          const tuB = mapU(x1, y1);
+          const fh = Math.max(2.2, Number(heights[i]) || 3.6);
+          tiers.push({
+            u0: Math.min(tuA, tuB),
+            u1: Math.max(tuA, tuB),
+            z0: curZ,
+            z1: curZ + fh,
+          });
+          curZ += fh;
+        }
+        steppedTiers = tiers;
+      }
+
       return {
         id: b.id,
         label: b.label,
@@ -500,10 +550,22 @@ export function projectElevationView(
         roofHeight,
         roofType,
         depthOrder: depthOf(b.ox + b.mW / 2, b.oy + b.mD / 2),
+        depthRank: 1,
+        floorElevs,
+        ...(steppedTiers ? { steppedTiers } : {}),
         isCut,
       };
     })
     .sort((a, b) => a.depthOrder - b.depthOrder);
+
+  if (blocks.length > 1) {
+    const minD = blocks[0]!.depthOrder;
+    const maxD = blocks[blocks.length - 1]!.depthOrder;
+    const spanD = maxD - minD;
+    blocks.forEach((b, idx) => {
+      b.depthRank = spanD > 1e-4 ? (b.depthOrder - minD) / spanD : idx / (blocks.length - 1);
+    });
+  }
 
   // 投影轴网线
   const targetOrientation =
@@ -545,11 +607,131 @@ export function projectElevationView(
     openings.push({
       id: op.id,
       kind: OPENING_KIND_META[op.kind].category,
+      rawKind: op.kind,
+      isSuggested: false,
       u0,
       u1,
       z0,
       z1,
     });
+  }
+
+  // 出屋面楼梯间塔楼轮廓（平屋面立面/剖面增加真实天际线起伏）
+  const maxFloor = levels.length;
+  const roofBulkheads: ProjectedRoofBulkhead[] = [];
+  if (view !== 'roof') {
+    for (const s of plan.stairs) {
+      if (s.endFloor < maxFloor) continue;
+      const uA = mapU(s.x - s.width / 2, s.y - s.depth / 2);
+      const uB = mapU(s.x + s.width / 2, s.y + s.depth / 2);
+      const bu0 = Math.min(uA, uB);
+      const bu1 = Math.max(uA, uB);
+      const hostBlock = [...blocks]
+        .reverse()
+        .find((b) => b.roofType === 'flat' && bu0 >= b.u0 - 0.2 && bu1 <= b.u1 + 0.2);
+      if (!hostBlock) continue;
+      roofBulkheads.push({
+        id: `bh_${s.id}`,
+        label: s.label,
+        u0: bu0,
+        u1: bu1,
+        z0: hostBlock.z1,
+        z1: hostBlock.z1 + 2.6,
+      });
+    }
+  }
+
+  // 参数化示意立面分窗：仅对「当前无实测门窗洞口重叠」的楼层段补齐，绝不污染 proj.openings / wwrPct 统计
+  const suggestedOpenings: ProjectedOpening[] = [];
+  const isSectionView = view === 'section-aa' || view === 'section-bb';
+  if (!isSectionView && view !== 'roof') {
+    const wwrRatio = Math.max(0.2, Math.min(0.68, spec.targetWwrPct / 100));
+    const isRibbonPreset = spec.presetId === 'parametric-tech';
+    const frontBlockId = blocks[blocks.length - 1]?.id;
+
+    for (const b of blocks) {
+      const span = b.u1 - b.u0;
+      if (span < 4.5) continue;
+      const zStops = [b.z0, ...b.floorElevs, b.z1];
+      for (let fi = 0; fi < zStops.length - 1; fi += 1) {
+        const fz0 = zStops[fi]!;
+        const fz1 = zStops[fi + 1]!;
+        const fh = fz1 - fz0;
+        if (fh < 2.6) continue;
+
+        const hasReal = openings.some(
+          (o) =>
+            o.u1 > b.u0 + 0.4 &&
+            o.u0 < b.u1 - 0.4 &&
+            o.z1 > fz0 + 0.4 &&
+            o.z0 < fz1 - 0.4,
+        );
+        if (hasReal) continue;
+
+        const margin = Math.max(0.9, Math.min(1.8, span * 0.06));
+        const usable = span - margin * 2;
+        if (usable < 2.2) continue;
+
+        const isGround = fi === 0 && fz0 < 0.5;
+        const isMainEntryFace = isGround && b.id === frontBlockId && view === 'south' && span >= 9;
+        const bayTarget = Math.max(2.6, Math.min(5.2, spec.moduleM * (spec.moduleM < 2.2 ? 2 : 1.5)));
+        const bayCount = Math.max(1, Math.floor(usable / bayTarget));
+        const bayPitch = usable / bayCount;
+        const entryIdx = isMainEntryFace ? Math.floor(bayCount / 2) : -1;
+
+        for (let bi = 0; bi < bayCount; bi += 1) {
+          const bayCenter = b.u0 + margin + (bi + 0.5) * bayPitch;
+          if (bi === entryIdx) {
+            const dw = Math.min(3.4, bayPitch * 0.72);
+            const dh = Math.min(fh - 0.7, 3.0);
+            suggestedOpenings.push({
+              id: `sug_${b.id}_f${fi}_e`,
+              kind: 'door',
+              rawKind: 'double-door',
+              isSuggested: true,
+              u0: Math.round((bayCenter - dw / 2) * 100) / 100,
+              u1: Math.round((bayCenter + dw / 2) * 100) / 100,
+              z0: fz0,
+              z1: Math.round((fz0 + dh) * 100) / 100,
+            });
+            continue;
+          }
+
+          if (isRibbonPreset && !isGround) {
+            const ww = bayPitch * 0.92;
+            const sill = fz0 + Math.max(0.85, fh * 0.24);
+            const head = fz1 - Math.max(0.55, fh * 0.16);
+            suggestedOpenings.push({
+              id: `sug_${b.id}_f${fi}_r${bi}`,
+              kind: 'window',
+              rawKind: 'window',
+              isSuggested: true,
+              u0: Math.round((bayCenter - ww / 2) * 100) / 100,
+              u1: Math.round((bayCenter + ww / 2) * 100) / 100,
+              z0: Math.round(sill * 100) / 100,
+              z1: Math.round(head * 100) / 100,
+            });
+            continue;
+          }
+
+          const sill = isGround ? fz0 + 0.12 : fz0 + Math.max(0.85, fh * 0.22);
+          const head = fz1 - Math.max(0.52, fh * 0.14);
+          const winH = Math.max(1.2, head - sill);
+          const widthFraction = Math.max(0.38, Math.min(0.78, (wwrRatio * fh) / winH));
+          const ww = Math.max(1.1, bayPitch * widthFraction);
+          suggestedOpenings.push({
+            id: `sug_${b.id}_f${fi}_w${bi}`,
+            kind: 'window',
+            rawKind: isGround ? 'french-window' : 'window',
+            isSuggested: true,
+            u0: Math.round((bayCenter - ww / 2) * 100) / 100,
+            u1: Math.round((bayCenter + ww / 2) * 100) / 100,
+            z0: Math.round(sill * 100) / 100,
+            z1: Math.round(head * 100) / 100,
+          });
+        }
+      }
+    }
   }
 
   // 剖面模式下投影楼梯间梯段
@@ -576,12 +758,14 @@ export function projectElevationView(
   const maxU = Math.max(...blocks.map((b) => b.u1), 24);
   const spanM = Math.round(Math.max(1, maxU - minU) * 100) / 100;
   const canopyAdd = spec.terraceCanopy !== 'none' ? Math.max(0, spec.canopyHeightM) : 0;
+  const bulkheadTop = roofBulkheads.length > 0 ? Math.max(...roofBulkheads.map((bh) => bh.z1)) : 0;
   const maxHeightM =
     Math.round(
       Math.max(
         ...blocks.map((b) =>
           b.roofType === 'flat' ? b.z1 + Math.max(b.roofHeight, canopyAdd) : b.z1 + b.roofHeight,
         ),
+        bulkheadTop,
         4.5,
       ) * 100,
     ) / 100;
@@ -605,6 +789,8 @@ export function projectElevationView(
     gridLines,
     blocks,
     openings,
+    suggestedOpenings,
+    roofBulkheads,
     stairs,
     facadeAreaM2,
     openingAreaM2,
@@ -833,6 +1019,7 @@ export function buildElevationDxf(
     } else {
       if (b.roofHeight > 0.05) {
         entities.push(...dxfElevRect('A-ELEV-OUTLINE', b.u0, b.z1, b.u1, b.z1 + b.roofHeight));
+        entities.push(dxfElevLine('A-ELEV-OUTLINE', b.u0 - 0.1, b.z1 + b.roofHeight + 0.08, b.u1 + 0.1, b.z1 + b.roofHeight + 0.08));
       }
       // 平屋面露台构架 / 采光天窗 / 雨棚
       if (spec.terraceCanopy !== 'none' && b.u1 - b.u0 >= 4) {
@@ -850,35 +1037,49 @@ export function buildElevationDxf(
       }
     }
 
-    // 剖面楼板线
+    // 剖面楼板线 / 立面层间腰线
     if (ELEVATION_VIEW_META[proj.view].isSection) {
       for (const lv of proj.levels) {
         if (lv.elev > b.z0 + 0.1 && lv.elev < b.z1 - 0.1) {
           entities.push(...dxfElevRect('A-ELEV-SLAB', b.u0, lv.elev - 0.18, b.u1, lv.elev));
         }
       }
-    } else if (spec.shadingStyle !== 'none') {
-      const step = Math.max(0.8, spec.moduleM);
-      if (spec.shadingStyle === 'louver-v' || spec.shadingStyle === 'fin') {
-        for (let u = b.u0 + step; u < b.u1 - 0.2; u += step) {
-          entities.push(dxfElevLine('A-ELEV-SHADE', u, b.z0, u, b.z1));
-        }
-      } else {
-        for (const lv of proj.levels) {
-          if (lv.elev >= b.z0 && lv.elev <= b.z1) {
-            entities.push(dxfElevLine('A-ELEV-SHADE', b.u0 - 0.25, lv.elev, b.u1 + 0.25, lv.elev));
+    } else {
+      for (const fe of b.floorElevs) {
+        entities.push(dxfElevLine('A-ELEV-SLAB', b.u0, fe, b.u1, fe));
+        entities.push(dxfElevLine('A-ELEV-SLAB', b.u0, fe - 0.18, b.u1, fe - 0.18));
+      }
+      if (spec.shadingStyle !== 'none') {
+        const step = Math.max(0.8, spec.moduleM);
+        if (spec.shadingStyle === 'louver-v' || spec.shadingStyle === 'fin') {
+          for (let u = b.u0 + step; u < b.u1 - 0.2; u += step) {
+            entities.push(dxfElevLine('A-ELEV-SHADE', u, b.z0, u, b.z1));
+          }
+        } else {
+          for (const lv of proj.levels) {
+            if (lv.elev >= b.z0 && lv.elev <= b.z1) {
+              entities.push(dxfElevLine('A-ELEV-SHADE', b.u0 - 0.25, lv.elev, b.u1 + 0.25, lv.elev));
+            }
           }
         }
       }
     }
   }
 
-  // 5) 门窗投影洞口
+  // 5) 门窗投影洞口（含竖向分梃与上亮子横梃）
   for (const op of proj.openings) {
     entities.push(...dxfElevRect('A-ELEV-OPEN', op.u0, op.z0, op.u1, op.z1));
+    const ow = op.u1 - op.u0;
+    const oh = op.z1 - op.z0;
     if (op.kind === 'window') {
-      const mid = (op.u0 + op.u1) / 2;
-      entities.push(dxfElevLine('A-ELEV-OPEN', mid, op.z0, mid, op.z1));
+      const mullions = ow >= 2.2 ? 2 : ow >= 1.1 ? 1 : 0;
+      for (let mi = 1; mi <= mullions; mi += 1) {
+        const mu = op.u0 + (ow * mi) / (mullions + 1);
+        entities.push(dxfElevLine('A-ELEV-OPEN', mu, op.z0, mu, op.z1));
+      }
+      if (oh >= 1.6) {
+        entities.push(dxfElevLine('A-ELEV-OPEN', op.u0, op.z1 - 0.45, op.u1, op.z1 - 0.45));
+      }
     }
   }
 

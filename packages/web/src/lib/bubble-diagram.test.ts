@@ -87,4 +87,19 @@ describe('bubble-diagram', () => {
     expect(fromBrief.nodes.map((n) => n.label)).toEqual(['门厅', '报告厅']);
     expect(fromBrief.edges.length).toBe(1);
   });
+
+  it('默认 organic 模式留出开放空间且 packed 模式仍可用', () => {
+    const nodes: BubbleNode[] = [
+      { id: 'n1', label: 'A', area: 300, kind: 'volume', floors: 2, x: 22, y: 28, color: '#93c5fd' },
+      { id: 'n2', label: 'B', area: 300, kind: 'volume', floors: 2, x: 76, y: 30, color: '#86efac' },
+      { id: 'n3', label: 'C', area: 200, kind: 'plaza', floors: 0, x: 50, y: 78, color: '#fcd34d' },
+    ];
+    const organic = solveBubblesToZones(nodes, [], 2400, { mode: 'organic' });
+    const packed = solveBubblesToZones(nodes, [], 2400, { mode: 'packed' });
+    const organicArea = organic.zones.reduce((s, z) => s + z.area, 0);
+    const packedArea = packed.zones.reduce((s, z) => s + z.area, 0);
+    expect(organicArea).toBeLessThan(packedArea);
+    expect(organic.analysis).toContain('自由留白落位');
+    expect(packed.analysis).toContain('铺满划分');
+  });
 });

@@ -128,7 +128,7 @@ describe('ZoneEditor', () => {
     expect(screen.getByText('阅览厅')).toBeInTheDocument();
     expect(screen.getByText('中庭广场')).toBeInTheDocument();
     expect(screen.getAllByText('360 ㎡')).toHaveLength(2);
-    expect(screen.getByText('15%')).toBeInTheDocument();
+    expect(screen.getByText('15% / 85%')).toBeInTheDocument();
   });
 
   it('新增分区、输入框聚焦时 ⌘S 保存并触发成功提示', () => {

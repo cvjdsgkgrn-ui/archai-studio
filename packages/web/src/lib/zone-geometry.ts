@@ -168,3 +168,234 @@ export function distributeRects(
   }
   return result;
 }
+
+export type ZoneShapePreset = 'rect' | 'l-shape' | 'chamfer' | 'trapezoid' | 'oct' | 'free-poly';
+
+/** 0–100 归一化多边形面积（shoelace 公式，单位：%²）。 */
+export function polygonAreaPct(poly: readonly { x: number; y: number }[]): number {
+  if (poly.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < poly.length; i += 1) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(sum) / 2;
+}
+
+/** 更新多边形顶点后重算紧外接框 { x, y, w, h } 与真实多边形占地面积。 */
+export function updateZonePolygon<
+  T extends { x: number; y: number; w: number; h: number; area: number; polygon?: { x: number; y: number }[] },
+>(zone: T, rawPoly: readonly { x: number; y: number }[], siteArea: number): T {
+  const poly = rawPoly.map((p) => ({
+    x: round2(clamp(p.x, 0, 100)),
+    y: round2(clamp(p.y, 0, 100)),
+  }));
+  if (poly.length < 3) return zone;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  const w = Math.max(1, round2(maxX - minX));
+  const h = Math.max(1, round2(maxY - minY));
+  const area = Math.round((polygonAreaPct(poly) / 10000) * siteArea * 10) / 10;
+  return {
+    ...zone,
+    x: round2(minX),
+    y: round2(minY),
+    w: clamp(w, 1, 100 - round2(minX)),
+    h: clamp(h, 1, 100 - round2(minY)),
+    area,
+    polygon: poly,
+  };
+}
+
+/** 将分区一键切换为常见建筑平面轮廓（矩形 / L 形 / 切角 / 梯形 / 八角 / 自由顶点）。 */
+export function zoneShapePreset<
+  T extends { x: number; y: number; w: number; h: number; area: number; polygon?: { x: number; y: number }[] },
+>(zone: T, preset: ZoneShapePreset, siteArea: number): T {
+  const { x, y, w, h } = zone;
+  const rx = round2(x + w);
+  const by = round2(y + h);
+  if (preset === 'rect') {
+    const rest = { ...zone };
+    delete rest.polygon;
+    return { ...rest, area: zoneArea(w, h, siteArea) };
+  }
+  if (preset === 'free-poly') {
+    if (zone.polygon && zone.polygon.length >= 3) return zone;
+    return updateZonePolygon(
+      zone,
+      [
+        { x, y },
+        { x: rx, y },
+        { x: rx, y: by },
+        { x, y: by },
+      ],
+      siteArea,
+    );
+  }
+  if (preset === 'l-shape') {
+    const cx = round2(w * 0.42);
+    const cy = round2(h * 0.42);
+    return updateZonePolygon(
+      zone,
+      [
+        { x, y },
+        { x: rx, y },
+        { x: rx, y: by - cy },
+        { x: rx - cx, y: by - cy },
+        { x: rx - cx, y: by },
+        { x, y: by },
+      ],
+      siteArea,
+    );
+  }
+  if (preset === 'chamfer') {
+    const c = round2(Math.min(w, h) * 0.28);
+    return updateZonePolygon(
+      zone,
+      [
+        { x, y },
+        { x: rx, y },
+        { x: rx, y: by - c },
+        { x: rx - c, y: by },
+        { x, y: by },
+      ],
+      siteArea,
+    );
+  }
+  if (preset === 'trapezoid') {
+    const inset = round2(w * 0.18);
+    return updateZonePolygon(
+      zone,
+      [
+        { x: x + inset, y },
+        { x: rx - inset * 0.4, y },
+        { x: rx, y: by },
+        { x, y: by },
+      ],
+      siteArea,
+    );
+  }
+  // oct：八角切角亭/展厅轮廓
+  const cx = round2(w * 0.24);
+  const cy = round2(h * 0.24);
+  return updateZonePolygon(
+    zone,
+    [
+      { x: x + cx, y },
+      { x: rx - cx, y },
+      { x: rx, y: y + cy },
+      { x: rx, y: by - cy },
+      { x: rx - cx, y: by },
+      { x: x + cx, y: by },
+      { x, y: by - cy },
+      { x, y: y + cy },
+    ],
+    siteArea,
+  );
+}
+
+/** 收缩并推开全部分区，在块与块之间留出明确路网/步行廊道净距（单位：米）。 */
+export function addCorridorSpacing<
+  T extends { x: number; y: number; w: number; h: number; area: number; polygon?: { x: number; y: number }[] },
+>(zones: readonly T[], gapM: number, siteW: number, siteD: number, siteArea: number): T[] {
+  if (zones.length === 0) return [];
+  const halfGapX = Math.max(0.5, Math.min(gapM / 2, siteW * 0.08));
+  const halfGapY = Math.max(0.5, Math.min(gapM / 2, siteD * 0.08));
+  const minW = Math.max(MIN_M, siteW * 0.04);
+  const minH = Math.max(MIN_M, siteD * 0.04);
+
+  return zones.map((z) => {
+    const r = zoneRect(z, siteW, siteD);
+    const shrinkX = Math.min(halfGapX, Math.max(0, (r.w - minW) / 2));
+    const shrinkY = Math.min(halfGapY, Math.max(0, (r.h - minH) / 2));
+    const nextRect: RectM = {
+      x: r.x + shrinkX,
+      y: r.y + shrinkY,
+      w: Math.max(minW, r.w - shrinkX * 2),
+      h: Math.max(minH, r.h - shrinkY * 2),
+    };
+    return rectToZone(z, nextRect, siteW, siteD, siteArea);
+  });
+}
+
+function zonePoly(z: { x: number; y: number; w: number; h: number; polygon?: { x: number; y: number }[] }) {
+  if (z.polygon && z.polygon.length >= 3) return z.polygon;
+  return [
+    { x: z.x, y: z.y },
+    { x: z.x + z.w, y: z.y },
+    { x: z.x + z.w, y: z.y + z.h },
+    { x: z.x, y: z.y + z.h },
+  ];
+}
+
+function pointInPolyStrict(px: number, py: number, poly: readonly { x: number; y: number }[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const a = poly[i]!;
+    const b = poly[j]!;
+    if (a.y > py !== b.y > py) {
+      const ix = ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x;
+      if (px < ix) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function segCrossProper(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  c: { x: number; y: number },
+  d: { x: number; y: number },
+): boolean {
+  const cross = (p: { x: number; y: number }, q: { x: number; y: number }, r: { x: number; y: number }) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = cross(a, b, c);
+  const d2 = cross(a, b, d);
+  const d3 = cross(c, d, a);
+  const d4 = cross(c, d, b);
+  return ((d1 > 1e-4 && d2 < -1e-4) || (d1 < -1e-4 && d2 > 1e-4)) &&
+    ((d3 > 1e-4 && d4 < -1e-4) || (d3 < -1e-4 && d4 > 1e-4));
+}
+
+/** 精确判断两个分区是否重叠（支持 L 形等凹多边形，避免院落嵌入 L 形缺口时误报重叠）。 */
+export function zonesOverlap(
+  a: { x: number; y: number; w: number; h: number; polygon?: { x: number; y: number }[] },
+  b: { x: number; y: number; w: number; h: number; polygon?: { x: number; y: number }[] },
+): boolean {
+  const eps = 1e-3;
+  if (!(a.x < b.x + b.w - eps && a.x + a.w > b.x + eps && a.y < b.y + b.h - eps && a.y + a.h > b.y + eps)) {
+    return false;
+  }
+  if (!a.polygon?.length && !b.polygon?.length) return true;
+
+  const pa = zonePoly(a);
+  const pb = zonePoly(b);
+  for (let i = 0; i < pa.length; i += 1) {
+    const a1 = pa[i]!;
+    const a2 = pa[(i + 1) % pa.length]!;
+    for (let j = 0; j < pb.length; j += 1) {
+      if (segCrossProper(a1, a2, pb[j]!, pb[(j + 1) % pb.length]!)) return true;
+    }
+  }
+  // 采样内部顶点与各边中点向内缩微小距离判定包含关系
+  const sampleInside = (src: readonly { x: number; y: number }[], target: readonly { x: number; y: number }[]) => {
+    const cx = src.reduce((s, p) => s + p.x, 0) / src.length;
+    const cy = src.reduce((s, p) => s + p.y, 0) / src.length;
+    for (const p of src) {
+      const ix = p.x + (cx - p.x) * 0.02;
+      const iy = p.y + (cy - p.y) * 0.02;
+      if (pointInPolyStrict(ix, iy, target)) return true;
+    }
+    return pointInPolyStrict(cx, cy, target);
+  };
+  return sampleInside(pa, pb) || sampleInside(pb, pa);
+}

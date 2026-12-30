@@ -1,11 +1,27 @@
 import { Button } from '../../../components/Button.js';
 import { Input, Label, Select, Textarea } from '../../../components/Field.js';
-import { MIN_M, clamp, zoneArea } from '../../../lib/zone-geometry.js';
+import {
+  MIN_M,
+  clamp,
+  polygonAreaPct,
+  rectToZone,
+  zoneShapePreset,
+  type ZoneShapePreset,
+} from '../../../lib/zone-geometry.js';
 import type { Zone } from '../../../lib/types.js';
 
 export function isBuildable(kind: string) {
   return kind === 'volume' || kind === 'support';
 }
+
+const SHAPE_PRESETS: Array<[ZoneShapePreset, string]> = [
+  ['rect', '矩形'],
+  ['l-shape', 'L 形'],
+  ['chamfer', '切角'],
+  ['trapezoid', '梯形'],
+  ['oct', '八角'],
+  ['free-poly', '自由顶点'],
+];
 
 interface ZoneInspectorProps {
   zone: Zone;
@@ -35,8 +51,10 @@ export function ZoneInspector({
     h: (zone.h / 100) * siteD,
   };
 
-  // 实时占地：跟着宽/深输入走，不等保存回填 zone.area。
-  const liveArea = Math.round(rect.w * rect.h * 10) / 10;
+  const hasPoly = Boolean(zone.polygon && zone.polygon.length >= 3);
+  const liveArea = hasPoly
+    ? Math.round((polygonAreaPct(zone.polygon!) / 10000) * siteArea * 10) / 10
+    : Math.round(rect.w * rect.h * 10) / 10;
 
   const setRect = (patch: Partial<typeof rect>) => {
     let x = patch.x ?? rect.x;
@@ -45,11 +63,7 @@ export function ZoneInspector({
     const h = Math.max(MIN_M, patch.h ?? rect.h);
     x = clamp(x, 0, Math.max(0, siteW - w));
     y = clamp(y, 0, Math.max(0, siteD - h));
-    const xPct = Math.round((x / siteW) * 100 * 100) / 100;
-    const yPct = Math.round((y / siteD) * 100 * 100) / 100;
-    const wPct = Math.round((w / siteW) * 100 * 100) / 100;
-    const hPct = Math.round((h / siteD) * 100 * 100) / 100;
-    onChange({ ...zone, x: xPct, y: yPct, w: wPct, h: hPct, area: zoneArea(wPct, hPct, siteArea) });
+    onChange(rectToZone(zone, { x, y, w, h }, siteW, siteD, siteArea));
   };
 
   const gross = isBuildable(zone.kind)
@@ -77,6 +91,31 @@ export function ZoneInspector({
           maxLength={30}
           onChange={(e) => onChange({ ...zone, label: e.target.value })}
         />
+      </div>
+
+      <div>
+        <Label hint={hasPoly ? `${zone.polygon!.length} 顶点` : '矩形'}>平面形态</Label>
+        <div className="grid grid-cols-3 gap-1">
+          {SHAPE_PRESETS.map(([preset, label]) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => onChange(zoneShapePreset(zone, preset, siteArea))}
+              className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                (preset === 'rect' && !hasPoly) || (preset === 'free-poly' && hasPoly)
+                  ? 'border-accent/40 bg-accent-soft text-ink'
+                  : 'border-line bg-surface-2/60 text-muted hover:text-ink'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {hasPoly ? (
+          <p className="mt-1 text-[10.5px] leading-snug text-faint">
+            画布可直接拖拽顶点调整轮廓，点边中点新增顶点，双击顶点删除。
+          </p>
+        ) : null}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
@@ -156,7 +195,7 @@ export function ZoneInspector({
 
       <div className="rounded-lg border border-line bg-surface-2/60 px-2.5 py-2">
         <div className="flex items-baseline justify-between">
-          <span className="text-[11px] text-muted">占地</span>
+          <span className="text-[11px] text-muted">占地{hasPoly ? '（多边形）' : ''}</span>
           <span className="num text-[13px] font-semibold text-ink">{liveArea} ㎡</span>
         </div>
         {isBuildable(zone.kind) ? (

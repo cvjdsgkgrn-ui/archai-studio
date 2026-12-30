@@ -109,10 +109,11 @@ export function renderStairWalkArrow2D(
   if (stair.kind === 'spiral') return null;
   const halfW = stair.width / 2;
   const halfD = stair.depth / 2;
+  const landD = Math.min(1.0, Math.max(0.35, stair.depth * 0.22));
   const lx = -halfW * 0.5;
   const rx = halfW * 0.5;
-  const yBot = halfD - 0.9;
-  const yTop = -halfD + 0.95;
+  const yBot = halfD - landD * 0.78;
+  const yTop = -halfD + landD * 0.78;
 
   if (mode === 'top') {
     return (

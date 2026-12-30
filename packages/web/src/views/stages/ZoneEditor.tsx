@@ -11,12 +11,15 @@ import { ErrorNote } from '../../components/ErrorNote.js';
 import { useWorkspaceUi } from '../../components/Notifications.js';
 import { ZoneCanvas } from '../../components/ZoneCanvas.js';
 import {
+  addCorridorSpacing,
   clamp,
   distributeRects,
   rectToZone,
   unionRect,
+  updateZonePolygon,
   zoneArea,
   zoneRect,
+  zonesOverlap,
 } from '../../lib/zone-geometry.js';
 import { useUpdateZoning } from '../../lib/queries.js';
 import type { Zone, Zoning } from '../../lib/types.js';
@@ -45,6 +48,7 @@ export function ZoneEditor({
   const [clipNote, setClipNote] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [snap, setSnap] = useState(true);
+  const [drawMode, setDrawMode] = useState<'select' | 'draw-poly'>('select');
   const [undoStack, setUndoStack] = useState<Zone[][]>([]);
   const [redoStack, setRedoStack] = useState<Zone[][]>([]);
   const zonesRef = useRef(zones);
@@ -84,15 +88,17 @@ export function ZoneEditor({
       for (let j = i + 1; j < zones.length; j += 1) {
         const a = zones[i]!;
         const b = zones[j]!;
-        if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) {
+        if (zonesOverlap(a, b)) {
           overlaps.push(`${a.label} × ${b.label}`);
         }
       }
     }
+    const openSpacePct = Math.max(0, Math.round((1 - coverage) * 1000) / 10);
     return {
       footprint: Math.round(footprint * 10) / 10,
       gross: Math.round(gross * 10) / 10,
       coverage: Math.round(coverage * 1000) / 10,
+      openSpacePct,
       far: zoning.site_area > 0 ? Math.round((gross / zoning.site_area) * 100) / 100 : 0,
       overlap: coverage > 1.05 || overlaps.length > 0,
       overlaps,
@@ -139,6 +145,39 @@ export function ZoneEditor({
     };
     setZones([...zones, zone]);
     setSelectedIds([id]);
+  };
+
+  const handleCompleteDrawPoly = (polyPct: { x: number; y: number }[]) => {
+    if (polyPct.length < 3) return;
+    pushHistory();
+    const id = `zp${Date.now().toString(36)}`;
+    const base: Zone = {
+      id,
+      label: `自由分区 ${zones.length + 1}`,
+      kind: 'volume',
+      weight: 10,
+      floors: 2,
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      area: 0,
+      color: '',
+      note: '自由绘制多边形分区',
+    };
+    const next = updateZonePolygon(base, polyPct, zoning.site_area);
+    setZones([...zones, next]);
+    setSelectedIds([id]);
+    setDrawMode('select');
+    notify({ tone: 'ok', title: `已绘制多边形分区（${next.area} ㎡）` });
+  };
+
+  const handleAddSpacing = () => {
+    if (zones.length === 0) return;
+    pushHistory();
+    const spaced = addCorridorSpacing(zones, 3, zoning.site_w, zoning.site_d, zoning.site_area);
+    setZones(spaced);
+    setClipNote('已为各分区四周收缩留出约 3 m 路网/步行廊道间距；请点击“保存分区”落库。');
   };
 
   const deleteSelected = async () => {
@@ -334,17 +373,21 @@ export function ZoneEditor({
               canUndo={undoStack.length > 0}
               canRedo={redoStack.length > 0}
               snap={snap}
+              drawMode={drawMode}
               hasSiteBoundary={Boolean(siteBoundary && siteBoundary.length >= 3)}
               clipNote={clipNote}
               onSave={save}
               onReset={() => {
                 setClipNote(null);
+                setDrawMode('select');
                 setZones(zoning.zones);
               }}
               onUndo={undo}
               onRedo={redo}
               onSnapChange={setSnap}
               onClipToSite={clipToSite}
+              onToggleDrawPoly={() => setDrawMode((m) => (m === 'draw-poly' ? 'select' : 'draw-poly'))}
+              onAddSpacing={handleAddSpacing}
               onAddZone={addZone}
             />
             <div className="min-h-0 flex-1">
@@ -361,6 +404,9 @@ export function ZoneEditor({
                 onChange={setZones}
                 onEditStart={pushHistory}
                 snap={snap}
+                drawMode={drawMode}
+                onCompleteDrawPoly={handleCompleteDrawPoly}
+                onCancelDrawPoly={() => setDrawMode('select')}
                 fillHeight
                 frameless
               />
@@ -415,8 +461,8 @@ export function ZoneEditor({
         items={[
           { label: '占地合计', value: `${stats.footprint} ㎡` },
           {
-            label: '基地覆盖',
-            value: `${stats.coverage}%`,
+            label: '覆盖 / 路网留白',
+            value: `${stats.coverage}% / ${stats.openSpacePct}%`,
             tone: stats.overlap ? 'warning' : 'default',
           },
           { label: '体量楼层面积', value: `${stats.gross} ㎡` },
