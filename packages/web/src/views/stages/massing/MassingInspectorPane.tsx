@@ -68,7 +68,19 @@ export interface MassingInspectorPaneProps {
   facadeDepth: number;
   savingMeta: boolean;
   targets: DesignTargetsReport;
-  onSculptBlock: (action: 'chamfer' | 'lshape' | 'doubleHeight' | 'piloti' | 'cantilever' | 'terrace') => void;
+  onSculptBlock: (
+    action:
+      | 'chamfer'
+      | 'lshape'
+      | 'roundCorners'
+      | 'organicPod'
+      | 'courtyardU'
+      | 'doubleHeight'
+      | 'piloti'
+      | 'splitLevel'
+      | 'cantilever'
+      | 'terrace',
+  ) => void;
   onAddSkybridge: () => void;
   onApplyPreset: (preset: MorphologyPresetId) => void;
   onDesignNotesChange: (notes: string) => void;

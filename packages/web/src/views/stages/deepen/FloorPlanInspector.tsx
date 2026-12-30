@@ -1251,7 +1251,7 @@ export function FloorPlanInspector({
           </label>
           <label className="flex flex-col gap-1">
             <span className={FIELD_LABEL}>
-              {selectedStair.kind === 'spiral' ? '直径 (m)' : '宽度 (m)'}
+              {selectedStair.kind === 'spiral' || selectedStair.kind === 'curved' ? '直径 (m)' : '宽度 (m)'}
             </span>
             <input
               aria-label="楼梯间宽度"
@@ -1266,7 +1266,7 @@ export function FloorPlanInspector({
                   ...prev,
                   stairs: prev.stairs.map((s) =>
                     s.id === selectedStair.id
-                      ? s.kind === 'spiral'
+                      ? s.kind === 'spiral' || s.kind === 'curved'
                         ? { ...s, width, depth: width }
                         : { ...s, width }
                       : s,
@@ -1278,7 +1278,7 @@ export function FloorPlanInspector({
           </label>
           <label className="flex flex-col gap-1">
             <span className={FIELD_LABEL}>
-              {selectedStair.kind === 'spiral' ? '深度 (同步)' : '深度 (m)'}
+              {selectedStair.kind === 'spiral' || selectedStair.kind === 'curved' ? '深度 (同步)' : '深度 (m)'}
             </span>
             <input
               aria-label="楼梯间深度"
@@ -1293,7 +1293,7 @@ export function FloorPlanInspector({
                   ...prev,
                   stairs: prev.stairs.map((s) =>
                     s.id === selectedStair.id
-                      ? s.kind === 'spiral'
+                      ? s.kind === 'spiral' || s.kind === 'curved'
                         ? { ...s, width: depth, depth }
                         : { ...s, depth }
                       : s,
@@ -1312,6 +1312,8 @@ export function FloorPlanInspector({
                   ['标准 3.6×6.6', 3.6, 6.6, 'double-flight'],
                   ['宽厅 4.4×7.8', 4.4, 7.8, 'double-flight'],
                   ['旋梯 Ø3.2', 3.2, 3.2, 'spiral'],
+                  ['弧形大梯 Ø4.8', 4.8, 4.8, 'curved'],
+                  ['剪刀梯 4.0×7.2', 4.0, 7.2, 'scissor'],
                 ] as [string, number, number, StairKind][]
               ).map(([label, w, d, k]) => (
                 <button

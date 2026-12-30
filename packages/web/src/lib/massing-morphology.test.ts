@@ -5,9 +5,13 @@ import {
   chamferBlock,
   createSkybridgeBlock,
   evaluateDesignTargets,
+  roundCornersBlock,
+  sculptCourtyardUBlock,
+  sculptOrganicPodBlock,
   toggleBlockSteppedTerrace,
   toggleGroundDoubleHeight,
   togglePilotiLift,
+  toggleSplitLevelBlock,
   toggleTopCantilever,
 } from './massing-morphology.js';
 import type { MassingBlock } from './types.js';
@@ -99,5 +103,33 @@ describe('massing-morphology', () => {
     expect(report.items.find((i) => i.key === 'gfa')?.status).toBe('ok');
     expect(report.debatePrinciples).toEqual(['南向退台留出公共屋顶花园']);
     expect(report.debateConstraints).toEqual(['主入口保持首层通高']);
+  });
+
+  it('支持圆角流线体、椭圆异形体、U 形呼吸院、错层 +1.8m 及 biophilic/organic 整案原型', () => {
+    const rounded = roundCornersBlock(BASE_BLOCK);
+    expect(rounded.polygon).toHaveLength(16);
+    expect(roundCornersBlock(rounded).polygon).toBeUndefined();
+
+    const organicPod = sculptOrganicPodBlock(BASE_BLOCK);
+    expect(organicPod.polygon).toHaveLength(16);
+    expect(sculptOrganicPodBlock(organicPod).polygon).toBeUndefined();
+
+    const uCourt = sculptCourtyardUBlock(BASE_BLOCK);
+    expect(uCourt.polygon).toHaveLength(8);
+    expect(sculptCourtyardUBlock(uCourt).polygon).toBeUndefined();
+
+    const split = toggleSplitLevelBlock(BASE_BLOCK);
+    expect(split.baseElev).toBe(1.8);
+    expect(toggleSplitLevelBlock(split).baseElev).toBe(0);
+
+    const b2: MassingBlock = { ...BASE_BLOCK, id: 'b2', label: '辅楼', ox: 42, oy: 12, mW: 16, mD: 14 };
+    const bio = applySchemePrototype([BASE_BLOCK, b2], 'biophilic');
+    expect(bio[0]?.polygon).toHaveLength(8);
+    expect(bio[0]?.insets?.[2]?.s).toBeGreaterThan(0);
+    expect(bio[1]?.baseElev).toBe(1.8);
+
+    const org = applySchemePrototype([BASE_BLOCK, b2], 'organic');
+    expect(org[0]?.polygon).toHaveLength(16);
+    expect(org[1]?.polygon).toHaveLength(16);
   });
 });

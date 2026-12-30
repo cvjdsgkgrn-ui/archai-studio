@@ -29,6 +29,7 @@ import {
   evaluateSlabVoidVisible,
   evaluateWallCutStatus,
   findBestPlanSnap,
+  findNearestColumnBay,
   generateAxesAndColumns,
   generateBeamsFromColumns,
   generateExteriorWallsFromMassing,
@@ -542,7 +543,16 @@ export function FloorPlanStudio({
 
     if (tool === 'wall' || tool === 'beam') {
       if (tool === 'wall' && wallDrawMode === 'bay') {
-        // 柱间点放模式下，空白处点击不生成墙体（仅点击两柱间虚线跨槽位触发）
+        const rawPt = clientToWorldRaw(e.clientX, e.clientY);
+        const bayHitRadius = Math.max(2.2, (baseVbW * 0.045) / zoom);
+        const hitBay = findNearestColumnBay(columnBays, rawPt.x, rawPt.y, bayHitRadius);
+        if (hitBay) {
+          handleToggleBayWall(hitBay);
+        } else if (columnBays.length === 0) {
+          setExportNotice('当前层柱网不足，请先点「补全柱网」或切到「自由画墙」');
+        } else {
+          setExportNotice('未点中柱间跨：请点击两柱之间的蓝色虚线跨，或切到「自由画墙」');
+        }
         return;
       }
       if (!lineDraft || lineDraft.mode !== tool) {
@@ -603,7 +613,8 @@ export function FloorPlanStudio({
 
     if (tool === 'stair') {
       const w = Math.max(1.2, Math.min(16, Number(placeStairWidth) || 3.6));
-      const d = placeStairKind === 'spiral' ? w : Math.max(1.5, Math.min(24, Number(placeStairDepth) || 6.6));
+      const isCircular = placeStairKind === 'spiral' || placeStairKind === 'curved';
+      const d = isCircular ? w : Math.max(1.5, Math.min(24, Number(placeStairDepth) || 6.6));
       const stair: PlanStair = {
         id: `stair_${Date.now().toString(36)}_${model.stairs.length + 1}`,
         label: `${model.stairs.length + 1}# 楼梯间`,
@@ -696,6 +707,13 @@ export function FloorPlanStudio({
         }),
         { recordHistory: shouldRecord },
       );
+      return;
+    }
+    if (tool === 'wall' && wallDrawMode === 'bay' && !drag) {
+      const rawPt = clientToWorldRaw(e.clientX, e.clientY);
+      const bayHitRadius = Math.max(2.2, (baseVbW * 0.045) / zoom);
+      const hitBay = findNearestColumnBay(columnBays, rawPt.x, rawPt.y, bayHitRadius);
+      setHoveredBayId(hitBay?.id ?? null);
       return;
     }
     if (tool === 'opening' && !drag) {
@@ -1823,9 +1841,19 @@ export function FloorPlanStudio({
                     m
                   </label>
                   {wallDrawMode === 'bay' ? (
+                    <button
+                      type="button"
+                      onClick={handleSyncAxesFromGrid}
+                      title="按上游体块轮廓自动补全角柱与边柱"
+                      className="rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10.5px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-accent-soft"
+                    >
+                      补全柱网
+                    </button>
+                  ) : null}
+                  {wallDrawMode === 'bay' ? (
                     <span className="hidden text-faint 2xl:inline">
                       {columnBays.length === 0
-                        ? '当前层柱网不足，请先放柱或切「自由画墙」'
+                        ? '当前层柱网不足，请先点「补全柱网」'
                         : '点两柱间虚线跨放墙/移除'}
                     </span>
                   ) : null}
@@ -1937,6 +1965,9 @@ export function FloorPlanStudio({
                       if (nextKind === 'spiral') {
                         setPlaceStairWidth(3.2);
                         setPlaceStairDepth(3.2);
+                      } else if (nextKind === 'curved') {
+                        setPlaceStairWidth(4.8);
+                        setPlaceStairDepth(4.8);
                       }
                     }}
                     className={compactSelectClass}
@@ -1947,8 +1978,38 @@ export function FloorPlanStudio({
                       </option>
                     ))}
                   </select>
+                  {(
+                    [
+                      ['double-flight', '双跑'],
+                      ['scissor', '剪刀'],
+                      ['spiral', '旋转'],
+                      ['curved', '弧形'],
+                    ] as [StairKind, string][]
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => {
+                        setPlaceStairKind(k);
+                        if (k === 'spiral') {
+                          setPlaceStairWidth(3.2);
+                          setPlaceStairDepth(3.2);
+                        } else if (k === 'curved') {
+                          setPlaceStairWidth(4.8);
+                          setPlaceStairDepth(4.8);
+                        }
+                      }}
+                      className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                        placeStairKind === k
+                          ? 'bg-accent font-medium text-surface'
+                          : 'bg-surface-2 text-muted hover:text-ink'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
                   <label className="flex items-center gap-1 text-muted">
-                    {placeStairKind === 'spiral' ? '直径' : '宽'}
+                    {placeStairKind === 'spiral' || placeStairKind === 'curved' ? '直径' : '宽'}
                     <input
                       aria-label="笔刷楼梯宽"
                       type="number"
@@ -1959,13 +2020,13 @@ export function FloorPlanStudio({
                       onChange={(e) => {
                         const v = Math.max(1.2, Math.min(16, Number(e.target.value) || 3.6));
                         setPlaceStairWidth(v);
-                        if (placeStairKind === 'spiral') setPlaceStairDepth(v);
+                        if (placeStairKind === 'spiral' || placeStairKind === 'curved') setPlaceStairDepth(v);
                       }}
                       className={compactInputClass}
                     />
                     m
                   </label>
-                  {placeStairKind !== 'spiral' ? (
+                  {placeStairKind !== 'spiral' && placeStairKind !== 'curved' ? (
                     <label className="flex items-center gap-1 text-muted">
                       深
                       <input
@@ -1981,7 +2042,6 @@ export function FloorPlanStudio({
                       m
                     </label>
                   ) : null}
-                  <span className="hidden text-faint 2xl:inline">点击放置；选中可拖边/角缩放</span>
                 </>
               ) : null}
               {tool === 'room' ? (
@@ -2134,6 +2194,7 @@ export function FloorPlanStudio({
                 openingPreview={openingPreview}
                 setOpeningPreview={setOpeningPreview}
                 clearSpansByWallId={clearSpansByWallId}
+                brushWallKind={brushWallKind}
                 brushWallThickness={brushWallThickness}
                 brushWallHeight={brushWallHeight}
                 brushBeamWidth={brushBeamWidth}

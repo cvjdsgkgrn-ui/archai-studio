@@ -13,11 +13,13 @@ import {
   evaluateOpeningCutStatus,
   evaluateStairFloorMode,
   evaluateWallCutStatus,
+  findNearestColumnBay,
   formatHorizontalAxisLabel,
   formatVerticalAxisLabel,
   generateAxesAndColumns,
   generateExteriorWallsFromMassing,
   generateFullBuildingShell,
+  getStairCornersWorld,
   moveAxisInModel,
   projectPointOntoWall,
   relabelAxesByCoord,
@@ -762,5 +764,63 @@ describe('floor-plan-model', () => {
     const relabeled = relabelAxesByCoord(added.model);
     expect(relabeled.axes.find((a) => a.coord === 12)?.label).toBe('③');
     expect(relabeled.axes.find((a) => a.coord === 16)?.label).toBe('④');
+  });
+
+  it('错位多体块自动补齐角柱/边柱、findNearestColumnBay 容差吸附、玻璃木墙与弧形梯兼容', () => {
+    // 错位体块不落在 8×8 网格交点上，补全柱网后仍必须在四角生成柱子与可点击跨
+    const offsetMassing: Massing = {
+      ...sampleMassing,
+      blocks: [
+        { ...sampleMassing.blocks[0]!, id: 'off1', label: '错位展亭', ox: 3, oy: 2, mW: 11, mD: 7, layers: 2 },
+        { ...sampleMassing.blocks[0]!, id: 'off2', label: '副楼', ox: 22, oy: 12, mW: 10, mD: 8, layers: 1 },
+      ],
+    };
+    const { columns } = generateAxesAndColumns(offsetMassing, 8, 8, 2);
+    // 两个体块的四角 (3,2) / (14,2) / (22,12) / (32,20) 都应有柱
+    expect(columns.some((c) => Math.hypot(c.x - 3, c.y - 2) <= 0.2)).toBe(true);
+    expect(columns.some((c) => Math.hypot(c.x - 14, c.y - 2) <= 0.2)).toBe(true);
+    expect(columns.some((c) => Math.hypot(c.x - 22, c.y - 12) <= 0.2)).toBe(true);
+    expect(columns.some((c) => Math.hypot(c.x - 32, c.y - 20) <= 0.2)).toBe(true);
+
+    const bays = computeColumnBays(columns, [], 1, offsetMassing, 180);
+    expect(bays.length).toBeGreaterThanOrEqual(8);
+
+    // 偏离中心 1.5m 也能通过 findNearestColumnBay 命中，过远返回 null
+    const sampleBay = bays[0]!;
+    const mx = (sampleBay.x1 + sampleBay.x2) / 2;
+    const my = (sampleBay.y1 + sampleBay.y2) / 2;
+    expect(findNearestColumnBay(bays, mx, my + 1.0, 2.2)?.id).toBe(sampleBay.id);
+    expect(findNearestColumnBay(bays, 200, 200, 2.2)).toBeNull();
+
+    // 玻璃木墙与弧形景观梯参数化兼容
+    const tgWall: PlanWall = {
+      id: 'w_tg',
+      floor: 1,
+      x1: sampleBay.x1,
+      y1: sampleBay.y1,
+      x2: sampleBay.x2,
+      y2: sampleBay.y2,
+      thicknessMm: 180,
+      height: 4.2,
+      kind: 'timber-glass',
+    };
+    expect(computeWallClearSpans(tgWall, columns, 0.15).length).toBeGreaterThanOrEqual(1);
+
+    const curved: PlanStair = {
+      id: 'st_curved',
+      label: '弧形景观梯',
+      x: 10,
+      y: 10,
+      width: 4.8,
+      depth: 4.8,
+      rotDeg: 0,
+      kind: 'curved',
+      startFloor: 1,
+      endFloor: 2,
+    };
+    expect(getStairCornersWorld(curved)).toHaveLength(16);
+    const resizedCurved = resizeStairFromHandle(curved, 'e', 13.0, 10, 0.2);
+    expect(resizedCurved.width).toBeCloseTo(6.0, 1);
+    expect(resizedCurved.depth).toBeCloseTo(resizedCurved.width, 2);
   });
 });

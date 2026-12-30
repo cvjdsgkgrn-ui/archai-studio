@@ -148,4 +148,17 @@ describe('zone geometry', () => {
     const spaced = addCorridorSpacing([z1, z2], 4, 40, 40, 1600);
     expect(spaced[0]!.x + spaced[0]!.w).toBeLessThan(spaced[1]!.x);
   });
+
+  it('zoneShapePreset capsule 生成 12 顶点平滑圆角流线分区', () => {
+    const base: { x: number; y: number; w: number; h: number; area: number; polygon?: { x: number; y: number }[] } = {
+      x: 10,
+      y: 10,
+      w: 40,
+      h: 30,
+      area: 120,
+    };
+    const z = zoneShapePreset(base, 'capsule', 1000);
+    expect(z.polygon).toHaveLength(12);
+    expect(z.area).toBeLessThan(120);
+  });
 });

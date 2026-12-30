@@ -169,7 +169,7 @@ export function distributeRects(
   return result;
 }
 
-export type ZoneShapePreset = 'rect' | 'l-shape' | 'chamfer' | 'trapezoid' | 'oct' | 'free-poly';
+export type ZoneShapePreset = 'rect' | 'l-shape' | 'chamfer' | 'trapezoid' | 'oct' | 'capsule' | 'free-poly';
 
 /** 0–100 归一化多边形面积（shoelace 公式，单位：%²）。 */
 export function polygonAreaPct(poly: readonly { x: number; y: number }[]): number {
@@ -283,6 +283,27 @@ export function zoneShapePreset<
       ],
       siteArea,
     );
+  }
+  if (preset === 'capsule') {
+    // 圆角流线：12 顶点平滑圆角轮廓，避免死板矩形
+    const r = round2(Math.min(w, h) * 0.44);
+    const pts: { x: number; y: number }[] = [];
+    const corners: [number, number, number][] = [
+      [rx - r, y + r, -Math.PI / 2],
+      [rx - r, by - r, 0],
+      [x + r, by - r, Math.PI / 2],
+      [x + r, y + r, Math.PI],
+    ];
+    for (const [cx, cy, a0] of corners) {
+      for (let i = 0; i < 3; i += 1) {
+        const a = a0 + (i / 2) * (Math.PI / 2);
+        pts.push({
+          x: round2(cx + Math.cos(a) * r),
+          y: round2(cy + Math.sin(a) * r),
+        });
+      }
+    }
+    return updateZonePolygon(zone, pts, siteArea);
   }
   // oct：八角切角亭/展厅轮廓
   const cx = round2(w * 0.24);

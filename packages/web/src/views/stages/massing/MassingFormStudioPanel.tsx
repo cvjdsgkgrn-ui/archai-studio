@@ -28,7 +28,19 @@ export interface MassingFormStudioPanelProps {
   savedFormMeta?: MassingFormMeta;
   savingMeta: boolean;
   targets: DesignTargetsReport;
-  onSculptBlock: (action: 'chamfer' | 'lshape' | 'doubleHeight' | 'piloti' | 'cantilever' | 'terrace') => void;
+  onSculptBlock: (
+    action:
+      | 'chamfer'
+      | 'lshape'
+      | 'roundCorners'
+      | 'organicPod'
+      | 'courtyardU'
+      | 'doubleHeight'
+      | 'piloti'
+      | 'splitLevel'
+      | 'cantilever'
+      | 'terrace',
+  ) => void;
   onAddSkybridge: () => void;
   onApplyPreset: (preset: MorphologyPresetId) => void;
   onDesignNotesChange: (notes: string) => void;
@@ -57,9 +69,13 @@ export function MassingFormStudioPanel({
 }: MassingFormStudioPanelProps) {
   const [showDecisions, setShowDecisions] = useState(true);
 
-  const isChamfered = Boolean(selectedBlock?.polygon && selectedBlock.polygon.length === 8);
+  const isChamfered = Boolean(selectedBlock?.polygon && selectedBlock.polygon.length === 8 && !selectedBlock.note?.includes('[U形院]'));
   const isLShape = Boolean(selectedBlock?.polygon && selectedBlock.polygon.length === 6);
-  const isLifted = (Number(selectedBlock?.baseElev) || 0) >= 2;
+  const isRounded = Boolean(selectedBlock?.polygon && selectedBlock.polygon.length === 16 && selectedBlock.note?.includes('[圆角流线]'));
+  const isOrganicPod = Boolean(selectedBlock?.polygon && selectedBlock.polygon.length === 16 && selectedBlock.note?.includes('[椭圆异形]'));
+  const isCourtyardU = Boolean(selectedBlock?.polygon && selectedBlock.polygon.length === 8 && selectedBlock.note?.includes('[U形院]'));
+  const isLifted = (Number(selectedBlock?.baseElev) || 0) >= 3.2;
+  const isSplitLevel = Math.abs((Number(selectedBlock?.baseElev) || 0) - 1.8) < 0.2;
   const hasCantilever = Boolean(
     selectedBlock?.insets?.length &&
       selectedBlock.insets.some((row) => row.s < -0.5 || row.e < -0.5),
@@ -98,6 +114,10 @@ export function MassingFormStudioPanel({
             [
               ['chamfer', isChamfered ? '还原切角' : '平面切角', isChamfered],
               ['lshape', isLShape ? '还原 L 形' : 'L 形凹口', isLShape],
+              ['roundCorners', isRounded ? '还原圆角' : '圆角流线体', isRounded],
+              ['organicPod', isOrganicPod ? '还原异形' : '椭圆异形体', isOrganicPod],
+              ['courtyardU', isCourtyardU ? '还原 U 形院' : 'U 形呼吸院', isCourtyardU],
+              ['splitLevel', isSplitLevel ? '还原平层' : '错层 +1.8m', isSplitLevel],
               ['doubleHeight', isDoubleGround ? '还原首层高' : '首层挑高 5.4m', isDoubleGround],
               ['piloti', isLifted ? '还原落地' : '底层架空 4.5m', isLifted],
               ['cantilever', hasCantilever ? '取消悬挑' : '顶层悬挑', hasCantilever],

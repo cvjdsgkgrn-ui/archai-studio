@@ -5,6 +5,7 @@ import {
   COLUMN_SHAPE_META,
   OPENING_KIND_META,
   ROOM_COLOR_PRESETS,
+  WALL_KIND_META,
   computeAxisDimensions,
   computePlanBounds,
   evaluateOpeningCutStatus,
@@ -30,6 +31,7 @@ import {
   type PlanWall,
   type StairResizeHandle,
   type WallBayOpeningPreview,
+  type WallKind,
 } from '../../../lib/floor-plan-model.js';
 import type { Massing } from '../../../lib/types.js';
 import { LAYERS_2D_LABELS, type Layers2DVisibility } from './floor-plan-layers.js';
@@ -98,6 +100,7 @@ export interface FloorPlan2DViewportProps {
   openingPreview: WallBayOpeningPreview | null;
   setOpeningPreview: Dispatch<SetStateAction<WallBayOpeningPreview | null>>;
   clearSpansByWallId: Map<string, [number, number][]>;
+  brushWallKind: WallKind;
   brushWallThickness: number;
   brushWallHeight: string;
   brushBeamWidth: number;
@@ -164,6 +167,7 @@ export function FloorPlan2DViewport({
   openingPreview,
   setOpeningPreview,
   clearSpansByWallId,
+  brushWallKind,
   brushWallThickness,
   brushWallHeight,
   brushBeamWidth,
@@ -872,34 +876,73 @@ export function FloorPlan2DViewport({
                       }}
                       className={tool === 'select' ? 'cursor-grab active:cursor-grabbing' : ''}
                     >
-                      {stair.kind === 'spiral' ? (
-                        <>
-                          <circle
-                            cx={0}
-                            cy={0}
-                            r={Math.min(halfW, halfD)}
-                            fill="#f1f5f9"
-                            stroke={isSelected ? '#2563eb' : '#0f172a'}
-                            strokeWidth={isSelected ? 0.2 : 0.14}
-                          />
-                          {Array.from({ length: 12 }).map((_, idx) => {
-                            const ang = (idx / 12) * Math.PI * 2;
-                            const r = Math.min(halfW, halfD);
-                            return (
-                              <line
-                                key={idx}
-                                x1={0}
-                                y1={0}
-                                x2={Math.cos(ang) * r}
-                                y2={Math.sin(ang) * r}
-                                stroke="#64748b"
-                                strokeWidth={0.05}
+                      {stair.kind === 'spiral' || stair.kind === 'curved' ? (() => {
+                        const r = Math.min(halfW, halfD);
+                        const isCurved = stair.kind === 'curved';
+                        const rIn = isCurved ? Math.max(0.35, r * 0.44) : Math.max(0.18, r * 0.16);
+                        const steps = isCurved ? 12 : 16;
+                        const sweep = isCurved ? Math.PI : Math.PI * 2;
+                        const walkR = (r + rIn) / 2;
+                        const walkEndA = isCurved ? Math.PI * 0.92 : Math.PI * 1.65;
+                        const walkPts: string[] = [];
+                        for (let i = 0; i <= 16; i += 1) {
+                          const a = (i / 16) * walkEndA;
+                          walkPts.push(`${(Math.cos(a) * walkR).toFixed(2)},${(Math.sin(a) * walkR).toFixed(2)}`);
+                        }
+                        return (
+                          <>
+                            <circle
+                              cx={0}
+                              cy={0}
+                              r={r}
+                              fill={isCurved ? 'none' : '#f1f5f9'}
+                              stroke={isSelected ? '#2563eb' : '#0f172a'}
+                              strokeWidth={isSelected ? 0.2 : 0.14}
+                            />
+                            <circle
+                              cx={0}
+                              cy={0}
+                              r={r - 0.14}
+                              fill="none"
+                              stroke={isSelected ? '#60a5fa' : '#64748b'}
+                              strokeWidth={0.04}
+                            />
+                            {isCurved ? (
+                              <circle
+                                cx={0}
+                                cy={0}
+                                r={rIn}
+                                fill="#ffffff"
+                                stroke={isSelected ? '#2563eb' : '#0f172a'}
+                                strokeWidth={0.11}
                               />
-                            );
-                          })}
-                          <circle cx={0} cy={0} r={0.22} fill="#334155" />
-                        </>
-                      ) : (
+                            ) : null}
+                            {Array.from({ length: steps }).map((_, idx) => {
+                              const ang = (idx / steps) * sweep;
+                              return (
+                                <line
+                                  key={idx}
+                                  x1={Math.cos(ang) * rIn}
+                                  y1={Math.sin(ang) * rIn}
+                                  x2={Math.cos(ang) * r}
+                                  y2={Math.sin(ang) * r}
+                                  stroke="#64748b"
+                                  strokeWidth={0.055}
+                                />
+                              );
+                            })}
+                            <polyline
+                              points={walkPts.join(' ')}
+                              fill="none"
+                              stroke={isSelected ? '#1d4ed8' : '#0f172a'}
+                              strokeWidth={0.065}
+                              pointerEvents="none"
+                            />
+                            <circle cx={walkR} cy={0} r={0.12} fill="#0f172a" />
+                            {!isCurved ? <circle cx={0} cy={0} r={rIn} fill="#334155" /> : null}
+                          </>
+                        );
+                      })() : (
                         <>
                           <rect
                             x={-halfW}
@@ -950,15 +993,17 @@ export function FloorPlan2DViewport({
                       >
                         {stair.kind === 'spiral'
                           ? '旋梯'
-                          : stair.kind === 'scissor'
-                            ? '剪刀梯'
-                            : mode === 'start'
-                              ? '上 ↑'
-                              : mode === 'top'
-                                ? '下 ↓'
-                                : mode === 'middle'
-                                  ? '上↑ / 下↓'
-                                  : '楼梯'}
+                          : stair.kind === 'curved'
+                            ? '弧梯'
+                            : stair.kind === 'scissor'
+                              ? '剪刀梯'
+                              : mode === 'start'
+                                ? '上 ↑'
+                                : mode === 'top'
+                                  ? '下 ↓'
+                                  : mode === 'middle'
+                                    ? '上↑ / 下↓'
+                                    : '楼梯'}
                       </text>
                       <text x={0} y={halfD - 0.35} textAnchor="middle" fontSize="0.58" fill="#475569">
                         {stair.startFloor}F–{stair.endFloor}F
@@ -1082,139 +1127,6 @@ export function FloorPlan2DViewport({
                   );
                 })}
               </g>
-
-              {/* 柱间净跨交互放墙层（仅柱间点放模式下显示，导出时自动剥离） */}
-              {tool === 'wall' && wallDrawMode === 'bay' ? (
-                <g data-editor-overlay="true" id="overlay-column-bays">
-                  {columnBays.map((bay) => {
-                    const isHovered = hoveredBayId === bay.id;
-                    const occupied = Boolean(bay.existingWallId);
-                    const mx = (bay.x1 + bay.x2) / 2;
-                    const my = (bay.y1 + bay.y2) / 2;
-                    const bandW = Math.max(0.24, brushWallThickness / 1000);
-                    return (
-                      <g
-                        key={bay.id}
-                        data-bay-id={bay.id}
-                        data-bay-occupied={occupied ? 'true' : 'false'}
-                        className="cursor-pointer"
-                        onPointerEnter={() => setHoveredBayId(bay.id)}
-                        onPointerLeave={() =>
-                          setHoveredBayId((cur) => (cur === bay.id ? null : cur))
-                        }
-                        onPointerDown={(e) => {
-                          if (e.button === 0 && !e.altKey) {
-                            e.stopPropagation();
-                            onToggleBayWall(bay);
-                          }
-                        }}
-                      >
-                        <line
-                          x1={bay.x1}
-                          y1={bay.y1}
-                          x2={bay.x2}
-                          y2={bay.y2}
-                          stroke="transparent"
-                          strokeWidth={Math.max(1.2, 1.4 / zoom)}
-                        />
-                        {!occupied ? (
-                          <>
-                            {isHovered ? (
-                              <line
-                                x1={bay.x1}
-                                y1={bay.y1}
-                                x2={bay.x2}
-                                y2={bay.y2}
-                                stroke="#2563eb"
-                                strokeWidth={bandW}
-                                strokeOpacity={0.34}
-                              />
-                            ) : null}
-                            <line
-                              x1={bay.x1}
-                              y1={bay.y1}
-                              x2={bay.x2}
-                              y2={bay.y2}
-                              stroke={isHovered ? '#2563eb' : '#3b82f6'}
-                              strokeWidth={isHovered ? 0.14 : 0.08}
-                              strokeOpacity={isHovered ? 0.95 : 0.55}
-                              strokeDasharray={isHovered ? undefined : '0.35 0.2'}
-                              pointerEvents="none"
-                            />
-                            <circle
-                              cx={mx}
-                              cy={my}
-                              r={isHovered ? 0.42 : 0.3}
-                              fill={isHovered ? '#2563eb' : '#ffffff'}
-                              stroke="#2563eb"
-                              strokeWidth={0.07}
-                              pointerEvents="none"
-                            />
-                            <text
-                              x={mx}
-                              y={my + 0.02}
-                              textAnchor="middle"
-                              dominantBaseline="middle"
-                              fontSize={isHovered ? 0.56 : 0.42}
-                              fontWeight="700"
-                              fill={isHovered ? '#ffffff' : '#2563eb'}
-                              pointerEvents="none"
-                            >
-                              +
-                            </text>
-                            {isHovered ? (
-                              <text
-                                x={mx}
-                                y={my - 0.85}
-                                textAnchor="middle"
-                                fontSize={Math.max(0.54, 0.68 / zoom)}
-                                fontWeight="700"
-                                fill="#1d4ed8"
-                                paintOrder="stroke"
-                                stroke="#ffffff"
-                                strokeWidth="0.18"
-                                strokeLinejoin="round"
-                                pointerEvents="none"
-                              >
-                                点一下生成墙 · 净跨 {bay.clearSpanM}m
-                              </text>
-                            ) : null}
-                          </>
-                        ) : isHovered ? (
-                          <>
-                            <line
-                              x1={bay.x1}
-                              y1={bay.y1}
-                              x2={bay.x2}
-                              y2={bay.y2}
-                              stroke="#dc2626"
-                              strokeWidth={Math.max(0.28, bandW + 0.1)}
-                              strokeOpacity={0.28}
-                              strokeDasharray="0.35 0.18"
-                              pointerEvents="none"
-                            />
-                            <text
-                              x={mx}
-                              y={my - 0.85}
-                              textAnchor="middle"
-                              fontSize={Math.max(0.54, 0.68 / zoom)}
-                              fontWeight="700"
-                              fill="#dc2626"
-                              paintOrder="stroke"
-                              stroke="#ffffff"
-                              strokeWidth="0.18"
-                              strokeLinejoin="round"
-                              pointerEvents="none"
-                            >
-                              已有墙体 · 点击移除
-                            </text>
-                          </>
-                        ) : null}
-                      </g>
-                    );
-                  })}
-                </g>
-              ) : null}
 
               {/* 放门窗模式：展示每个墙跨的单体跨中引导点与实时避柱预览（导出时自动剥离） */}
               {tool === 'opening' ? (
@@ -1404,6 +1316,144 @@ export function FloorPlan2DViewport({
                 })}
               </g>
 
+              {/* 柱间净跨交互放墙层（置于柱网之上、宽点击热区，确保每一跨都轻松点中；导出自动剥离） */}
+              {tool === 'wall' && wallDrawMode === 'bay' ? (
+                <g data-editor-overlay="true" id="overlay-column-bays">
+                  {columnBays.map((bay) => {
+                    const isHovered = hoveredBayId === bay.id;
+                    const occupied = Boolean(bay.existingWallId);
+                    const mx = (bay.x1 + bay.x2) / 2;
+                    const my = (bay.y1 + bay.y2) / 2;
+                    const bandW = Math.max(0.26, brushWallThickness / 1000);
+                    const badgeR = Math.max(0.46, Math.min(1.0, (baseVbW * 0.015) / zoom));
+                    const hitW = Math.max(2.0, (baseVbW * 0.045) / zoom);
+                    const kindLabel = WALL_KIND_META[brushWallKind].label;
+                    return (
+                      <g
+                        key={bay.id}
+                        data-bay-id={bay.id}
+                        data-bay-occupied={occupied ? 'true' : 'false'}
+                        className="cursor-pointer"
+                        onPointerEnter={() => setHoveredBayId(bay.id)}
+                        onPointerLeave={() =>
+                          setHoveredBayId((cur) => (cur === bay.id ? null : cur))
+                        }
+                        onPointerDown={(e) => {
+                          if (e.button === 0 && !e.altKey) {
+                            e.stopPropagation();
+                            onToggleBayWall(bay);
+                          }
+                        }}
+                      >
+                        <line
+                          x1={bay.x1}
+                          y1={bay.y1}
+                          x2={bay.x2}
+                          y2={bay.y2}
+                          stroke="transparent"
+                          strokeWidth={hitW}
+                          pointerEvents="stroke"
+                        />
+                        {!occupied ? (
+                          <>
+                            {isHovered ? (
+                              <line
+                                x1={bay.x1}
+                                y1={bay.y1}
+                                x2={bay.x2}
+                                y2={bay.y2}
+                                stroke="#2563eb"
+                                strokeWidth={Math.max(bandW + 0.12, 0.42)}
+                                strokeOpacity={0.38}
+                                pointerEvents="none"
+                              />
+                            ) : null}
+                            <line
+                              x1={bay.x1}
+                              y1={bay.y1}
+                              x2={bay.x2}
+                              y2={bay.y2}
+                              stroke={isHovered ? '#1d4ed8' : '#2563eb'}
+                              strokeWidth={isHovered ? 0.16 : 0.1}
+                              strokeOpacity={isHovered ? 0.98 : 0.65}
+                              strokeDasharray={isHovered ? undefined : '0.45 0.25'}
+                              pointerEvents="none"
+                            />
+                            <circle
+                              cx={mx}
+                              cy={my}
+                              r={isHovered ? badgeR * 1.24 : badgeR}
+                              fill={isHovered ? '#2563eb' : '#ffffff'}
+                              stroke="#2563eb"
+                              strokeWidth={Math.max(0.07, 0.1 / zoom)}
+                              pointerEvents="all"
+                            />
+                            <text
+                              x={mx}
+                              y={my + 0.03}
+                              textAnchor="middle"
+                              dominantBaseline="middle"
+                              fontSize={isHovered ? badgeR * 1.4 : badgeR * 1.2}
+                              fontWeight="700"
+                              fill={isHovered ? '#ffffff' : '#2563eb'}
+                              pointerEvents="none"
+                            >
+                              +
+                            </text>
+                            {isHovered ? (
+                              <text
+                                x={mx}
+                                y={my - badgeR - Math.max(0.55, 0.72 / zoom)}
+                                textAnchor="middle"
+                                fontSize={Math.max(0.58, 0.76 / zoom)}
+                                fontWeight="700"
+                                fill="#1d4ed8"
+                                paintOrder="stroke"
+                                stroke="#ffffff"
+                                strokeWidth="0.2"
+                                strokeLinejoin="round"
+                                pointerEvents="none"
+                              >
+                                点一下生成{kindLabel} · 净跨 {bay.clearSpanM}m
+                              </text>
+                            ) : null}
+                          </>
+                        ) : isHovered ? (
+                          <>
+                            <line
+                              x1={bay.x1}
+                              y1={bay.y1}
+                              x2={bay.x2}
+                              y2={bay.y2}
+                              stroke="#dc2626"
+                              strokeWidth={Math.max(0.32, bandW + 0.14)}
+                              strokeOpacity={0.32}
+                              strokeDasharray="0.35 0.18"
+                              pointerEvents="none"
+                            />
+                            <text
+                              x={mx}
+                              y={my - Math.max(0.75, 0.9 / zoom)}
+                              textAnchor="middle"
+                              fontSize={Math.max(0.58, 0.76 / zoom)}
+                              fontWeight="700"
+                              fill="#dc2626"
+                              paintOrder="stroke"
+                              stroke="#ffffff"
+                              strokeWidth="0.2"
+                              strokeLinejoin="round"
+                              pointerEvents="none"
+                            >
+                              已有墙体 · 点击移除
+                            </text>
+                          </>
+                        ) : null}
+                      </g>
+                    );
+                  })}
+                </g>
+              ) : null}
+
               {/* 选中楼梯间的边/角缩放手柄（导出图纸时自动剥离） */}
               {tool === 'select' && selectedStair && evaluateStairFloorMode(selectedStair, currentFloor) !== 'hidden' ? (
                 <g
@@ -1417,7 +1467,7 @@ export function FloorPlan2DViewport({
                     const r = Math.max(0.28, 0.38 / zoom);
                     const sw = Math.max(0.08, 0.12 / zoom);
                     const handles: { id: StairResizeHandle; x: number; y: number; cursor: string }[] =
-                      selectedStair.kind === 'spiral'
+                      selectedStair.kind === 'spiral' || selectedStair.kind === 'curved'
                         ? [
                             { id: 'n', x: 0, y: -Math.min(hw, hd), cursor: 'ns-resize' },
                             { id: 's', x: 0, y: Math.min(hw, hd), cursor: 'ns-resize' },
@@ -1436,7 +1486,7 @@ export function FloorPlan2DViewport({
                           ];
                     return (
                       <>
-                        {selectedStair.kind === 'spiral' ? (
+                        {selectedStair.kind === 'spiral' || selectedStair.kind === 'curved' ? (
                           <circle
                             cx={0}
                             cy={0}
@@ -1473,7 +1523,7 @@ export function FloorPlan2DViewport({
                           strokeLinejoin="round"
                           pointerEvents="none"
                         >
-                          {selectedStair.kind === 'spiral'
+                          {selectedStair.kind === 'spiral' || selectedStair.kind === 'curved'
                             ? `Ø ${selectedStair.width} m`
                             : `${selectedStair.width} × ${selectedStair.depth} m`}
                         </text>

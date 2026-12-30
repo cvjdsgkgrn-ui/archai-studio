@@ -25,6 +25,7 @@ const CUT_ACCENT = '#ea580c';
 const CUT_OUTLINE = '#f97316';
 const POCHE_SOLID = '#0f172a';
 const POCHE_GLASS = '#0369a1';
+const POCHE_TIMBER_GLASS = '#92400e';
 const POCHE_SELECTED = '#1d4ed8';
 
 function clamp01(v: number): number {
@@ -315,6 +316,7 @@ export function buildProminentSectionCutGroup(params: {
   const capThick = 0.036;
   const pocheSolidMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(POCHE_SOLID) });
   const pocheGlassMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(POCHE_GLASS) });
+  const pocheTimberGlassMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(POCHE_TIMBER_GLASS) });
   const pocheSelMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(POCHE_SELECTED) });
   const cutEdgeMat = new THREE.LineBasicMaterial({
     color: new THREE.Color(CUT_OUTLINE),
@@ -329,7 +331,13 @@ export function buildProminentSectionCutGroup(params: {
       const thick = Math.max(0.08, wall.thicknessMm / 1000);
       const angle = Math.atan2(wall.y2 - wall.y1, wall.x2 - wall.x1);
       const isSel = selection?.type === 'wall' && selection.id === wall.id;
-      const mat = isSel ? pocheSelMat : wall.kind === 'glass' ? pocheGlassMat : pocheSolidMat;
+      const mat = isSel
+        ? pocheSelMat
+        : wall.kind === 'timber-glass'
+          ? pocheTimberGlassMat
+          : wall.kind === 'glass'
+            ? pocheGlassMat
+            : pocheSolidMat;
       const segs = splitWallByCutOpenings(wall, allOpenings, currentFloor, model.cutOffsetM, levels);
       for (const seg of segs) {
         const segLen = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
@@ -379,14 +387,17 @@ export function buildProminentSectionCutGroup(params: {
     }
   }
 
-  // 被剖楼梯间的剖切高亮框（提示当前楼层梯段正被剖切）
+  // 被剖楼梯间的剖切高亮框（旋转梯与弧形梯用圆形剖切环）
   if (layers.stairs) {
     for (const st of model.stairs) {
       if (currentFloor < st.startFloor || currentFloor >= st.endFloor) continue;
-      const rim = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.PlaneGeometry(st.width, st.depth)),
-        cutEdgeMat,
-      );
+      const rimGeo =
+        st.kind === 'spiral' || st.kind === 'curved'
+          ? new THREE.EdgesGeometry(
+              new THREE.CircleGeometry(Math.max(0.65, Math.min(st.width, st.depth) / 2), 32),
+            )
+          : new THREE.EdgesGeometry(new THREE.PlaneGeometry(st.width, st.depth));
+      const rim = new THREE.LineSegments(rimGeo, cutEdgeMat);
       rim.rotation.order = 'YXZ';
       rim.rotation.x = -Math.PI / 2;
       rim.rotation.y = -(st.rotDeg * Math.PI) / 180;

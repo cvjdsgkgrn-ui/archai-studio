@@ -1,9 +1,9 @@
 import { footprintOf } from '@archai/core';
 import type { Massing, MassingBlock, Project } from './types.js';
 
-export type WallKind = 'bearing' | 'partition' | 'shear' | 'glass' | 'dwarf';
+export type WallKind = 'bearing' | 'partition' | 'shear' | 'glass' | 'timber-glass' | 'dwarf';
 export type ColumnShape = 'square' | 'round' | 'l-shape' | 't-shape' | 'slanted' | 'tie';
-export type StairKind = 'double-flight' | 'scissor' | 'spiral';
+export type StairKind = 'double-flight' | 'scissor' | 'spiral' | 'curved';
 export type OpeningKind = 'door' | 'double-door' | 'sliding-door' | 'window' | 'french-window';
 export type BeamKind = 'primary' | 'secondary' | 'ring' | 'cantilever';
 
@@ -175,7 +175,8 @@ export const WALL_KIND_META: Record<
   bearing: { label: '承重墙', defaultThicknessMm: 240, color: '#e2e8f0', stroke: '#0f172a' },
   shear: { label: '剪力墙', defaultThicknessMm: 300, color: '#cbd5e1', stroke: '#020617' },
   partition: { label: '内隔墙', defaultThicknessMm: 120, color: '#f1f5f9', stroke: '#334155' },
-  glass: { label: '玻璃幕墙', defaultThicknessMm: 150, color: '#38bdf8', stroke: '#0284c7' },
+  glass: { label: '玻璃幕墙', defaultThicknessMm: 160, color: '#7dd3fc', stroke: '#0284c7' },
+  'timber-glass': { label: '玻璃木墙', defaultThicknessMm: 180, color: '#d4a373', stroke: '#92400e' },
   dwarf: { label: '矮墙 / 护栏', defaultThicknessMm: 180, color: '#e5e7eb', stroke: '#475569' },
 };
 
@@ -203,6 +204,7 @@ export const STAIR_KIND_META: Record<StairKind, { label: string }> = {
   'double-flight': { label: '双跑楼梯间' },
   scissor: { label: '剪刀楼梯间' },
   spiral: { label: '旋转楼梯' },
+  curved: { label: '弧形景观梯' },
 };
 
 export const BEAM_KIND_META: Record<
@@ -368,7 +370,7 @@ export function getStairCornersWorld(
   stair: PlanStair,
   insetM = 0,
 ): { x: number; y: number }[] {
-  if (stair.kind === 'spiral') {
+  if (stair.kind === 'spiral' || stair.kind === 'curved') {
     const r = Math.max(0.6, Math.min(stair.width, stair.depth) / 2 - insetM);
     const pts: { x: number; y: number }[] = [];
     for (let i = 0; i < 16; i++) {
@@ -1129,7 +1131,7 @@ export function computeColumnBays(
     const trimA = rayDistanceToColumnFace(colA, ux, uy, wallHalfT);
     const trimB = rayDistanceToColumnFace(colB, -ux, -uy, wallHalfT);
     const clearSpan = centerSpan - trimA - trimB;
-    if (clearSpan < 0.5) continue;
+    if (clearSpan < 0.45) continue;
 
     const x1 = round2(colA.x + ux * trimA);
     const y1 = round2(colA.y + uy * trimA);
@@ -1178,6 +1180,29 @@ export function computeColumnBays(
   }
 
   return bays;
+}
+
+/** 按屏幕容差查找距点击/悬停点最近的柱间净跨（略偏向空跨以便连续点放墙体）。 */
+export function findNearestColumnBay(
+  bays: readonly ColumnBay[],
+  wx: number,
+  wy: number,
+  maxDistM: number,
+): ColumnBay | null {
+  let best: ColumnBay | null = null;
+  let bestScore = Infinity;
+  let bestDist = Infinity;
+  for (const bay of bays) {
+    const dist = pointToSegmentDist2D(wx, wy, bay.x1, bay.y1, bay.x2, bay.y2);
+    if (dist > maxDistM) continue;
+    const score = dist + (bay.existingWallId ? 0.12 : 0);
+    if (score < bestScore || (Math.abs(score - bestScore) < 1e-4 && dist < bestDist)) {
+      best = bay;
+      bestScore = score;
+      bestDist = dist;
+    }
+  }
+  return best;
 }
 
 export interface WallBayOpeningPreview {
@@ -1531,6 +1556,53 @@ export function generateAxesAndColumns(
         startFloor: 1,
         endFloor: resolvedEndFloor,
       });
+    }
+  }
+
+  // 逐体块补齐角柱与边柱：确保聚落/错位/L形/圆角/弧形体块每一面都有可点击的柱间墙跨
+  // （对严格对齐全局柱网的矩形体块如 24×16 @ 8×8，1.2m 容差下新增 0 根柱，保持 100% 兼容）
+  const maxEdgeSpan = Math.max(gx, gy) * 1.15;
+  const subStep = Math.max(3, Math.min(gx, gy));
+  for (let bIdx = 0; bIdx < blocks.length; bIdx += 1) {
+    const b = blocks[bIdx]!;
+    const poly = blockPolys[bIdx]!;
+    if (poly.length < 3) continue;
+    const bEndFloor = Math.min(
+      Math.max(1, maxFloor),
+      Math.max(1, Math.round(Number(b.layers) || 1)),
+    );
+    const ensureCol = (px: number, py: number) => {
+      const rx = round2(px);
+      const ry = round2(py);
+      const near = columns.find((c) => Math.hypot(c.x - rx, c.y - ry) <= 1.2);
+      if (near) {
+        if (bEndFloor > near.endFloor) near.endFloor = bEndFloor;
+        return;
+      }
+      columns.push({
+        id: `col_${colIdx++}`,
+        x: rx,
+        y: ry,
+        shape: 'square',
+        widthMm: 600,
+        depthMm: 600,
+        rotDeg: 0,
+        startFloor: 1,
+        endFloor: bEndFloor,
+      });
+    };
+
+    for (const v of poly) ensureCol(v.x, v.y);
+    for (let i = 0; i < poly.length; i += 1) {
+      const a = poly[i]!;
+      const c = poly[(i + 1) % poly.length]!;
+      const edgeLen = Math.hypot(c.x - a.x, c.y - a.y);
+      if (edgeLen <= maxEdgeSpan) continue;
+      const segs = Math.max(2, Math.ceil(edgeLen / subStep));
+      for (let s = 1; s < segs; s += 1) {
+        const t = s / segs;
+        ensureCol(a.x + (c.x - a.x) * t, a.y + (c.y - a.y) * t);
+      }
     }
   }
 
@@ -2096,7 +2168,7 @@ export function resizeStairFromHandle(
   const snapVal = (v: number) => Math.round(v / step) * step;
   const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
-  if (orig.kind === 'spiral') {
+  if (orig.kind === 'spiral' || orig.kind === 'curved') {
     const rawDiam =
       handle === 'e' || handle === 'w'
         ? Math.abs(lx) * 2

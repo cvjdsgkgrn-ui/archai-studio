@@ -44,32 +44,82 @@ export function renderWallSegment2D(
   }
 
   if (wall.kind === 'glass') {
-    const mullionCount = Math.max(0, Math.floor(len / 1.5) - 1);
+    const mullionCount = Math.max(0, Math.floor(len / 1.35) - 1);
     return (
       <g key={key}>
         <polygon
           points={pts}
           fill="#e0f2fe"
-          stroke={isSelected ? '#2563eb' : '#0284c7'}
-          strokeWidth={isSelected ? 0.12 : 0.07}
+          stroke={isSelected ? '#2563eb' : '#1e293b'}
+          strokeWidth={isSelected ? 0.12 : 0.06}
+        />
+        <line
+          x1={seg.x1 + nx * 0.25}
+          y1={seg.y1 + ny * 0.25}
+          x2={seg.x2 + nx * 0.25}
+          y2={seg.y2 + ny * 0.25}
+          stroke={isSelected ? '#1d4ed8' : '#0284c7'}
+          strokeWidth={0.032}
+        />
+        <line
+          x1={seg.x1 - nx * 0.25}
+          y1={seg.y1 - ny * 0.25}
+          x2={seg.x2 - nx * 0.25}
+          y2={seg.y2 - ny * 0.25}
+          stroke={isSelected ? '#1d4ed8' : '#0284c7'}
+          strokeWidth={0.032}
+        />
+        {Array.from({ length: mullionCount }).map((_, idx) => {
+          const t = (idx + 1) / (mullionCount + 1);
+          const mx = seg.x1 + dx * t;
+          const my = seg.y1 + dy * t;
+          return (
+            <line
+              key={idx}
+              x1={mx - nx}
+              y1={my - ny}
+              x2={mx + nx}
+              y2={my + ny}
+              stroke={isSelected ? '#1d4ed8' : '#334155'}
+              strokeWidth={0.06}
+            />
+          );
+        })}
+      </g>
+    );
+  }
+
+  if (wall.kind === 'timber-glass') {
+    const finCount = Math.max(0, Math.floor(len / 1.05) - 1);
+    return (
+      <g key={key}>
+        <polygon
+          points={pts}
+          fill="#fef3c7"
+          stroke={isSelected ? '#2563eb' : '#78350f'}
+          strokeWidth={isSelected ? 0.12 : 0.065}
         />
         <line
           x1={seg.x1}
           y1={seg.y1}
           x2={seg.x2}
           y2={seg.y2}
-          stroke={isSelected ? '#1d4ed8' : '#0284c7'}
-          strokeWidth={0.05}
+          stroke={isSelected ? '#1d4ed8' : '#0ea5e9'}
+          strokeWidth={Math.max(0.05, halfT * 0.72)}
         />
-        {Array.from({ length: mullionCount }).map((_, idx) => {
-          const t = (idx + 1) / (mullionCount + 1);
+        {Array.from({ length: finCount }).map((_, idx) => {
+          const t = (idx + 1) / (finCount + 1);
+          const mx = seg.x1 + dx * t;
+          const my = seg.y1 + dy * t;
           return (
-            <circle
+            <line
               key={idx}
-              cx={seg.x1 + dx * t}
-              cy={seg.y1 + dy * t}
-              r={0.06}
-              fill={isSelected ? '#1d4ed8' : '#0369a1'}
+              x1={mx - nx * 1.18}
+              y1={my - ny * 1.18}
+              x2={mx + nx * 1.18}
+              y2={my + ny * 1.18}
+              stroke={isSelected ? '#1d4ed8' : '#92400e'}
+              strokeWidth={0.08}
             />
           );
         })}
@@ -106,7 +156,7 @@ export function renderStairWalkArrow2D(
   stair: PlanStair,
   mode: 'start' | 'middle' | 'top' | 'single',
 ) {
-  if (stair.kind === 'spiral') return null;
+  if (stair.kind === 'spiral' || stair.kind === 'curved') return null;
   const halfW = stair.width / 2;
   const halfD = stair.depth / 2;
   const landD = Math.min(1.0, Math.max(0.35, stair.depth * 0.22));

@@ -52,9 +52,13 @@ import {
   chamferBlock,
   createSkybridgeBlock,
   evaluateDesignTargets,
+  roundCornersBlock,
+  sculptCourtyardUBlock,
+  sculptOrganicPodBlock,
   toggleBlockSteppedTerrace,
   toggleGroundDoubleHeight,
   togglePilotiLift,
+  toggleSplitLevelBlock,
   toggleTopCantilever,
   type MorphologyPresetId,
 } from '../../lib/massing-morphology.js';
@@ -352,14 +356,28 @@ function MassingWorkbenchCard({
   };
 
   const handleSculptBlock = (
-    action: 'chamfer' | 'lshape' | 'doubleHeight' | 'piloti' | 'cantilever' | 'terrace',
+    action:
+      | 'chamfer'
+      | 'lshape'
+      | 'roundCorners'
+      | 'organicPod'
+      | 'courtyardU'
+      | 'doubleHeight'
+      | 'piloti'
+      | 'splitLevel'
+      | 'cantilever'
+      | 'terrace',
   ) => {
     if (!selectedBlock) return;
     let next: MassingBlock = selectedBlock;
     if (action === 'chamfer') next = chamferBlock(selectedBlock);
     else if (action === 'lshape') next = carveLShapeBlock(selectedBlock);
+    else if (action === 'roundCorners') next = roundCornersBlock(selectedBlock);
+    else if (action === 'organicPod') next = sculptOrganicPodBlock(selectedBlock);
+    else if (action === 'courtyardU') next = sculptCourtyardUBlock(selectedBlock);
     else if (action === 'doubleHeight') next = toggleGroundDoubleHeight(selectedBlock);
     else if (action === 'piloti') next = togglePilotiLift(selectedBlock);
+    else if (action === 'splitLevel') next = toggleSplitLevelBlock(selectedBlock);
     else if (action === 'cantilever') next = toggleTopCantilever(selectedBlock);
     else if (action === 'terrace') next = toggleBlockSteppedTerrace(selectedBlock);
     if (next === selectedBlock) return;
@@ -380,8 +398,21 @@ function MassingWorkbenchCard({
   const handleApplyPreset = (preset: MorphologyPresetId) => {
     const next = applySchemePrototype(draftBlocks, preset);
     setActivePreset(preset);
+    if (preset === 'biophilic') {
+      setFacadeEnabled(true);
+      setFacadeStyle('louver');
+      setSiteEnv((prev) => ({ ...prev, enabled: true }));
+    }
     commitBlocks(next);
-    notify({ tone: 'ok', title: '已应用形体草模原型（可 ⌘Z 撤销或 ⌘S 保存）' });
+    notify({
+      tone: 'ok',
+      title:
+        preset === 'biophilic'
+          ? '已应用「绿色呼吸建筑」原型（退台绿槽 + 遮阳百叶 + 错层 + 场地绿化）'
+          : preset === 'organic'
+            ? '已应用「流线异形地标」原型（椭圆有机主楼 + 圆角流线副楼）'
+            : '已应用形体草模原型（可 ⌘Z 撤销或 ⌘S 保存）',
+    });
   };
 
   const buildCurrentFormMeta = (override?: Partial<MassingFormMeta>): MassingFormMeta => ({

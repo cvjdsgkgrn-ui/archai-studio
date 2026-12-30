@@ -1371,6 +1371,72 @@ export function MassingViewer({
           clipPivot.add(frontMesh);
         }
 
+        // 绿色呼吸退台：在上层向南显著收进时，按轮廓类型在露台边缘布置绿化种植槽与低矮生态灌木
+        if (renderStyle !== 'wireframe' && i > 0) {
+          const prevFp = footprintOf(b, i - 1);
+          const exposedSouth = prevFp.oy + prevFp.d - (fp.oy + fp.d);
+          if (exposedSouth >= 0.85) {
+            const planterMat = new THREE.MeshStandardMaterial({
+              color: new THREE.Color(renderStyle === 'sketch' ? '#cbd5e1' : '#78716c'),
+              roughness: 0.9,
+              clippingPlanes,
+            });
+            const foliageMat = new THREE.MeshStandardMaterial({
+              color: new THREE.Color(renderStyle === 'sketch' ? '#d6d3d1' : '#4d7c4f'),
+              roughness: 0.86,
+              clippingPlanes,
+            });
+            const edgeMat2 = new THREE.MeshStandardMaterial({
+              color: new THREE.Color(renderStyle === 'sketch' ? '#e7e5e4' : '#65a30d'),
+              roughness: 0.84,
+              clippingPlanes,
+            });
+            const planterSegments: Array<{ cx: number; w: number }> = (() => {
+              if (b.note?.includes('[U形院]')) {
+                const wingW = Math.min(prevFp.w * 0.34, Math.max(2.6, prevFp.w * 0.28));
+                const segW = Math.max(1.2, wingW - 0.5);
+                return [
+                  { cx: prevFp.ox + wingW / 2, w: segW },
+                  { cx: prevFp.ox + prevFp.w - wingW / 2, w: segW },
+                ];
+              }
+              if (prevFp.polygon && prevFp.polygon.length >= 12) {
+                return [{ cx: fp.ox + fp.w / 2, w: Math.max(1.5, Math.min(prevFp.w, fp.w) * 0.52) }];
+              }
+              return [{ cx: fp.ox + fp.w / 2, w: Math.max(1.5, Math.min(prevFp.w, fp.w) - 0.6) }];
+            })();
+            const stripD = Math.min(1.1, Math.max(0.45, exposedSouth * 0.55));
+            const stripZ = prevFp.oy + prevFp.d - stripD / 2 - 0.12 - anchorZ;
+            for (const seg of planterSegments) {
+              const stripX = seg.cx - anchorX;
+              const box = new THREE.Mesh(new THREE.BoxGeometry(seg.w, 0.28, stripD), planterMat);
+              box.position.set(stripX, layerBase + 0.14, stripZ);
+              box.castShadow = true;
+              box.receiveShadow = true;
+              group.add(box);
+
+              const hedge = new THREE.Mesh(
+                new THREE.BoxGeometry(Math.max(1, seg.w - 0.18), 0.22, Math.max(0.3, stripD - 0.16)),
+                edgeMat2,
+              );
+              hedge.position.set(stripX, layerBase + 0.34, stripZ);
+              hedge.castShadow = true;
+              group.add(hedge);
+
+              const shrubCount = Math.max(2, Math.min(7, Math.floor(seg.w / 2.6)));
+              for (let si = 0; si < shrubCount; si += 1) {
+                const t = shrubCount === 1 ? 0.5 : si / (shrubCount - 1);
+                const sx = stripX - seg.w * 0.42 + t * seg.w * 0.84;
+                const sr = 0.28 + ((si + i) % 2) * 0.1;
+                const tuft = new THREE.Mesh(new THREE.IcosahedronGeometry(sr, 0), foliageMat);
+                tuft.position.set(sx, layerBase + 0.42 + sr * 0.5, stripZ);
+                tuft.castShadow = true;
+                group.add(tuft);
+              }
+            }
+          }
+        }
+
         layerBase += fh;
       }
 

@@ -20,6 +20,7 @@ const SHAPE_PRESETS: Array<[ZoneShapePreset, string]> = [
   ['chamfer', '切角'],
   ['trapezoid', '梯形'],
   ['oct', '八角'],
+  ['capsule', '圆角流线'],
   ['free-poly', '自由顶点'],
 ];
 

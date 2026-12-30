@@ -7,7 +7,7 @@
 import type { LiveMassingMetrics } from './massing-edit.js';
 import type { MassingBlock } from './types.js';
 
-export type MorphologyPresetId = 'terrace' | 'cantilever' | 'pitched' | 'courtyard';
+export type MorphologyPresetId = 'terrace' | 'cantilever' | 'pitched' | 'courtyard' | 'biophilic' | 'organic';
 
 export interface MorphologyPresetInfo {
   id: MorphologyPresetId;
@@ -20,6 +20,8 @@ export const MORPHOLOGY_PRESETS: readonly MorphologyPresetInfo[] = [
   { id: 'cantilever', label: '架空错动悬挑', desc: '首层挑高 + 局部架空 + 顶层出挑' },
   { id: 'pitched', label: '坡屋顶聚落', desc: '主次坡屋顶组合 + 轻微轴线偏转' },
   { id: 'courtyard', label: '切角围合广场', desc: '主体转角切角退让，形成入口广场界面' },
+  { id: 'biophilic', label: '绿色呼吸建筑', desc: '退台空中花园 + U形通风内院 + 错层 + 遮阳格栅' },
+  { id: 'organic', label: '流线异形地标', desc: '椭圆有机主楼 + 圆角流线副楼 + 错动悬挑' },
 ];
 
 type Inset = { n: number; s: number; e: number; w: number };
@@ -186,6 +188,109 @@ export function toggleBlockSteppedTerrace(block: MassingBlock, stepPerFloor = 1.
   };
 }
 
+/** 圆角流线体：将矩形四角平滑倒圆（16 顶点）；再点一次还原矩形。 */
+export function roundCornersBlock(block: MassingBlock, radiusRatio = 0.28): MassingBlock {
+  if (block.polygon && block.polygon.length === 16 && block.note?.includes('[圆角流线]')) {
+    const { polygon: _drop, note, ...rest } = block;
+    return { ...rest, note: (note ?? '').replace('[圆角流线]', '').trim() };
+  }
+  const r = round2(clamp(Math.min(block.mW, block.mD) * radiusRatio, 1.4, Math.min(block.mW, block.mD) * 0.46));
+  const x0 = block.ox;
+  const y0 = block.oy;
+  const x1 = block.ox + block.mW;
+  const y1 = block.oy + block.mD;
+  const corners: [number, number, number][] = [
+    [x1 - r, y0 + r, -Math.PI / 2],
+    [x1 - r, y1 - r, 0],
+    [x0 + r, y1 - r, Math.PI / 2],
+    [x0 + r, y0 + r, Math.PI],
+  ];
+  const poly: { x: number; y: number }[] = [];
+  for (const [cx, cy, a0] of corners) {
+    for (let i = 0; i < 4; i += 1) {
+      const a = a0 + (i / 3) * (Math.PI / 2);
+      poly.push({
+        x: round2(cx + Math.cos(a) * r),
+        y: round2(cy + Math.sin(a) * r),
+      });
+    }
+  }
+  const baseNote = (block.note ?? '').replace('[椭圆异形]', '').replace('[圆角流线]', '').trim();
+  return {
+    ...block,
+    polygon: poly,
+    note: baseNote ? `${baseNote} [圆角流线]` : '[圆角流线]',
+  };
+}
+
+/** 椭圆异形体：生成带微弱有机起伏的 16 顶点流线地标轮廓；再点一次还原矩形。 */
+export function sculptOrganicPodBlock(block: MassingBlock): MassingBlock {
+  if (block.polygon && block.polygon.length === 16 && block.note?.includes('[椭圆异形]')) {
+    const { polygon: _drop, note, ...rest } = block;
+    return { ...rest, note: (note ?? '').replace('[椭圆异形]', '').trim() };
+  }
+  const cx = block.ox + block.mW / 2;
+  const cy = block.oy + block.mD / 2;
+  const rx = Math.max(2, block.mW / 2);
+  const ry = Math.max(2, block.mD / 2);
+  const poly: { x: number; y: number }[] = [];
+  for (let i = 0; i < 16; i += 1) {
+    const a = (i / 16) * Math.PI * 2;
+    const wave = 1 + 0.08 * Math.sin(a * 3 + 0.4);
+    poly.push({
+      x: round2(clamp(cx + Math.cos(a) * rx * wave, block.ox, block.ox + block.mW)),
+      y: round2(clamp(cy + Math.sin(a) * ry * wave, block.oy, block.oy + block.mD)),
+    });
+  }
+  const baseNote = (block.note ?? '').replace('[圆角流线]', '').replace('[椭圆异形]', '').trim();
+  return {
+    ...block,
+    polygon: poly,
+    note: baseNote ? `${baseNote} [椭圆异形]` : '[椭圆异形]',
+  };
+}
+
+/** U 形呼吸内院：向南敞开凹入生态通风庭院（8 顶点）；再点一次还原矩形。 */
+export function sculptCourtyardUBlock(block: MassingBlock): MassingBlock {
+  if (block.polygon && block.polygon.length === 8 && block.note?.includes('[U形院]')) {
+    const { polygon: _drop, note, ...rest } = block;
+    return { ...rest, note: (note ?? '').replace('[U形院]', '').trim() };
+  }
+  if (block.mW < 9 || block.mD < 7) return block;
+  const x0 = round2(block.ox);
+  const y0 = round2(block.oy);
+  const x1 = round2(block.ox + block.mW);
+  const y1 = round2(block.oy + block.mD);
+  const wingW = round2(clamp(block.mW * 0.28, 2.8, block.mW * 0.34));
+  const courtD = round2(clamp(block.mD * 0.46, 2.6, block.mD - 3.2));
+  const baseNote = (block.note ?? '').replace('[U形院]', '').trim();
+  return {
+    ...block,
+    polygon: [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: round2(x1 - wingW), y: y1 },
+      { x: round2(x1 - wingW), y: round2(y1 - courtD) },
+      { x: round2(x0 + wingW), y: round2(y1 - courtD) },
+      { x: round2(x0 + wingW), y: y1 },
+      { x: x0, y: y1 },
+    ],
+    note: baseNote ? `${baseNote} [U形院]` : '[U形院]',
+  };
+}
+
+/** 半层错层切换：将体块 baseElev 在 +1.8m（错层空间）与 0m（平层）间切换。 */
+export function toggleSplitLevelBlock(block: MassingBlock, offsetM = 1.8): MassingBlock {
+  const cur = Number(block.baseElev) || 0;
+  const isSplit = Math.abs(cur - offsetM) < 0.2;
+  return {
+    ...block,
+    baseElev: isSplit ? 0 : round2(offsetM),
+    levelId: '',
+  };
+}
+
 /**
  * 在两块体量之间生成一座架空空中连廊（1 层 support 体量，baseElev = 首层高）。
  * 优先连接用户多选的前两块；否则自动寻找距离最近的两块主体量。
@@ -318,6 +423,44 @@ export function applySchemePrototype(
         rotDeg,
         roof: { type: roofType, height: roofH },
       };
+    }
+
+    if (preset === 'biophilic') {
+      const palette = ['#86a789', '#a3c4a8', '#c7d9b7'];
+      const { polygon: _drop, ...rectBase } = baseClean;
+      let next: MassingBlock = {
+        ...rectBase,
+        note: '',
+        baseElev: idx === 1 ? 1.8 : 0,
+        rotDeg: idx % 2 === 1 ? 5 : 0,
+        color: palette[idx % palette.length]!,
+      };
+      if (idx === 0 && next.mW >= 9 && next.mD >= 7) {
+        next = sculptCourtyardUBlock(next);
+      } else {
+        next = roundCornersBlock(next, 0.24);
+      }
+      if (next.layers >= 2) {
+        next = toggleBlockSteppedTerrace(next, 1.8);
+      }
+      return next;
+    }
+
+    if (preset === 'organic') {
+      const palette = ['#93b7be', '#b8c9d4', '#cbd5e1'];
+      const { polygon: _drop, ...rectBase } = baseClean;
+      let next: MassingBlock = {
+        ...rectBase,
+        note: '',
+        baseElev: 0,
+        rotDeg: idx === 0 ? 0 : idx % 2 === 1 ? 10 : -8,
+        color: palette[idx % palette.length]!,
+      };
+      next = idx === 0 ? sculptOrganicPodBlock(next) : roundCornersBlock(next, 0.36);
+      if (next.layers >= 2) {
+        next = toggleTopCantilever(next, 1.8);
+      }
+      return next;
     }
 
     // courtyard: 主体转角切角，形成广场退让界面

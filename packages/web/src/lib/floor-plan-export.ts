@@ -549,23 +549,27 @@ export function buildGroupedFloorPlanDxf(
     if (mode === 'hidden') continue;
     const hw = stair.width / 2;
     const hd = stair.depth / 2;
-    if (stair.kind === 'spiral') {
+    if (stair.kind === 'spiral' || stair.kind === 'curved') {
+      const isCurved = stair.kind === 'curved';
       const r = Math.max(0.5, Math.min(hw, hd));
+      const rIn = isCurved ? Math.max(0.35, r * 0.44) : 0.18;
+      const steps = isCurved ? 12 : 16;
+      const sweep = isCurved ? Math.PI : Math.PI * 2;
       entities.push(dxfCircle('A-STAIR', stair.x, stair.y, r));
-      entities.push(dxfCircle('A-STAIR', stair.x, stair.y, 0.18));
-      for (let i = 0; i < 12; i++) {
-        const ang = (i / 12) * Math.PI * 2;
+      entities.push(dxfCircle('A-STAIR', stair.x, stair.y, rIn));
+      for (let i = 0; i < steps; i += 1) {
+        const ang = (i / steps) * sweep;
         entities.push(
           dxfLine(
             'A-STAIR',
-            stair.x + Math.cos(ang) * 0.18,
-            stair.y + Math.sin(ang) * 0.18,
+            stair.x + Math.cos(ang) * rIn,
+            stair.y + Math.sin(ang) * rIn,
             stair.x + Math.cos(ang) * r,
             stair.y + Math.sin(ang) * r,
           ),
         );
       }
-      entities.push(dxfText('A-ANNO', stair.x - 0.7, stair.y + r + 0.65, 0.42, 'SPIRAL'));
+      entities.push(dxfText('A-ANNO', stair.x - 0.7, stair.y + r + 0.65, 0.42, isCurved ? 'CURVED' : 'SPIRAL'));
       continue;
     }
     const box: [number, number][] = [

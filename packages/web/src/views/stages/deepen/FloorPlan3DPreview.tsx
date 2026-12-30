@@ -749,7 +749,7 @@ export function FloorPlan3DPreview({
             if (floorNum <= stair.startFloor || floorNum > stair.endFloor) continue;
             const holePts = getStairCornersWorld(stair, 0.04);
             const cutOk = tryAddHole(holePts);
-            if (cutOk && layers.stairs && stair.kind !== 'spiral' && holePts.length === 4) {
+            if (cutOk && layers.stairs && stair.kind !== 'spiral' && stair.kind !== 'curved' && holePts.length === 4) {
               const guardMat = new THREE.MeshStandardMaterial({
                 color: new THREE.Color('#334155'),
                 roughness: 0.4,
