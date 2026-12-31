@@ -5,7 +5,17 @@ import { useHealth, useProject } from '../lib/queries.js';
 import { navigate, SETTINGS_SECTION_META, type Route } from '../lib/router.js';
 import { hasInsetTitleBar } from '../lib/platform.js';
 import { applyTheme } from '../lib/theme.js';
-import { IconBell, IconKeyboard, IconSearch } from './Icons.js';
+import {
+  isAgentDrawerOpen,
+  subscribeAgentOpenState,
+  toggleAgentDrawer,
+} from '../lib/agent-stage-prompts.js';
+import {
+  isMemoDrawerOpen,
+  subscribeMemoOpenState,
+  toggleMemoDrawer,
+} from '../lib/memo-drawer.js';
+import { IconBell, IconKeyboard, IconSearch, IconSparkles } from './Icons.js';
 import { useWorkspaceUi } from './Notifications.js';
 
 function SunIcon() {
@@ -53,10 +63,15 @@ export function TopBar({ route }: { route: Route }) {
   } = useWorkspaceUi();
 
   const [bellOpen, setBellOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(isAgentDrawerOpen);
+  const [memoOpen, setMemoOpen] = useState(isMemoDrawerOpen);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark',
   );
   const bellRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => subscribeAgentOpenState(setAgentOpen), []);
+  useEffect(() => subscribeMemoOpenState(setMemoOpen), []);
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
@@ -120,8 +135,8 @@ export function TopBar({ route }: { route: Route }) {
   return (
     <header
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-      className={`sticky top-0 z-20 flex items-center gap-2.5 border-b border-line bg-surface/92 px-4 backdrop-blur sm:px-6 ${
-        hasInsetTitleBar ? 'h-[52px] pt-4' : 'h-14 sm:h-[60px]'
+      className={`sticky top-0 z-20 flex items-center gap-2 border-b border-line bg-surface/92 px-3.5 backdrop-blur sm:px-5 ${
+        hasInsetTitleBar ? 'h-[46px] pt-3' : 'h-11'
       }`}
     >
       <nav
@@ -158,9 +173,46 @@ export function TopBar({ route }: { route: Route }) {
           className="hidden h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-ink md:inline-flex"
         >
           <IconSearch size={12} className="text-faint" />
-          <span>搜索项目 / 阶段</span>
+          <span>搜索</span>
           <kbd className="rounded bg-surface-2 px-1 text-[9.5px] text-faint">⌘K</kbd>
         </button>
+
+        {/* 备忘录（仅项目工作台内显示，取代右下角悬浮球） */}
+        {route.name === 'project' ? (
+          <button
+            type="button"
+            aria-label="打开备忘录"
+            aria-pressed={memoOpen}
+            title="项目备忘录（⌘↵）"
+            onClick={toggleMemoDrawer}
+            className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+              memoOpen
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+            }`}
+          >
+            <span>备忘录</span>
+          </button>
+        ) : null}
+
+        {/* Agent 助手入口（取代右下角悬浮球） */}
+        {route.name !== 'agent' ? (
+          <button
+            type="button"
+            aria-label="打开 Agent 弹窗"
+            aria-pressed={agentOpen}
+            title="Agent 助手（⌘J）"
+            onClick={toggleAgentDrawer}
+            className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+              agentOpen
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-accent/35 bg-surface text-ink hover:border-accent hover:text-accent'
+            }`}
+          >
+            <IconSparkles size={12} className="text-accent" />
+            <span>Agent</span>
+          </button>
+        ) : null}
 
         {/* 一键切换浅色 / 深色模式 */}
         <button

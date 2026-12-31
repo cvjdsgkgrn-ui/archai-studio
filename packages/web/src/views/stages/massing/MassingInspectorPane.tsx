@@ -156,7 +156,7 @@ export function MassingInspectorPane({
       <div
         role="tablist"
         aria-label="右侧工作面板切换"
-        className="grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-line bg-surface-2 p-1"
+        className="grid shrink-0 grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)] gap-1 rounded-lg border border-line bg-surface-2 p-1"
       >
         {(
           [
@@ -171,7 +171,7 @@ export function MassingInspectorPane({
             role="tab"
             aria-selected={inspectorTab === tab}
             onClick={() => onTabChange(tab)}
-            className={`truncate rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+            className={`truncate rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
               inspectorTab === tab ? 'bg-surface text-ink shadow-card' : 'text-muted hover:text-ink'
             }`}
           >
@@ -664,7 +664,7 @@ export function MassingInspectorPane({
           {onJumpToDeepen ? (
             <div className="grid gap-2 rounded-lg border border-accent/30 bg-accent-soft/30 p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-semibold text-ink">交接至第 7 阶段 · 深化</span>
+                <span className="text-[11.5px] font-semibold text-ink">交接至第 10 阶段 · 深化</span>
                 {massing.rules.formMeta?.preferred ? (
                   <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-medium text-surface">
                     主推草模

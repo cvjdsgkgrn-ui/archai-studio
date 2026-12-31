@@ -69,13 +69,16 @@ export function UpstreamContextBar({
   projectId,
   stage,
   overview,
+  onlyWhenStale = false,
 }: {
   projectId: number;
   stage: string;
   overview: ProjectOverview | undefined;
+  onlyWhenStale?: boolean;
 }) {
   const upstreamKeys = UPSTREAM_KEYS[stage];
   if (!upstreamKeys || !overview) return null;
+  if (onlyWhenStale && !overview.stale?.[stage]) return null;
 
   const staleUpstream = new Set(overview.stale?.[stage]?.upstream ?? []);
   const currentStage = STAGES.find((s) => s.key === stage);
@@ -84,7 +87,7 @@ export function UpstreamContextBar({
   return (
     <div
       aria-label="上游上下文锚点"
-      className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-line bg-surface-2/60 px-3 py-1.5 text-[11px]"
+      className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-line bg-surface-2/60 px-2.5 py-1 text-[11px]"
     >
       <span className="shrink-0 font-medium text-faint">上游锚点</span>
       {upstreamKeys.map((upKey, idx) => {

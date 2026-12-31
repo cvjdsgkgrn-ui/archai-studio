@@ -107,4 +107,24 @@ describe('UpstreamContextBar', () => {
     const massingLink = screen.getByRole('link', { name: /6\. 体块.*已变/ });
     expect(massingLink).toBeInTheDocument();
   });
+
+  it('开启 onlyWhenStale 时未过期不渲染，过期时正常展示', () => {
+    const clean = render(
+      <UpstreamContextBar projectId={7} stage="massing" overview={makeOverview()} onlyWhenStale />,
+    );
+    expect(clean.container).toBeEmptyDOMElement();
+    clean.unmount();
+
+    render(
+      <UpstreamContextBar
+        projectId={7}
+        stage="massing"
+        onlyWhenStale
+        overview={makeOverview({
+          stale: { massing: { reasons: ['场地已更新'], upstream: ['site'] } },
+        })}
+      />,
+    );
+    expect(screen.getByLabelText('上游上下文锚点')).toBeInTheDocument();
+  });
 });

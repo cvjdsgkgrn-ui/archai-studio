@@ -350,7 +350,11 @@ export function FacadeElevationStudio({
               showEntourage={showEntourage}
               showSuggestedOpenings={showSuggestedOpenings}
               showCallouts={showCallouts}
-              className={displayMode === 'split' ? 'h-[460px] w-full select-none' : 'h-[520px] w-full select-none'}
+              className={
+                displayMode === 'split'
+                  ? 'h-[460px] w-full select-none lg:h-[calc(100vh-395px)] lg:min-h-[380px] lg:max-h-[580px]'
+                  : 'h-[520px] w-full select-none lg:h-[calc(100vh-365px)] lg:min-h-[410px] lg:max-h-[620px]'
+              }
             />
           </div>
         ) : null}
@@ -359,7 +363,13 @@ export function FacadeElevationStudio({
           <div className="overflow-hidden rounded-xl border border-line bg-surface-2">
             <Suspense
               fallback={
-                <div className={`flex ${displayMode === 'split' ? 'h-[460px]' : 'h-[520px]'} items-center justify-center text-xs text-muted`}>
+                <div
+                  className={`flex ${
+                    displayMode === 'split'
+                      ? 'h-[460px] lg:h-[calc(100vh-395px)] lg:min-h-[380px] lg:max-h-[580px]'
+                      : 'h-[520px] lg:h-[calc(100vh-365px)] lg:min-h-[410px] lg:max-h-[620px]'
+                  } items-center justify-center text-xs text-muted`}
+                >
                   正在加载 3D 立面外观引擎…
                 </div>
               }
@@ -372,7 +382,11 @@ export function FacadeElevationStudio({
                 showShadows={showShadows}
                 showEntourage={showEntourage}
                 showSuggestedOpenings={showSuggestedOpenings}
-                heightClassName={displayMode === 'split' ? 'h-[460px]' : 'h-[520px]'}
+                heightClassName={
+                  displayMode === 'split'
+                    ? 'h-[460px] lg:h-[calc(100vh-395px)] lg:min-h-[380px] lg:max-h-[580px]'
+                    : 'h-[520px] lg:h-[calc(100vh-365px)] lg:min-h-[410px] lg:max-h-[620px]'
+                }
                 viewerRef={facade3DRef}
               />
             </Suspense>

@@ -164,8 +164,30 @@ function MassingWorkbenchCard({
   const [designNotes, setDesignNotes] = useState(() => savedMeta?.designNotes ?? '');
   const [inspectorTab, setInspectorTab] = useState<MassingInspectorTab>('inspector');
   const [showTable, setShowTable] = useState(false);
+  const [openPopover, setOpenPopover] = useState<'none' | 'env' | 'site' | 'more'>('none');
+  const popoverBarRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [pendingRemoteRevision, setPendingRemoteRevision] = useState<number | null>(null);
   const viewerRef = useRef<MassingViewerHandle | null>(null);
+
+  useEffect(() => {
+    if (openPopover === 'none') return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (popoverBarRef.current?.contains(target)) return;
+      if (moreMenuRef.current?.contains(target)) return;
+      setOpenPopover('none');
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenPopover('none');
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openPopover]);
   const lastSyncedRef = useRef<{ id: number; revision: number | undefined }>({
     id: massing.id,
     revision: massing.revision,
@@ -846,13 +868,46 @@ function MassingWorkbenchCard({
   }, [index]);
 
   const isPreferred = Boolean(massing.rules.formMeta?.preferred);
+  const envBadge = [
+    sunEnabled ? '日照' : null,
+    clipAxis !== 'none' ? `剖切${clipAxis.toUpperCase()}` : null,
+    facadeEnabled ? (facadeStyle === 'fin' ? '翼片' : facadeStyle === 'eave' ? '挑檐' : '百叶') : null,
+  ]
+    .filter(Boolean)
+    .join('·');
 
   return (
     <Pane
       role="primary"
-      eyebrow="体块 → 形体草模工作台 · 3D 塑形 + 指标校核"
-      title={isPreferred ? `★ ${massing.name}` : massing.name}
-      note={`${draftBlocks.length} 块 · ${massing.levels.length} 个 Level · GFA ${liveMetrics.gfa} ㎡ · 最高 ${liveMetrics.maxHeight} m · FAR ${liveMetrics.far} · 修订 ${massing.revision ?? 1}${compliance.redlineCount ? ` · 越红线 ${compliance.redlineCount} 块` : ''}${compliance.setbackCount ? ` · 超退线 ${compliance.setbackCount} 块` : ''}${designTargets.failCount ? ` · 指标超标 ${designTargets.failCount} 项` : ''}${dirty ? ' · 未保存' : ''}`}
+      className="!overflow-visible"
+      title={
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span>{isPreferred ? `★ ${massing.name}` : massing.name}</span>
+          <span className="num text-[11px] font-normal text-muted">
+            {draftBlocks.length} 块 · GFA {liveMetrics.gfa} ㎡ · 最高 {liveMetrics.maxHeight} m · FAR {liveMetrics.far}
+          </span>
+          {compliance.redlineCount ? (
+            <span className="rounded bg-danger-soft px-1.5 py-0.5 text-[10px] font-medium text-danger">
+              越红线 {compliance.redlineCount} 块
+            </span>
+          ) : null}
+          {compliance.setbackCount ? (
+            <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning">
+              超退线 {compliance.setbackCount} 块
+            </span>
+          ) : null}
+          {designTargets.failCount ? (
+            <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning">
+              指标超标 {designTargets.failCount} 项
+            </span>
+          ) : null}
+          {dirty ? (
+            <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning">
+              未保存
+            </span>
+          ) : null}
+        </div>
+      }
       actions={
         <>
           <Button
@@ -863,9 +918,6 @@ function MassingWorkbenchCard({
           >
             {isPreferred ? '★ 主推草模' : '设为主推'}
           </Button>
-          <Button size="sm" variant="secondary" onClick={onDuplicate} disabled={duplicating}>
-            {duplicating ? '复制中…' : '复制分支'}
-          </Button>
           <Button
             size="sm"
             variant={showTable ? 'primary' : undefined}
@@ -873,14 +925,55 @@ function MassingWorkbenchCard({
           >
             {showTable ? '收起退台表' : '逐层退台表'}
           </Button>
-          <Button size="sm" variant="danger" onClick={onDelete}>
-            删除
-          </Button>
+          <div ref={moreMenuRef} className="relative">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="更多草模操作"
+              aria-expanded={openPopover === 'more'}
+              onClick={() => setOpenPopover((p) => (p === 'more' ? 'none' : 'more'))}
+            >
+              ···
+            </Button>
+            {openPopover === 'more' ? (
+              <div
+                role="menu"
+                className="absolute right-0 top-[calc(100%+4px)] z-30 w-36 rounded-xl border border-line bg-surface p-1 shadow-float"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={duplicating}
+                  onClick={() => {
+                    setOpenPopover('none');
+                    onDuplicate();
+                  }}
+                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-surface-2 disabled:opacity-50"
+                >
+                  {duplicating ? '复制中…' : '复制分支'}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenPopover('none');
+                    onDelete();
+                  }}
+                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-danger hover:bg-danger-soft"
+                >
+                  删除
+                </button>
+              </div>
+            ) : null}
+          </div>
         </>
       }
-      bodyClassName="grid gap-3.5 p-4"
+      bodyClassName="grid gap-2.5 p-2.5"
     >
-      <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface-2/50">
+      <div
+        ref={popoverBarRef}
+        className="relative overflow-visible rounded-xl border border-line bg-surface-2/60"
+      >
         <MassingEditToolbar
           editMode={editMode}
           snap={snap}
@@ -898,55 +991,108 @@ function MassingWorkbenchCard({
           onCaptureSnapshot={() => void captureSnapshot()}
           onDiscardDraft={discardDraft}
           onSaveDraft={saveDraft}
-        />
+          extraControls={
+            <>
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="视图与日照"
+                  aria-expanded={openPopover === 'env'}
+                  onClick={() => setOpenPopover((p) => (p === 'env' ? 'none' : 'env'))}
+                  className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                    openPopover === 'env'
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-line bg-surface text-ink hover:border-line-strong'
+                  }`}
+                >
+                  <span>视图与日照</span>
+                  {envBadge ? (
+                    <span className="rounded bg-surface-2 px-1 text-[9.5px] text-muted">
+                      {envBadge}
+                    </span>
+                  ) : null}
+                </button>
+                {openPopover === 'env' ? (
+                  <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-[340px] max-w-[90vw] rounded-xl border border-line bg-surface shadow-float">
+                    <MassingEnvBar
+                      renderStyle={renderStyle}
+                      sunEnabled={sunEnabled}
+                      latitude={latitude}
+                      solarTerm={solarTerm}
+                      solarHour={solarHour}
+                      clipAxis={clipAxis}
+                      clipRatio={clipRatio}
+                      facadeEnabled={facadeEnabled}
+                      facadeStyle={facadeStyle}
+                      facadeSpacing={facadeSpacing}
+                      facadeDepth={facadeDepth}
+                      onRenderStyleChange={setRenderStyle}
+                      onToggleSun={() => setSunEnabled((v) => !v)}
+                      onLatitudeChange={setLatitude}
+                      onSolarTermChange={setSolarTerm}
+                      onSolarHourChange={setSolarHour}
+                      onClipAxisChange={setClipAxis}
+                      onClipRatioChange={setClipRatio}
+                      onDisableFacade={() => setFacadeEnabled(false)}
+                      onSelectFacadeStyle={(style) => {
+                        setFacadeEnabled(true);
+                        setFacadeStyle(style);
+                      }}
+                      onFacadeSpacingChange={setFacadeSpacing}
+                      onFacadeDepthChange={setFacadeDepth}
+                    />
+                  </div>
+                ) : null}
+              </div>
 
-        <MassingEnvBar
-          renderStyle={renderStyle}
-          sunEnabled={sunEnabled}
-          latitude={latitude}
-          solarTerm={solarTerm}
-          solarHour={solarHour}
-          clipAxis={clipAxis}
-          clipRatio={clipRatio}
-          facadeEnabled={facadeEnabled}
-          facadeStyle={facadeStyle}
-          facadeSpacing={facadeSpacing}
-          facadeDepth={facadeDepth}
-          onRenderStyleChange={setRenderStyle}
-          onToggleSun={() => setSunEnabled((v) => !v)}
-          onLatitudeChange={setLatitude}
-          onSolarTermChange={setSolarTerm}
-          onSolarHourChange={setSolarHour}
-          onClipAxisChange={setClipAxis}
-          onClipRatioChange={setClipRatio}
-          onDisableFacade={() => setFacadeEnabled(false)}
-          onSelectFacadeStyle={(style) => {
-            setFacadeEnabled(true);
-            setFacadeStyle(style);
-          }}
-          onFacadeSpacingChange={setFacadeSpacing}
-          onFacadeDepthChange={setFacadeDepth}
-        />
-
-        <MassingSiteEnvBar
-          siteEnv={siteEnv}
-          dirty={siteEnvDirty}
-          saving={updateProject.isPending}
-          rendering={renderingPng}
-          aiRendering={aiRendering}
-          imageGenReady={Boolean(imageGenStatus.data?.ready)}
-          imageGenModel={imageGenStatus.data?.model}
-          renderNote={renderNote}
-          onToggleEnabled={handleToggleSiteEnv}
-          onApplyPreset={handleApplySiteEnvPreset}
-          onAddItem={handleAddSiteEnvItem}
-          onClearItems={handleClearSiteEnv}
-          onAtmosphereChange={handleAtmosphereChange}
-          onSaveSiteEnv={() => void handleSaveSiteEnv()}
-          onAiRender={() => void handleAiRender()}
-          onOpenImageGenSettings={() => navigate({ name: 'settings', section: 'ai' })}
-          onRenderPng={() => void handleRenderPng()}
-          onAskAgentRender={handleAskAgentRender}
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="环境与渲染"
+                  aria-expanded={openPopover === 'site'}
+                  onClick={() => setOpenPopover((p) => (p === 'site' ? 'none' : 'site'))}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                    openPopover === 'site'
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-line bg-surface text-ink hover:border-line-strong'
+                  }`}
+                >
+                  {siteEnv.enabled || siteEnvDirty ? (
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        siteEnvDirty ? 'bg-warning' : 'bg-success'
+                      }`}
+                    />
+                  ) : null}
+                  <span>环境与渲染</span>
+                </button>
+                {openPopover === 'site' ? (
+                  <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-[390px] max-w-[90vw] rounded-xl border border-line bg-surface shadow-float">
+                    <MassingSiteEnvBar
+                      siteEnv={siteEnv}
+                      dirty={siteEnvDirty}
+                      saving={updateProject.isPending}
+                      rendering={renderingPng}
+                      aiRendering={aiRendering}
+                      imageGenReady={Boolean(imageGenStatus.data?.ready)}
+                      imageGenModel={imageGenStatus.data?.model}
+                      renderNote={renderNote}
+                      onToggleEnabled={handleToggleSiteEnv}
+                      onApplyPreset={handleApplySiteEnvPreset}
+                      onAddItem={handleAddSiteEnvItem}
+                      onClearItems={handleClearSiteEnv}
+                      onAtmosphereChange={handleAtmosphereChange}
+                      onSaveSiteEnv={() => void handleSaveSiteEnv()}
+                      onAiRender={() => void handleAiRender()}
+                      onOpenImageGenSettings={() => navigate({ name: 'settings', section: 'ai' })}
+                      onRenderPng={() => void handleRenderPng()}
+                      onAskAgentRender={handleAskAgentRender}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </>
+          }
         />
       </div>
 
@@ -1062,6 +1208,7 @@ function MassingWorkbenchCard({
       <SupportingPaneLayout
         storageKey="massing-inspector"
         supportingTitle="检查器与形体草模"
+        stickySupporting
         enableShortcut={index === 0}
         primary={
           <Suspense
@@ -1519,12 +1666,12 @@ export function MassingStage({ projectId }: { projectId: number }) {
   const busyGenerating = create.isPending || createZoning.isPending || syncingPipeline;
 
   return (
-    <div className="grid w-full min-w-0 gap-3.5 [&>*]:min-w-0">
-      <div className="grid gap-2.5 rounded-xl border border-line bg-surface px-3.5 py-2.5 shadow-card">
+    <div className="grid w-full min-w-0 gap-2.5 [&>*]:min-w-0">
+      <div className="grid gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 shadow-card">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2 sm:max-w-lg">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span className="shrink-0 text-[11px] font-medium text-muted">来源分区</span>
-            <div className="min-w-0 flex-1">
+            <div className="w-[156px] shrink-0">
               <Select
                 aria-label="来源分区"
                 value={zoningId}
@@ -1550,14 +1697,36 @@ export function MassingStage({ projectId }: { projectId: number }) {
             ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] sm:ml-auto">
+          {massingList.length >= 2 ? (
+            <div className="flex flex-wrap items-center gap-1 border-l border-line pl-2">
+              {massingList.map((m) => {
+                const selected = activeMassing?.id === m.id;
+                const preferred = Boolean(m.rules.formMeta?.preferred);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setActiveMassingId(m.id)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                      selected
+                        ? 'border-accent bg-accent text-surface shadow-sm'
+                        : 'border-line bg-surface-2/60 text-ink hover:border-accent/45 hover:bg-accent-soft/40'
+                    }`}
+                  >
+                    {preferred ? <span>★</span> : null}
+                    <span className="max-w-[120px] truncate">{m.name}</span>
+                    <span className={`num text-[9.5px] ${selected ? 'text-surface/80' : 'text-muted'}`}>
+                      {Math.round(m.total_floor_area)}㎡
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:ml-auto">
             {site.data ? (
               <>
-                <span className="text-muted">
-                  场地 <strong className="num font-medium text-ink">{site.data.area}</strong> ㎡ ·{' '}
-                  <span className="num">{site.data.boundary.length}</span> 点
-                  {areaMatch ? ' · 面积一致' : ''}
-                </span>
                 {blocksOutside ? (
                   <span className="rounded bg-warning-soft px-1.5 py-0.5 text-warning">
                     {blocksOutside} 块越界
@@ -1577,52 +1746,30 @@ export function MassingStage({ projectId }: { projectId: number }) {
             ) : null}
             {activeMassing ? (
               <Button size="sm" variant="secondary" onClick={jumpToDeepen}>
-                进入第 10 阶段 · 深化 →
+                进入深化 →
               </Button>
             ) : null}
             <button
               type="button"
               onClick={() => setShowInfo((v) => !v)}
+              aria-label="说明"
               aria-expanded={showInfo}
-              className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+              title="查看体块阶段说明"
+              className="grid h-6 w-6 place-items-center rounded-full border border-line bg-surface-2 text-[11px] font-semibold text-muted transition-colors hover:border-line-strong hover:text-ink"
             >
-              {showInfo ? '收起说明' : '说明'}
+              ?
             </button>
           </div>
         </div>
 
-        {/* 方案切换胶囊栏：多版方案共用单一 3D WebGL 视口，避免多画布堆叠 */}
-        {massingList.length >= 2 ? (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-2">
-            <span className="text-[11px] font-medium text-muted">当前草模</span>
-            {massingList.map((m) => {
-              const selected = activeMassing?.id === m.id;
-              const preferred = Boolean(m.rules.formMeta?.preferred);
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setActiveMassingId(m.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                    selected
-                      ? 'border-accent bg-accent text-surface shadow-sm'
-                      : 'border-line bg-surface-2/60 text-ink hover:border-accent/45 hover:bg-accent-soft/40'
-                  }`}
-                >
-                  {preferred ? <span>★</span> : null}
-                  <span className="max-w-[160px] truncate">{m.name}</span>
-                  <span className={`num text-[10px] ${selected ? 'text-surface/80' : 'text-muted'}`}>
-                    {Math.round(m.total_floor_area)}㎡
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-
         {showInfo ? (
-          <div className="border-t border-line pt-2 text-[11.5px] leading-relaxed text-muted">
-            把分区抬成米制体块后，可在右侧「形体草模」面板做切角、L 形凹口、首层挑高、底层架空、顶部悬挑、空中连廊与整案原型推敲，并核查前序限高/容积率/第 4 阶段决策单；保存后可直接流转至第 7 阶段深化。
+          <div className="border-t border-line pt-1.5 text-[11px] leading-relaxed text-muted">
+            {site.data ? (
+              <span className="mr-2 font-medium text-ink">
+                场地 {site.data.area} ㎡ · {site.data.boundary.length} 点{areaMatch ? '（面积一致）' : ''}。
+              </span>
+            ) : null}
+            把分区抬成米制体块后，可在右侧「形体草模」面板做切角、L 形凹口、圆角/椭圆异形、错层 +1.8m、首层挑高、底层架空、顶部悬挑、空中连廊与整案原型推敲，并核查前序限高/容积率/第 4 阶段决策单；保存后可直接流转至深化阶段。
           </div>
         ) : null}
         {createZoning.error ? <ErrorNote error={createZoning.error} /> : null}

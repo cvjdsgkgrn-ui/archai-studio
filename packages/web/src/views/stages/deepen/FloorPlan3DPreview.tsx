@@ -283,6 +283,8 @@ export function FloorPlan3DPreview({
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.localClippingEnabled = true;
     host.appendChild(renderer.domElement);
+    renderer.domElement.style.position = 'absolute';
+    renderer.domElement.style.inset = '0';
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -1032,7 +1034,7 @@ export function FloorPlan3DPreview({
 
       {/* 3D WebGL 画布区 */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        <div ref={hostRef} className="h-full w-full">
+        <div ref={hostRef} className="relative h-full w-full">
           {unsupported ? (
             <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center text-xs text-muted">
               <span className="font-semibold text-ink">3D 实时同步预览（当前环境无 WebGL）</span>

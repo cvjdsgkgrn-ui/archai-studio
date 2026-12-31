@@ -86,14 +86,13 @@ export function DeepenToolbarPane({
     <div className="grid gap-2">
       <section
         data-pane-role="toolbar"
-        className="flex flex-wrap items-center justify-between gap-2.5 overflow-visible rounded-xl border border-line bg-surface px-3.5 py-2"
+        className="flex flex-wrap items-center justify-between gap-2 overflow-visible rounded-xl border border-line bg-surface px-3 py-1.5"
       >
-        {/* 左：标题 + 工作模式切换（彻底拆开「画图建模」与「工程回校」） */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[13px] font-semibold tracking-tight text-ink">深化</h2>
-            <span className="hidden text-[11px] text-faint sm:inline">2D/3D 建模与回校</span>
-          </div>
+        {/* 左：标题 + 工作模式切换 */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="sr-only sm:not-sr-only sm:text-[12.5px] sm:font-semibold sm:tracking-tight sm:text-ink">
+            深化
+          </h2>
           <div
             role="tablist"
             aria-label="深化工作模式"
@@ -179,22 +178,16 @@ export function DeepenToolbarPane({
           </div>
 
           {latestMassing ? (
-            <div className="hidden items-center gap-2 rounded-lg border border-line bg-surface-2/50 px-2.5 py-1 text-muted xl:flex">
-              <span className="font-medium text-ink">{latestMassing.name}</span>
-              <span className="num">{latestMassing.blocks.length} 块</span>
-              {roofBlocks.length > 0 ? (
-                <span>
-                  坡顶 {roofBlocks.length}（
-                  {Array.from(new Set(roofBlocks.map((b) => ROOF_TYPES[b.roof!.type]))).join('/')}）
-                </span>
-              ) : null}
-              <span className="num">屋脊 {maxRidgeH}m</span>
-              {site ? <span className="num text-faint">· 场地 {site.area}㎡</span> : null}
+            <div
+              title={`${latestMassing.name} · ${latestMassing.blocks.length} 块${roofBlocks.length > 0 ? ` · 坡顶 ${roofBlocks.length}（${Array.from(new Set(roofBlocks.map((b) => ROOF_TYPES[b.roof!.type]))).join('/')}）` : ''} · 屋脊 ${maxRidgeH}m${site ? ` · 场地 ${site.area}㎡` : ''}`}
+              className="hidden items-center gap-1.5 rounded-lg border border-line bg-surface-2/50 px-2 py-1 text-muted xl:flex"
+            >
+              <span className="max-w-[140px] truncate font-medium text-ink">
+                {latestMassing.name}
+              </span>
+              <span className="num">{latestMassing.blocks.length}块</span>
+              <span className="num">{maxRidgeH}m</span>
             </div>
-          ) : site ? (
-            <span className="num hidden text-faint xl:inline">
-              场地 {site.area}㎡ · {site.boundary.length} 顶点
-            </span>
           ) : null}
         </div>
 

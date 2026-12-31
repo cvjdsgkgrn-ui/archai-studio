@@ -293,25 +293,7 @@ export function AgentDrawer({
     scrollEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [open, messages.length, liveSteps.length, pendingUserText]);
 
-  if (!open) {
-    const rightPos = projectId !== null ? 'right-32 sm:right-36' : 'right-4 sm:right-5';
-    return (
-      <div className={`fixed bottom-4 z-30 sm:bottom-5 ${rightPos}`}>
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="打开 Agent 弹窗"
-          className="inline-flex h-10 items-center gap-2 rounded-full border border-accent/40 bg-surface px-3.5 text-xs font-semibold text-ink shadow-float transition-all hover:-translate-y-0.5 hover:border-accent hover:text-accent"
-        >
-          <IconSparkles size={14} className="text-accent" />
-          <span>Agent</span>
-          <kbd className="hidden rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] font-normal text-faint sm:inline">
-            ⌘J
-          </kbd>
-        </button>
-      </div>
-    );
-  }
+  if (!open) return null;
 
   return (
     <aside

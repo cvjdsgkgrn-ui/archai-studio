@@ -47,7 +47,6 @@ import {
   openAgentDrawerWithPrompt,
 } from '../../lib/agent-stage-prompts.js';
 import { renderPdfPage } from '../../lib/pdf.js';
-import { projectPath } from '../../lib/router.js';
 import {
   useImportSiteDxf,
   useImportSitePdf,
@@ -1029,7 +1028,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
         storageKey="site-inspector"
         supportingTitle="场地检查器"
         enableShortcut
-        className="flex flex-col lg:h-[calc(100dvh-11.5rem)] lg:min-h-[540px]"
+        className="flex flex-col lg:h-[calc(100dvh-9.5rem)] lg:min-h-[540px]"
         primary={
           <div className="flex min-h-0 min-w-0 flex-col gap-2">
             {selfIntersects ? (
@@ -1046,23 +1045,35 @@ export function SiteStage({ projectId }: { projectId: number }) {
             ) : null}
 
             <div className="flex min-h-[440px] flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-card">
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-surface-2/60 px-3 py-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface-2/60 px-2 py-1.5 [&>button]:!h-7 [&>button]:!px-1.5 [&>button]:!text-[11px]">
                 <Button size="sm" onClick={() => setFitRequest((value) => value + 1)}>
-                  <IconMaximize size={13} />
-                  <span>适配视图</span>
+                  <IconMaximize size={12} />
+                  <span>适配</span>
                 </Button>
-                <Button size="sm" variant="ghost" onClick={undo} disabled={!undoStack.length}>
-                  <IconUndo size={13} />
-                  <span>撤销</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="撤销"
+                  title="撤销（⌘Z / Ctrl+Z）"
+                  onClick={undo}
+                  disabled={!undoStack.length}
+                >
+                  <IconUndo size={12} />
                 </Button>
-                <Button size="sm" variant="ghost" onClick={redo} disabled={!redoStack.length}>
-                  <IconRedo size={13} />
-                  <span>重做</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="重做"
+                  title="重做（⇧⌘Z / Ctrl+Y）"
+                  onClick={redo}
+                  disabled={!redoStack.length}
+                >
+                  <IconRedo size={12} />
                 </Button>
-                <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
+                <span aria-hidden="true" className="h-4 w-px bg-line" />
                 <Button size="sm" onClick={() => setMapPickerOpen(true)}>
-                  <IconMapPin size={13} />
-                  <span>地图选址</span>
+                  <IconMapPin size={12} />
+                  <span>选址</span>
                 </Button>
                 <Button
                   size="sm"
@@ -1078,7 +1089,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
                     setSpotPickMode(false);
                   }}
                 >
-                  <IconBuildingContext size={13} />
+                  <IconBuildingContext size={12} />
                   <span>描周边</span>
                 </Button>
                 <Button
@@ -1087,10 +1098,9 @@ export function SiteStage({ projectId }: { projectId: number }) {
                   aria-pressed={showEnvOverlay}
                   onClick={() => setShowEnvOverlay((v) => !v)}
                 >
-                  <IconCompass size={13} />
-                  <span>环境叠加</span>
+                  <IconCompass size={12} />
+                  <span>环境</span>
                 </Button>
-                <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
                 <Button
                   size="sm"
                   variant={snapEnabled ? 'primary' : 'ghost'}
@@ -1098,8 +1108,8 @@ export function SiteStage({ projectId }: { projectId: number }) {
                   onClick={() => setSnapEnabled((v) => !v)}
                   title="拖点、描周边与测距按 0.5m 网格吸附"
                 >
-                  <IconMagnet size={13} />
-                  <span>捕捉 0.5m</span>
+                  <IconMagnet size={12} />
+                  <span>0.5m</span>
                 </Button>
                 <Button
                   size="sm"
@@ -1107,7 +1117,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
                   aria-pressed={showDimensions}
                   onClick={() => setShowDimensions((v) => !v)}
                 >
-                  <IconDimensions size={13} />
+                  <IconDimensions size={12} />
                   <span>边长</span>
                 </Button>
                 <Button
@@ -1124,20 +1134,20 @@ export function SiteStage({ projectId }: { projectId: number }) {
                     setSpotPickMode(false);
                   }}
                 >
-                  <IconRuler size={13} />
+                  <IconRuler size={12} />
                   <span>测距</span>
                 </Button>
-                <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
+                <span aria-hidden="true" className="h-4 w-px bg-line" />
                 <Button
                   size="sm"
                   onClick={removeSelected}
                   disabled={selected === null || draft.length <= 3}
                 >
-                  <IconTrash size={13} />
+                  <IconTrash size={12} />
                   <span>删点</span>
                 </Button>
                 <Button size="sm" onClick={addHole}>
-                  <IconHole size={13} />
+                  <IconHole size={12} />
                   <span>加内洞</span>
                 </Button>
                 <Button size="sm" variant="ghost" onClick={clearHoles} disabled={!holes.length}>
@@ -1156,28 +1166,27 @@ export function SiteStage({ projectId }: { projectId: number }) {
                     })
                   }
                 >
-                  <IconDownload size={13} />
+                  <IconDownload size={12} />
                   <span>SVG</span>
                 </Button>
                 <span className="flex-1" />
-                <Button size="sm" variant="ghost" onClick={askAgentSiteReview}>
-                  <IconSparkles size={13} />
-                  <span>AI 场地分析</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="AI 场地分析"
+                  title="AI 场地分析"
+                  onClick={askAgentSiteReview}
+                >
+                  <IconSparkles size={12} />
+                  <span>AI 分析</span>
                 </Button>
                 {dirty || holesDirty ? (
                   <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10.5px] font-medium text-warning">
                     未保存
                   </span>
-                ) : (
-                  <a
-                    href={projectPath(projectId, 'brief')}
-                    className="text-[11.5px] text-muted transition-colors hover:text-accent-strong"
-                  >
-                    下一步：任务书 →
-                  </a>
-                )}
+                ) : null}
                 <Button size="sm" variant="primary" onClick={save} disabled={!canSave}>
-                  <IconSave size={13} />
+                  <IconSave size={12} />
                   <span>{update.isPending ? '保存中…' : '保存场地'}</span>
                 </Button>
               </div>
@@ -1310,7 +1319,7 @@ export function SiteStage({ projectId }: { projectId: number }) {
           </div>
         }
         supporting={
-          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1 [&>*]:shrink-0">
             {updateProject.error ? <ErrorNote error={updateProject.error} /> : null}
             <SiteAttributesCard
               revision={site.data.revision}

@@ -279,7 +279,7 @@ export function MassingFormStudioPanel({
           rows={2}
           value={designNotes}
           onChange={(e) => onDesignNotesChange(e.target.value)}
-          placeholder="记录给第 7 阶段深化的关键形体意图（如主入口雨棚、屋顶露台、幕墙模数）…"
+          placeholder="记录给第 10 阶段深化的关键形体意图（如主入口雨棚、屋顶露台、幕墙模数）…"
           className="w-full resize-none rounded-md border border-line bg-surface px-2 py-1.5 text-[11px] text-ink placeholder:text-faint focus:border-accent focus:outline-none"
         />
         <div className="flex items-center justify-between gap-2">

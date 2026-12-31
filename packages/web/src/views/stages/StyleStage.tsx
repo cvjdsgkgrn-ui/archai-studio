@@ -1,4 +1,4 @@
-import { Pane, SinglePaneLayout } from '../../components/AdaptiveLayout.js';
+import { Pane } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
 import { Empty } from '../../components/Card.js';
 import { useConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -147,20 +147,9 @@ export function StyleStage({ projectId }: { projectId: number }) {
   };
 
   return (
-    <SinglePaneLayout>
-      <Pane
-        role="toolbar"
-        eyebrow="阶段 07 · 风格谱系"
-        title="评估风格倾向"
-        note="按任务书与案例关键词做确定性六维打分，帮助收敛立面与材质主调"
-        actions={
-          <Button size="sm" variant="secondary" onClick={askAgentEvaluate}>
-            让 Agent 深度评估
-          </Button>
-        }
-        bodyClassName="grid gap-3 p-4"
-      >
-        <div className="flex flex-wrap items-center gap-2.5">
+    <div className="grid w-full min-w-0 gap-3 [&>*]:min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3.5 py-2 shadow-card">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
           <Button
             variant="primary"
             size="sm"
@@ -176,10 +165,15 @@ export function StyleStage({ projectId }: { projectId: number }) {
           >
             {create.isPending ? '评估中…' : '评估一次'}
           </Button>
-          <span className="text-xs text-faint">同一份任务书与案例库每次规则打分结果一致。</span>
+          <span className="text-[11.5px] text-muted">
+            按任务书与案例关键词做确定性六维打分，联动下方五立面与客装材质工作台
+          </span>
         </div>
-        {create.error ? <ErrorNote error={create.error} /> : null}
-      </Pane>
+        <Button size="sm" variant="secondary" onClick={askAgentEvaluate}>
+          让 Agent 深度评估
+        </Button>
+      </div>
+      {create.error ? <ErrorNote error={create.error} /> : null}
 
       {updateProject.error ? <ErrorNote error={updateProject.error} /> : null}
 
@@ -335,6 +329,6 @@ export function StyleStage({ projectId }: { projectId: number }) {
       )}
       {remove.error ? <ErrorNote error={remove.error} /> : null}
       {dialog}
-    </SinglePaneLayout>
+    </div>
   );
 }

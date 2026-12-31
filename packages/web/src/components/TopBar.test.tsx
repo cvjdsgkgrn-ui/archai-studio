@@ -46,4 +46,11 @@ describe('TopBar', () => {
 
     expect(screen.getByText('离线模式')).toBeInTheDocument();
   });
+
+  it('project 路由下顶栏收纳 Agent 与备忘录入口', () => {
+    render(<TopBar route={{ name: 'project', projectId: 3, stage: 'massing' }} />);
+
+    expect(screen.getByRole('button', { name: '打开 Agent 弹窗' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开备忘录' })).toBeInTheDocument();
+  });
 });

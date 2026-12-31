@@ -113,7 +113,7 @@ export function ProjectsView() {
       <PageHead
         eyebrow="PROJECT WORKSPACE · PROJECTS"
         title="项目"
-        description="点开项目进入 10 阶段建筑工作台（场地 → 任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材 → 深化），随时按 ⌘J 或点击「✦ Agent 助手」唤出右侧浮动协同弹窗。"
+        description="点开项目进入 10 阶段建筑工作台（场地 → 任务书 → 案例 → 辩论 → 分区 → 体块 → 风格 → 思维链 → 素材 → 深化），随时按 ⌘J 或点击顶栏「✦ Agent」唤出右侧浮动协同弹窗。"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

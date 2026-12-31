@@ -182,7 +182,7 @@ export function FloorPlan2DViewport({
   resetPointerInteraction,
 }: FloorPlan2DViewportProps) {
   return (
-              <div className="relative flex h-[464px] min-w-0 flex-col bg-white">
+              <div className="relative flex h-[540px] min-w-0 flex-col bg-white lg:h-[calc(100vh-415px)] lg:min-h-[380px]">
                 {/* 2D 顶部 34px 固定头栏（标题 + 图层弹出 + 缩放控制，不遮挡图纸） */}
                 <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 text-[11px]">
                   <span className="truncate font-semibold text-ink">
@@ -271,7 +271,7 @@ export function FloorPlan2DViewport({
                     setHoveredAxisId(null);
                     setOpeningPreview(null);
                   }}
-                  className={`h-[430px] w-full flex-1 select-none touch-none ${
+                  className={`min-h-[346px] w-full flex-1 select-none touch-none ${
                     tool === 'select' ? 'cursor-default' : 'cursor-crosshair'
                   }`}
                   role="img"

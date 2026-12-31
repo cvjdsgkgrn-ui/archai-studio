@@ -7,6 +7,7 @@ import {
 } from 'react';
 
 import { api } from '../lib/api.js';
+import { setMemoDrawerOpenState, subscribeMemoToggle } from '../lib/memo-drawer.js';
 import { Button } from './Button.js';
 import { ErrorNote } from './ErrorNote.js';
 
@@ -122,6 +123,13 @@ export function MemoDrawer({ projectId }: { projectId?: number | null }) {
     if (open) listEndRef.current?.scrollIntoView?.({ block: 'end' });
   }, [open, items.length]);
 
+  useEffect(() => {
+    setMemoDrawerOpenState(open);
+    return () => setMemoDrawerOpenState(false);
+  }, [open]);
+
+  useEffect(() => subscribeMemoToggle(() => setOpen((v) => !v)), []);
+
   const addMemo = useCallback(async () => {
     if (pid === null || savingRef.current) return;
     const content = draftRef.current.trim();
@@ -201,6 +209,7 @@ export function MemoDrawer({ projectId }: { projectId?: number | null }) {
         setOpen(false);
         return;
       }
+      if (event.defaultPrevented) return;
       if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.repeat) return;
 
       const inComposer =
@@ -233,21 +242,6 @@ export function MemoDrawer({ projectId }: { projectId?: number | null }) {
 
   return (
     <>
-      {!open ? (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          title="打开备忘录（⌘/Ctrl + ↵）"
-          className="fixed bottom-4 right-4 z-30 inline-flex h-10 items-center gap-2 rounded-full border border-line-strong bg-surface px-3.5 text-[11.5px] font-semibold text-ink shadow-float transition-colors hover:bg-surface-2 sm:bottom-5 sm:right-5"
-        >
-          <span className="text-[15px] leading-none">+</span>
-          备忘录
-          <kbd className="rounded border border-line bg-surface-2 px-1 py-0.5 font-sans text-[9.5px] font-normal text-muted">
-            ⌘↵
-          </kbd>
-        </button>
-      ) : null}
-
       {open ? (
         <>
           <div

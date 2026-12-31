@@ -12,10 +12,10 @@ vi.mock('../lib/queries.js', () => ({
   useSettings: () => ({ data: { ui: { showGrid: true, density: 'comfortable', theme: 'light' } } }),
 }));
 
-// 这些子组件各自还依赖查询上下文，本用例只关心骨架拼装，打桩成占位。
-vi.mock('./AppRail.js', () => ({ AppRail: () => null }));
-vi.mock('./TopBar.js', () => ({ TopBar: () => null }));
-vi.mock('./AgentDrawer.js', () => ({ AgentDrawer: () => null }));
+// 这些子组件各自还依赖查询上下文，本用例只关心骨架拼装，打桩成带标识的占位。
+vi.mock('./AppRail.js', () => ({ AppRail: () => <aside data-testid="app-rail" /> }));
+vi.mock('./TopBar.js', () => ({ TopBar: () => <header data-testid="top-bar" /> }));
+vi.mock('./AgentDrawer.js', () => ({ AgentDrawer: () => <div data-testid="agent-drawer" /> }));
 
 afterEach(() => {
   metaState.error = null;
@@ -52,5 +52,23 @@ describe('Layout', () => {
     );
 
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('app-rail')).toBeInTheDocument();
+    expect(screen.getByTestId('top-bar')).toBeInTheDocument();
+  });
+
+  it('项目路由下隐藏 AppRail 与 TopBar，保留画布内容、AgentDrawer 与错误提示', () => {
+    metaState.error = new Error('/meta 暂时不可用');
+
+    render(
+      <Layout route={{ name: 'project', projectId: 3, stage: 'massing' }}>
+        <div>全画布项目工作台</div>
+      </Layout>,
+    );
+
+    expect(screen.queryByTestId('app-rail')).toBeNull();
+    expect(screen.queryByTestId('top-bar')).toBeNull();
+    expect(screen.getByText('全画布项目工作台')).toBeInTheDocument();
+    expect(screen.getByTestId('agent-drawer')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('/meta 暂时不可用');
   });
 });

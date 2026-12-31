@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '../../../components/Button.js';
 import {
   IconCamera,
@@ -29,6 +30,7 @@ export interface MassingEditToolbarProps {
   onCaptureSnapshot: () => void;
   onDiscardDraft: () => void;
   onSaveDraft: () => void;
+  extraControls?: ReactNode;
 }
 
 export function MassingEditToolbar({
@@ -48,13 +50,14 @@ export function MassingEditToolbar({
   onCaptureSnapshot,
   onDiscardDraft,
   onSaveDraft,
+  extraControls,
 }: MassingEditToolbarProps) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 bg-surface-2/70 px-3 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
         <Button size="sm" variant="secondary" onClick={onAddBlock}>
           <IconPlus size={12} />
-          <span>+ 新建体块</span>
+          <span>新建体块</span>
         </Button>
         <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
         <div className="flex items-center rounded-md border border-line bg-surface p-0.5">
@@ -118,7 +121,8 @@ export function MassingEditToolbar({
         ))}
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {extraControls}
         {snapNote ? (
           <span className={`text-[11px] ${snapNote.includes('失败') ? 'text-danger' : 'text-success'}`}>
             {snapNote}
@@ -132,7 +136,7 @@ export function MassingEditToolbar({
           title="将当前 3D 视口（含日照阴影、剖切与表皮）保存为项目 PNG 附件"
         >
           <IconCamera size={12} />
-          <span>{capturing ? '截图中…' : '截图存附件'}</span>
+          <span className="hidden sm:inline">{capturing ? '截图中…' : '截图存附件'}</span>
         </Button>
         {dirty ? (
           <>
@@ -153,9 +157,7 @@ export function MassingEditToolbar({
               <span>{saving ? '保存中…' : '保存体块'}</span>
             </Button>
           </>
-        ) : (
-          <span className="text-[11px] text-faint">点体块推拉 · T/V 切模式 · 1/2/3 切视角</span>
-        )}
+        ) : null}
       </div>
     </div>
   );

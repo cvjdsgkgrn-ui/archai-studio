@@ -39,6 +39,10 @@
   --color-accent-strong: #000000;
   --color-accent-soft: #e5e0d2;
 
+  /* 建筑暖陶土强调色与轻浮胶囊阴影（Fused Master 暖纸工作台） */
+  --color-terracotta: #9c4a32;
+  --color-terracotta-soft: #f5ebe6;
+
   --color-success: #4d6b4a;
   --color-success-soft: #e8ede6;
 
@@ -50,6 +54,7 @@
 
   --shadow-card: 0 1px 2px rgba(28, 27, 24, 0.04), 0 8px 24px rgba(28, 27, 24, 0.05);
   --shadow-float: 0 12px 32px rgba(28, 27, 24, 0.16);
+  --shadow-pill: 0 2px 10px rgba(28, 27, 24, 0.06), 0 1px 2px rgba(28, 27, 24, 0.04);
 
   /* 冷灰换暖灰：页面里散着 60 多处 neutral-* / slate-*，
      逐处改容易漏，直接在主题层把这两条色阶改写成纸面暖灰。
@@ -230,6 +235,10 @@ html[data-theme='dark'] {
   --color-accent-strong: #7af5ff;
   --color-accent-soft: rgba(92,225,255,0.16);
 
+  /* 建筑暖陶土强调色与悬浮胶囊阴影（暗色 HUD 适配） */
+  --color-terracotta: #f2987e;
+  --color-terracotta-soft: rgba(224, 116, 85, 0.16);
+
   /* 状态色：深底上调亮 */
   --color-success: #b9f4c5;
   --color-success-soft: rgba(92,225,255,0.1);
@@ -241,6 +250,7 @@ html[data-theme='dark'] {
   /* 阴影：暗底用发光 */
   --shadow-card: 0 1px 2px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.35);
   --shadow-float: 0 12px 32px rgba(0,0,0,0.55);
+  --shadow-pill: 0 4px 16px rgba(0, 0, 0, 0.48);
 
   /* neutral 色阶：反转（50=最深 900=最亮），正文/边框类工具类跟着走 */
   --color-neutral-50: #0a1620;

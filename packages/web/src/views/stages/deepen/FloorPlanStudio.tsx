@@ -2213,7 +2213,7 @@ export function FloorPlanStudio({
             {viewMode !== '2d' ? (
               <Suspense
                 fallback={
-                  <div className="flex h-[464px] items-center justify-center bg-surface-2 text-xs text-muted">
+                  <div className="flex h-[540px] items-center justify-center bg-surface-2 text-xs text-muted lg:h-[calc(100vh-415px)] lg:min-h-[380px]">
                     正在加载 3D 实时同步视口…
                   </div>
                 }
@@ -2229,7 +2229,7 @@ export function FloorPlanStudio({
                   onReady={handle3DReady}
                   layers={layers3D}
                   onToggleLayer={toggleLayer3D}
-                  heightClassName="h-[464px]"
+                  heightClassName="h-[540px] lg:h-[calc(100vh-415px)] lg:min-h-[380px]"
                 />
               </Suspense>
             ) : null}

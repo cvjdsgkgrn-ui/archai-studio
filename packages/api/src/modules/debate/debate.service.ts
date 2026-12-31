@@ -263,7 +263,40 @@ export class DebateService {
     const resolution = String(row.resolution ?? '');
 
     if (Array.isArray(rawDraft)) {
-      const legacyRounds = rawDraft as DebateRound[];
+      const roles = DEFAULT_DEBATE_ROLES.map((r) => ({ ...r }));
+      const legacyRounds: DebateRound[] = rawDraft.map((item, idx) => {
+        const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+        const rawPoint = String(obj.dimension ?? obj.point ?? '').trim();
+        const matchedRole =
+          roles.find((r) => r.id === obj.roleId) ??
+          roles.find(
+            (r) =>
+              rawPoint &&
+              (r.dimension === rawPoint ||
+                rawPoint.includes(r.dimension.slice(0, 2)) ||
+                r.dimension.includes(rawPoint.slice(0, 2))),
+          ) ??
+          roles[idx];
+        const dimension = rawPoint || matchedRole?.dimension || `维度 ${idx + 1}`;
+        const rawStance = obj.stance;
+        const stance: DebateRound['stance'] =
+          rawStance === 'support' || rawStance === 'oppose' || rawStance === 'neutral'
+            ? rawStance
+            : 'neutral';
+        return {
+          dimension,
+          roleId: typeof obj.roleId === 'string' && obj.roleId ? obj.roleId : matchedRole?.id,
+          roleName:
+            typeof obj.roleName === 'string' && obj.roleName
+              ? obj.roleName
+              : (matchedRole?.name ?? dimension),
+          pro: String(obj.pro ?? ''),
+          con: String(obj.con ?? ''),
+          stance,
+          weight: clamp(Math.round(Number(obj.weight) || matchedRole?.weight || 3), 1, 5),
+          ...(obj.offline ? { offline: true } : {}),
+        };
+      });
       return {
         id: Number(row.id),
         project_id: row.project_id as number | null,
@@ -272,7 +305,7 @@ export class DebateService {
         mode: 'single',
         optionA: '',
         optionB: '',
-        roles: DEFAULT_DEBATE_ROLES.map((r) => ({ ...r })),
+        roles,
         rounds: legacyRounds,
         groupMessages: [],
         privateMessages: [],

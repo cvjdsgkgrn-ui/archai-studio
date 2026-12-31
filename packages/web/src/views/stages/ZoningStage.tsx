@@ -1,5 +1,5 @@
 import { zoneExceedsSite } from '@archai/core';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pane, SupportingPaneLayout } from '../../components/AdaptiveLayout.js';
 import { Button } from '../../components/Button.js';
 import { Empty } from '../../components/Card.js';
@@ -102,8 +102,8 @@ function ZoneTally({ zones, siteArea }: { zones: Zone[]; siteArea?: number }) {
 }
 
 /**
- * 阶段 05 · 平面分区工作台（三区画布优先布局）：
- * - 左侧方案栏：快速切换不同布局策略与历史版本
+ * 阶段 05 · 平面分区工作台（画布优先布局）：
+ * - 顶部方案条：快速切换不同布局策略与历史版本，支持单版生成与 3 版方案比选
  * - 中央主画布：全尺寸查看 / 拖拽编辑当前选中分区
  * - 右侧检查器：任务书目标面积 vs 实际分区对账 + 规划指标估算 + 第 4 阶段决策约束核查
  */
@@ -129,7 +129,27 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   const [liftingId, setLiftingId] = useState<number | null>(null);
   const [comparingMulti, setComparingMulti] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const { askConfirm, dialog } = useConfirmDialog();
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   const zoningList = zonings.data ?? [];
 
@@ -227,7 +247,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
         if (created?.id) latestId = created.id;
       }
       if (latestId) setSelectedId(latestId);
-      notify({ tone: 'ok', title: '已生成 3 版不同布局策略，可在左侧切换对比' });
+      notify({ tone: 'ok', title: '已生成 3 版不同布局策略，可在顶部切换对比' });
     } finally {
       setComparingMulti(false);
     }
@@ -235,76 +255,9 @@ export function ZoningStage({ projectId }: { projectId: number }) {
 
   const editing = Boolean(activeZoning && editingId === activeZoning.id);
 
-  // ── 左侧方案栏 + 中央主画布 ──
+  // ── 中央主画布（取消常驻 224px 左侧方案栏，多版方案时以顶部胶囊切换） ──
   const primaryStudio = (
-    <div className="grid min-w-0 gap-3 lg:grid-cols-[224px_minmax(0,1fr)] lg:items-start">
-      {/* 左侧分区方案列表 */}
-      <aside className="grid gap-2 rounded-xl border border-line bg-surface p-2.5 shadow-card">
-        <div className="flex items-center justify-between px-1">
-          <span className="eyebrow">分区方案（{zoningList.length}）</span>
-          <button
-            type="button"
-            onClick={() => void generateMultiCompare()}
-            disabled={comparingMulti || create.isPending}
-            className="text-[10.5px] font-medium text-accent hover:underline disabled:opacity-50"
-          >
-            {comparingMulti ? '生成中…' : '比选 3 版'}
-          </button>
-        </div>
-
-        {zonings.isPending ? (
-          <p className="py-6 text-center text-xs text-faint">读取中…</p>
-        ) : zoningList.length === 0 ? (
-          <p className="rounded-lg bg-surface-2/60 px-2.5 py-4 text-center text-[11px] leading-relaxed text-muted">
-            暂无分区，在上方选择策略并点击「生成一版」。
-          </p>
-        ) : (
-          <div className="grid max-h-[540px] gap-1.5 overflow-y-auto pr-0.5">
-            {zoningList.map((z) => {
-              const selected = activeZoning?.id === z.id;
-              const out =
-                siteBoundary && siteBoundary.length >= 3
-                  ? z.zones.filter((zone) => zoneExceedsSite(zone, siteBoundary, siteHoles)).length
-                  : 0;
-              const totalArea = Math.round(z.zones.reduce((s, item) => s + item.area, 0));
-              return (
-                <button
-                  key={z.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(z.id);
-                    if (editingId !== z.id) setEditingId(null);
-                  }}
-                  className={`grid gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                    selected
-                      ? 'border-accent/50 bg-accent-soft/50 text-ink'
-                      : 'border-transparent bg-surface-2/40 text-muted hover:border-line hover:bg-surface-2 hover:text-ink'
-                  }`}
-                >
-                  <div className="line-clamp-2 text-xs font-medium leading-snug text-ink">
-                    {z.name}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                    <span className="rounded bg-surface px-1.5 py-0.5 text-muted">
-                      {STRATEGY_BADGE[z.strategy] ?? z.strategy ?? '规则'}
-                    </span>
-                    {out > 0 ? (
-                      <span className="rounded bg-warning-soft px-1 py-0.5 font-medium text-warning">
-                        ⚠ {out}
-                      </span>
-                    ) : null}
-                    <span className="num ml-auto text-faint">
-                      {z.zone_count}区 · {totalArea}㎡
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </aside>
-
-      {/* 中央主画布 */}
+    <div className="grid min-w-0 gap-2">
       {zonings.isPending ? (
         <p className="py-12 text-center text-sm text-faint">读取中…</p>
       ) : zonings.error ? (
@@ -314,28 +267,34 @@ export function ZoningStage({ projectId }: { projectId: number }) {
           <Empty>还没有分区。点上面的「生成一版」。</Empty>
           <div className="grid gap-1 border-t border-line px-4 py-3">
             <p className="text-[11px] text-muted">先生成：上面的「生成一版」会自动承接任务书与第 4 阶段决策生成平面分区。</p>
-            <p className="text-[11px] text-muted">多方案比选：点左侧「比选 3 版」可一次生成中庭串联、院落围合、沿街带状三套布局。</p>
+            <p className="text-[11px] text-muted">多方案比选：点上方「比选 3 版」可一次生成聚落街巷、错落院落、沿街带状三套布局。</p>
           </div>
         </Pane>
       ) : (
         <Pane
           role="primary"
-          eyebrow={editing ? '编辑模式 · 主画布 + 检查器' : `分区方案 · ${STRATEGY_BADGE[activeZoning.strategy] ?? activeZoning.strategy ?? '规则排布'}`}
+          className="!overflow-visible"
           title={
-            <>
-              {activeZoning.name}
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span>{activeZoning.name}</span>
+              <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                {STRATEGY_BADGE[activeZoning.strategy] ?? activeZoning.strategy ?? '规则排布'}
+              </span>
               {zonesOutsidePoly > 0 ? (
-                <span className="ml-2 text-[11px] text-warning">⚠ {zonesOutsidePoly} 越界</span>
+                <span className="text-[11px] font-medium text-warning">⚠ {zonesOutsidePoly} 越界</span>
               ) : null}
-            </>
+              <span className="num text-[11px] font-normal text-muted">
+                {activeZoning.zone_count} 个分区 · 基地 {activeZoning.site_w}×{activeZoning.site_d} m
+              </span>
+            </div>
           }
-          note={`${activeZoning.zone_count} 个分区 · 基地 ${activeZoning.site_w}×${activeZoning.site_d} m · ${activeZoning.site_area} ㎡ · revision ${activeZoning.revision}`}
           actions={
             <>
               {zonesOutsidePoly > 0 ? (
                 <Button
                   size="sm"
                   variant="secondary"
+                  aria-label="让 Agent 优化越界"
                   onClick={() =>
                     openAgentDrawerWithPrompt(
                       `分区方案「${activeZoning.name}」有 ${zonesOutsidePoly} 个功能区越出场地红线，请结合场地边界与任务书重新排布功能分区并核对面积预算`,
@@ -343,7 +302,7 @@ export function ZoningStage({ projectId }: { projectId: number }) {
                     )
                   }
                 >
-                  让 Agent 优化越界
+                  优化越界
                 </Button>
               ) : null}
               <Button
@@ -356,56 +315,84 @@ export function ZoningStage({ projectId }: { projectId: number }) {
               </Button>
               <Button
                 size="sm"
-                onClick={() => download(fileUrl.zoningSvg(activeZoning.id), `zoning-${activeZoning.id}.svg`)}
-              >
-                导出 SVG
-              </Button>
-              <Button
-                size="sm"
-                onClick={() =>
-                  duplicate.mutate(activeZoning.id, {
-                    onSuccess: (dup) => {
-                      if (dup?.id) setSelectedId(dup.id);
-                      notify({ tone: 'ok', title: `已复制分区「${activeZoning.name}」` });
-                    },
-                  })
-                }
-                disabled={duplicate.isPending}
-              >
-                复制
-              </Button>
-              <Button
-                size="sm"
                 variant={editing ? 'primary' : undefined}
                 onClick={() => setEditingId(editing ? null : activeZoning.id)}
               >
                 {editing ? '收起' : '编辑'}
               </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={async () => {
-                  const ok = await askConfirm({
-                    title: '删除分区',
-                    message: `删除分区「${activeZoning.name}」？`,
-                    confirmLabel: '删除',
-                  });
-                  if (ok) {
-                    remove.mutate(activeZoning.id, {
-                      onSuccess: () => {
-                        if (selectedId === activeZoning.id) setSelectedId(null);
-                        if (editingId === activeZoning.id) setEditingId(null);
-                        notify({ tone: 'ok', title: `已删除分区「${activeZoning.name}」` });
-                      },
-                    });
-                  }
-                }}
-              >
-                删除
-              </Button>
+              <div ref={moreMenuRef} className="relative">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="更多分区操作"
+                  aria-expanded={moreMenuOpen}
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                >
+                  ···
+                </Button>
+                {moreMenuOpen ? (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-[calc(100%+4px)] z-30 w-36 rounded-xl border border-line bg-surface p-1 shadow-float"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        download(fileUrl.zoningSvg(activeZoning.id), `zoning-${activeZoning.id}.svg`);
+                      }}
+                      className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-surface-2"
+                    >
+                      导出 SVG
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={duplicate.isPending}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        duplicate.mutate(activeZoning.id, {
+                          onSuccess: (dup) => {
+                            if (dup?.id) setSelectedId(dup.id);
+                            notify({ tone: 'ok', title: `已复制分区「${activeZoning.name}」` });
+                          },
+                        });
+                      }}
+                      className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-surface-2 disabled:opacity-50"
+                    >
+                      复制
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setMoreMenuOpen(false);
+                        const ok = await askConfirm({
+                          title: '删除分区',
+                          message: `删除分区「${activeZoning.name}」？`,
+                          confirmLabel: '删除',
+                        });
+                        if (ok) {
+                          remove.mutate(activeZoning.id, {
+                            onSuccess: () => {
+                              if (selectedId === activeZoning.id) setSelectedId(null);
+                              if (editingId === activeZoning.id) setEditingId(null);
+                              notify({ tone: 'ok', title: `已删除分区「${activeZoning.name}」` });
+                            },
+                          });
+                        }
+                      }}
+                      className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-danger hover:bg-danger-soft"
+                    >
+                      删除
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </>
           }
-          bodyClassName="grid gap-3.5 p-4"
+          bodyClassName="grid gap-2.5 p-3"
         >
           {editing ? null : <ZoneTally zones={activeZoning.zones} siteArea={activeZoning.site_area} />}
           {editing ? (
@@ -483,21 +470,21 @@ export function ZoningStage({ projectId }: { projectId: number }) {
   );
 
   return (
-    <div className="grid w-full min-w-0 gap-3.5">
-      {/* 顶部紧凑工作台条：模式切换 + 策略选择 + 生成 + 场地状态 */}
-      <div className="grid gap-2.5 rounded-xl border border-line bg-surface px-3.5 py-2.5 shadow-card">
+    <div className="grid w-full min-w-0 gap-2.5">
+      {/* 顶部紧凑单行工作台条：模式切换 + 策略 + 生成 + 比选 + 多版胶囊 */}
+      <div className="grid gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 shadow-card">
         <div className="flex flex-wrap items-center gap-2">
           <div
             role="tablist"
             aria-label="分区工作模式"
-            className="flex items-center rounded-lg border border-line bg-surface-2 p-0.5 text-xs"
+            className="flex items-center rounded-lg border border-line bg-surface-2 p-0.5 text-[11px]"
           >
             <button
               type="button"
               role="tab"
               aria-selected={workspaceMode === 'plan'}
               onClick={() => setWorkspaceMode('plan')}
-              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+              className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
                 workspaceMode === 'plan'
                   ? 'bg-surface text-ink shadow-card'
                   : 'text-muted hover:text-ink'
@@ -508,54 +495,58 @@ export function ZoningStage({ projectId }: { projectId: number }) {
             <button
               type="button"
               role="tab"
+              aria-label="泡泡图推敲"
               aria-selected={workspaceMode === 'bubble'}
               onClick={() => setWorkspaceMode('bubble')}
-              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+              className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
                 workspaceMode === 'bubble'
                   ? 'bg-surface text-ink shadow-card'
                   : 'text-muted hover:text-ink'
               }`}
             >
-              泡泡图推敲
+              泡泡图
             </button>
           </div>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:max-w-2xl">
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="分区名（可留空）"
-              maxLength={80}
-              className="max-w-[190px]"
-            />
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {workspaceMode === 'plan' ? (
               <>
                 <select
                   aria-label="布局策略"
                   value={strategy}
                   onChange={(e) => setStrategy(e.target.value)}
-                  className="h-8 rounded-lg border border-line bg-surface-2/60 px-2.5 text-xs text-ink outline-none focus:border-accent"
+                  className="h-7 rounded-lg border border-line bg-surface-2/60 px-2 text-[11px] text-ink outline-none focus:border-accent"
                 >
                   {STRATEGY_OPTIONS.map((opt) => (
                     <option key={opt.key} value={opt.key}>
-                      策略：{opt.label}
+                      {opt.label}
                     </option>
                   ))}
                 </select>
                 <Button variant="primary" size="sm" onClick={generate} disabled={create.isPending}>
                   {create.isPending ? '生成中…' : '生成一版'}
                 </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void generateMultiCompare()}
+                  disabled={comparingMulti || create.isPending}
+                >
+                  {comparingMulti ? '生成中…' : '比选 3 版'}
+                </Button>
               </>
             ) : null}
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="分区名（可选）"
+              maxLength={80}
+              className="h-7 max-w-[136px] text-[11px]"
+            />
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:ml-auto">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:ml-auto">
             {site.data ? (
               <>
-                <span className="text-muted">
-                  场地 <strong className="num font-medium text-ink">{site.data.area}</strong> ㎡ ·{' '}
-                  <span className="num">{site.data.boundary.length}</span> 点
-                  {areaMatch ? ' · 面积一致' : ''}
-                </span>
                 {areaMismatch ? (
                   <span className="rounded bg-warning-soft px-1.5 py-0.5 text-warning">
                     场地 {siteAreaRounded} ㎡ ≠ 分区 {zoningAreaRounded} ㎡
@@ -576,18 +567,59 @@ export function ZoningStage({ projectId }: { projectId: number }) {
             <button
               type="button"
               onClick={() => setShowInfo((v) => !v)}
+              aria-label="说明"
               aria-expanded={showInfo}
-              className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+              title="查看分区阶段说明"
+              className="grid h-6 w-6 place-items-center rounded-full border border-line bg-surface-2 text-[11px] font-semibold text-muted transition-colors hover:border-line-strong hover:text-ink"
             >
-              {showInfo ? '收起说明' : '说明'}
+              ?
             </button>
           </div>
         </div>
 
+        {zoningList.length >= 2 && workspaceMode === 'plan' ? (
+          <div className="flex flex-wrap items-center gap-1 border-t border-line pt-1.5">
+            <span className="mr-1 text-[10.5px] font-medium text-muted">方案({zoningList.length})</span>
+            {zoningList.map((z) => {
+              const selected = activeZoning?.id === z.id;
+              const out =
+                siteBoundary && siteBoundary.length >= 3
+                  ? z.zones.filter((zone) => zoneExceedsSite(zone, siteBoundary, siteHoles)).length
+                  : 0;
+              return (
+                <button
+                  key={z.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(z.id);
+                    if (editingId !== z.id) setEditingId(null);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                    selected
+                      ? 'border-accent bg-accent text-surface shadow-sm'
+                      : 'border-line bg-surface-2/60 text-ink hover:border-accent/45 hover:bg-accent-soft/40'
+                  }`}
+                >
+                  <span className="max-w-[130px] truncate">{z.name}</span>
+                  <span className={`num text-[9.5px] ${selected ? 'text-surface/80' : 'text-muted'}`}>
+                    {z.zone_count}区
+                  </span>
+                  {out > 0 ? <span className="text-[9.5px] text-warning">⚠</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
         {showInfo ? (
-          <div className="border-t border-line pt-2 text-[11.5px] leading-relaxed text-muted">
-            自动承接第 1 阶段红线/内洞、第 2 阶段结构化任务书功能面积与第 4 阶段锁定决策；支持一键切换「任务书精准排布 / 中庭串联 / 院落围合 / 沿街带状」或一次生成 3 版方案对比。
-            类型表：{(meta.data?.zoneKinds ?? []).map((k) => k.label).join(' / ') || '…'}。面积与容积率为几何估算值，不构成规范合规判定。
+          <div className="border-t border-line pt-1.5 text-[11px] leading-relaxed text-muted">
+            {site.data ? (
+              <span className="mr-2 font-medium text-ink">
+                场地 {site.data.area} ㎡ · {site.data.boundary.length} 点{areaMatch ? '（面积一致）' : ''}。
+              </span>
+            ) : null}
+            自动承接场地红线/内洞、任务书面积与第 4 阶段决策；支持「聚落街巷 / 错落院落 / 任务书排布」或一次生成 3 版方案比选。
+            类型表：{(meta.data?.zoneKinds ?? []).map((k) => k.label).join(' / ') || '…'}。
           </div>
         ) : null}
 

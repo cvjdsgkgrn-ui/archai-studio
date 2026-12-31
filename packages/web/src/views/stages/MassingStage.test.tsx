@@ -218,7 +218,7 @@ describe('MassingStage', () => {
     });
     render(<MassingStage projectId={PROJECT_ID} />);
 
-    fireEvent.click(screen.getByRole('button', { name: '+ 新建体块' }));
+    fireEvent.click(screen.getByRole('button', { name: '新建体块' }));
     expect(screen.getByText('属性检查器（2）')).toBeInTheDocument();
     expect(screen.getByText(/未保存 · 1 步/)).toBeInTheDocument();
 
@@ -296,7 +296,7 @@ describe('MassingStage', () => {
     const { rerender } = render(<MassingStage projectId={PROJECT_ID} />);
 
     // 先在本地制造未保存修改（新增一块）
-    fireEvent.click(screen.getByRole('button', { name: '+ 新建体块' }));
+    fireEvent.click(screen.getByRole('button', { name: '新建体块' }));
     expect(screen.getByText('属性检查器（2）')).toBeInTheDocument();
 
     // 模拟外部（如 Agent）把服务端版本推升到 revision=2
@@ -575,6 +575,7 @@ describe('MassingStage', () => {
       const viewer = await screen.findByTestId('massing-viewer-mock');
       expect(viewer).toHaveAttribute('data-env-enabled', 'no');
 
+      fireEvent.click(screen.getByRole('button', { name: /环境与渲染/ }));
       fireEvent.click(screen.getByRole('button', { name: '滨水景观' }));
       expect(viewer).toHaveAttribute('data-env-enabled', 'yes');
       expect(Number(viewer.getAttribute('data-env-count'))).toBeGreaterThan(5);
@@ -616,6 +617,7 @@ describe('MassingStage', () => {
   it('未配置生图 API 时引导去设置，配置就绪后可直接调用生图 API 渲染并预览效果图', async () => {
     const { rerender } = render(<MassingStage projectId={PROJECT_ID} />);
 
+    fireEvent.click(screen.getByRole('button', { name: /环境与渲染/ }));
     fireEvent.click(screen.getByRole('button', { name: '✦ AI 渲染效果图' }));
     expect(screen.getByText('AI 渲染效果图未完成')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '前往配置生图 API' })).toBeInTheDocument();

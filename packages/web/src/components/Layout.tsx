@@ -17,6 +17,7 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
 
   const projectId =
     route.name === 'project' || route.name === 'agent' ? route.projectId : null;
+  const isProjectWorkspace = route.name === 'project';
   const showGrid = settings.data?.ui?.showGrid !== false;
   const density = settings.data?.ui?.density === 'compact' ? 'compact' : 'comfortable';
 
@@ -25,9 +26,9 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
       data-density={density}
       className={`flex min-h-screen bg-canvas text-ink ${showGrid ? 'bg-paper-grid' : ''}`}
     >
-      <AppRail route={route} />
+      {isProjectWorkspace ? null : <AppRail route={route} />}
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar route={route} />
+        {isProjectWorkspace ? null : <TopBar route={route} />}
         {meta.error ? (
           <div
             role="alert"

@@ -1,4 +1,4 @@
-// 深化 CAD 工作台单行 44px 顶栏 + 展开的自定义标高编辑条
+// 深化 CAD 工作台单行 38px 顶栏 + 展开的自定义标高编辑条
 import type { Dispatch, SetStateAction } from 'react';
 import { Button } from '../../../components/Button.js';
 import { IconRedo, IconUndo } from '../../../components/Icons.js';
@@ -97,48 +97,45 @@ export function FloorPlanTopBar({
 }: FloorPlanTopBarProps) {
   return (
     <>
-      {/* 1. 单行 44px 经典 CAD 工作台顶栏（楼层 · 剖切 | 视图 · 快速建模 · 撤销/重做 · 导出 · 保存） */}
-      <header className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-line bg-rail px-3 py-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-surface-2 p-0.5 text-[11px]">
+      {/* 1. 单行 38px 经典 CAD 工作台顶栏（楼层 · 剖切 | 视图 · 快速建模 · 撤销/重做 · 导出 · 保存） */}
+      <header className="flex flex-wrap items-center justify-between gap-1 rounded-t-xl border-b border-line bg-rail px-2 py-1 text-[11px] xl:flex-nowrap">
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="flex items-center gap-0.5 rounded-lg border border-line bg-surface-2 p-0.5 text-[10.5px]">
             {levels.map((lv) => (
               <button
                 key={lv.floor}
                 type="button"
+                title={`${lv.label}（标高 ${lv.elev === 0 ? '±0.00' : `+${lv.elev.toFixed(2)}`} m，层高 ${lv.floorHeight.toFixed(2)} m）`}
                 onClick={() => setCurrentFloor(lv.floor)}
-                className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                className={`rounded-md px-1.5 py-0.5 font-medium transition-colors whitespace-nowrap ${
                   currentFloor === lv.floor
                     ? 'bg-accent text-surface shadow-card'
                     : 'text-muted hover:text-ink'
                 }`}
               >
                 {lv.label}
-                <span className="num ml-0.5 hidden opacity-75 sm:inline">
-                  ({lv.elev === 0 ? '±0.00' : `+${lv.elev.toFixed(1)}`})
-                </span>
               </button>
             ))}
             <button
               type="button"
+              aria-label="自定义标高"
               onClick={() => setShowLevelEditor((v) => !v)}
-              className={`rounded-md px-1.5 py-1 text-[10.5px] font-medium transition-colors ${
+              className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-colors ${
                 showLevelEditor || model.customLevels
                   ? 'bg-accent-soft text-ink'
                   : 'text-muted hover:text-ink'
               }`}
               title="自定义楼层标高与加减层数"
             >
-              自定义标高{model.customLevels ? ' ✓' : ''}
+              标高{model.customLevels ? ' ✓' : ''}
             </button>
           </div>
 
-          <span className="hidden h-4 w-px bg-line md:inline-block" />
-
           <div
-            className="flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 text-[11px]"
+            className="flex items-center gap-0.5 rounded-lg border border-line bg-surface-2 px-1.5 py-0.5 text-[10.5px]"
             title="GB/T 50104 建筑制图标准规定平面图为沿窗台之上水平剖切向下投影，默认取本层楼面 +1.20m"
           >
-            <span className="text-muted">剖切</span>
+            <span className="whitespace-nowrap text-muted">剖切</span>
             <input
               aria-label="水平剖切偏移高度"
               type="number"
@@ -150,16 +147,14 @@ export function FloorPlanTopBar({
                 const v = Math.max(0.3, Math.min(6.0, Number(e.target.value) || GB_DEFAULT_CUT_OFFSET_M));
                 updateModel((prev) => ({ ...prev, cutOffsetM: Math.round(v * 100) / 100 }));
               }}
-              className={compactInputClass}
+              className="num h-5 w-10 rounded border border-line-strong bg-surface px-1 text-[10.5px] text-ink outline-none focus:border-accent"
             />
-            <span className="text-faint">m</span>
-            <span className="mx-0.5 text-line">|</span>
             {[1.2, 1.5, 1.8].map((preset) => (
               <button
                 key={preset}
                 type="button"
                 onClick={() => updateModel((prev) => ({ ...prev, cutOffsetM: preset }))}
-                className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                className={`whitespace-nowrap rounded px-1 py-0.5 text-[10px] transition-colors ${
                   Math.abs(model.cutOffsetM - preset) < 0.01
                     ? 'bg-accent-soft font-semibold text-ink'
                     : 'text-muted hover:text-ink'
@@ -171,41 +166,44 @@ export function FloorPlanTopBar({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center rounded-lg border border-line bg-surface-2 p-0.5 text-[11px]">
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="flex items-center rounded-lg border border-line bg-surface-2 p-0.5 text-[10.5px]">
             {(
               [
-                ['2d', '2D 平面'],
-                ['split', '2D + 3D 同步'],
-                ['3d', '3D 预览'],
-              ] as [ViewMode, string][]
-            ).map(([k, label]) => (
+                ['2d', '2D', '2D 平面'],
+                ['split', '2D+3D', '2D + 3D 同步'],
+                ['3d', '3D', '3D 预览'],
+              ] as [ViewMode, string, string][]
+            ).map(([k, shortLabel, fullLabel]) => (
               <button
                 key={k}
                 type="button"
+                aria-label={fullLabel}
+                title={fullLabel}
                 onClick={() => setViewMode(k)}
-                className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                className={`whitespace-nowrap rounded-md px-1.5 py-0.5 font-medium transition-colors ${
                   viewMode === k ? 'bg-accent text-surface shadow-card' : 'text-muted hover:text-ink'
                 }`}
               >
-                {label}
+                {shortLabel}
               </button>
             ))}
           </div>
-
-          <span className="hidden h-4 w-px bg-line md:inline-block" />
 
           {/* 快速建模下拉菜单 */}
           <div data-studio-popover="true" className="relative">
             <Button
               size="sm"
               variant="secondary"
+              aria-label="快速建模"
               aria-expanded={openMenu === 'quick-build'}
               onClick={() => setOpenMenu((m) => (m === 'quick-build' ? 'none' : 'quick-build'))}
-              icon={<IconBolt size={13} />}
+              title="快速建模与楼层操作"
+              className="!h-7 !px-2 !text-[10.5px]"
+              icon={<IconBolt size={12} />}
             >
-              快速建模
-              <IconChevronDown size={12} className="text-muted" />
+              建模
+              <IconChevronDown size={11} className="text-muted" />
             </Button>
             {openMenu === 'quick-build' ? (
               <div
@@ -301,9 +299,9 @@ export function FloorPlanTopBar({
               disabled={!canUndo}
               onClick={handleUndo}
               title="撤销 (⌘Z / Ctrl+Z)"
-              className="flex h-8 w-8 items-center justify-center border-r border-line text-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-7 w-7 items-center justify-center border-r border-line text-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <IconUndo size={13} />
+              <IconUndo size={12} />
             </button>
             <button
               type="button"
@@ -311,9 +309,9 @@ export function FloorPlanTopBar({
               disabled={!canRedo}
               onClick={handleRedo}
               title="重做 (⌘⇧Z / Ctrl+Y)"
-              className="flex h-8 w-8 items-center justify-center text-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-7 w-7 items-center justify-center text-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <IconRedo size={13} />
+              <IconRedo size={12} />
             </button>
           </div>
 
@@ -325,10 +323,11 @@ export function FloorPlanTopBar({
               disabled={exporting}
               aria-expanded={openMenu === 'export'}
               onClick={() => setOpenMenu((m) => (m === 'export' ? 'none' : 'export'))}
-              icon={<IconExport size={13} />}
+              className="!h-7 !px-2 !text-[10.5px]"
+              icon={<IconExport size={12} />}
             >
               {exporting ? '导出中…' : '导出'}
-              <IconChevronDown size={12} className="text-muted" />
+              <IconChevronDown size={11} className="text-muted" />
             </Button>
             {openMenu === 'export' ? (
               <div
@@ -426,12 +425,14 @@ export function FloorPlanTopBar({
             <Button
               size="sm"
               variant="primary"
+              aria-label={saving ? '保存中…' : dirty ? '保存平面构件' : '已保存'}
               disabled={saving || !dirty}
               onClick={() => void handleSave()}
               title="保存平面构件 (⌘S / Ctrl+S)"
-              icon={<IconSave size={13} />}
+              className="!h-7 !px-2 !text-[10.5px]"
+              icon={<IconSave size={12} />}
             >
-              {saving ? '保存中…' : dirty ? '保存平面构件' : '已保存'}
+              {saving ? '保存中…' : dirty ? '保存' : '已保存'}
             </Button>
           ) : null}
         </div>

@@ -32,30 +32,38 @@ export function DeepenHistoryPane({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
-              <thead className="text-left text-muted">
+              <thead className="text-left text-[11px] text-muted">
                 <tr className="border-b border-line">
-                  <th className="py-1.5 pr-2 font-medium">时间</th>
-                  <th className="py-1.5 pr-2 font-medium">共</th>
-                  <th className="py-1.5 pr-2 font-medium">通过</th>
-                  <th className="py-1.5 pr-2 font-medium">未通过</th>
-                  <th className="py-1.5 pr-2 font-medium">答不上来</th>
+                  <th className="whitespace-nowrap py-1.5 pr-2 font-medium">时间</th>
+                  <th className="whitespace-nowrap py-1.5 pr-1.5 text-right font-medium" title="总判据数">
+                    共
+                  </th>
+                  <th className="whitespace-nowrap py-1.5 pr-1.5 text-right font-medium" title="通过">
+                    通过
+                  </th>
+                  <th className="whitespace-nowrap py-1.5 pr-1.5 text-right font-medium" title="未通过">
+                    未过
+                  </th>
+                  <th className="whitespace-nowrap py-1.5 text-right font-medium" title="答不上来（未填实测值）">
+                    待测
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {historyRead.runs.map((run) => (
                   <tr key={String(run.id)} className="border-b border-line/60">
                     {/* createdAt 原样显示：不在前端格式化，免得和留档时区对不上。 */}
-                    <td className="py-1.5 pr-2 tabular-nums text-muted">{run.createdAt}</td>
-                    <td className="py-1.5 pr-2 tabular-nums text-muted">
+                    <td className="py-1.5 pr-2 text-[11px] tabular-nums text-muted">{run.createdAt}</td>
+                    <td className="py-1.5 pr-1.5 text-right tabular-nums text-muted">
                       {String(run.summary.total)}
                     </td>
-                    <td className="py-1.5 pr-2 tabular-nums text-success">
+                    <td className="py-1.5 pr-1.5 text-right tabular-nums text-success">
                       {String(run.summary.pass)}
                     </td>
-                    <td className="py-1.5 pr-2 tabular-nums text-danger">
+                    <td className="py-1.5 pr-1.5 text-right tabular-nums text-danger">
                       {String(run.summary.fail)}
                     </td>
-                    <td className="py-1.5 pr-2 tabular-nums text-muted">
+                    <td className="py-1.5 text-right tabular-nums text-muted">
                       {String(run.summary.unanswered)}
                     </td>
                   </tr>

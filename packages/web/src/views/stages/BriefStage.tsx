@@ -601,7 +601,7 @@ export function BriefStage({ projectId }: { projectId: number }) {
                         {tpl.name}
                       </span>
                       <span
-                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium text-surface"
+                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium text-white"
                         style={{ backgroundColor: fmtColor }}
                       >
                         {tpl.tag}

@@ -139,7 +139,7 @@ export function ChainStage({ projectId }: { projectId: number }) {
     <SinglePaneLayout>
       <Pane
         role="primary"
-        eyebrow="STAGE 10 · 全链路闭环收官"
+        eyebrow="STAGE 08 · 全链路复盘与思维链"
         title="全链路设计复盘与汇报大纲"
         note={`10 阶段全链路完备度 ${fullChainAudit.scorePct}%（${fullChainAudit.readyCount}/${fullChainAudit.totalCount} 项就绪）· 思维链记录 ${entries.length} 条`}
         actions={
@@ -252,15 +252,17 @@ export function ChainStage({ projectId }: { projectId: number }) {
           }
           actions={
             <>
-              <Select
-                className="w-28"
-                value={kindFilter}
-                onChange={(e) => setKindFilter((e.target as HTMLSelectElement).value)}
-                options={[
-                  { value: 'all', label: '全部' },
-                  ...(meta.data?.chainKinds ?? []).map((k) => ({ value: k.key, label: k.label })),
-                ]}
-              />
+              <div className="w-28 shrink-0">
+                <Select
+                  className="h-7 text-xs"
+                  value={kindFilter}
+                  onChange={(e) => setKindFilter((e.target as HTMLSelectElement).value)}
+                  options={[
+                    { value: 'all', label: '全部' },
+                    ...(meta.data?.chainKinds ?? []).map((k) => ({ value: k.key, label: k.label })),
+                  ]}
+                />
+              </div>
               <Button size="sm" variant="ghost" onClick={exportMarkdown} title="导出为 Markdown 文件">
                 导出 Markdown
               </Button>

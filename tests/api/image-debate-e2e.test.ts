@@ -225,6 +225,48 @@ describe('P4 images + debates', () => {
     expect(renameRes.body.groupMessages.at(-1).roleName).toBe('沈脉');
   });
 
+  it('旧版 { role, point, pro, con } 辩论记录读回时自动补齐维度、评委与默认立场', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const db = new Database(process.env.ARCHAI_DB!);
+    try {
+      const legacyDraft = JSON.stringify([
+        { role: 'ai_critic', point: '方案开放性', pro: '空间留有余地', con: '易失焦' },
+        { role: 'ai_critic', point: '可行性/建造成本', pro: '结构规整', con: '悬挑偏贵' },
+        { role: 'ai_critic', point: '公共性/使用体验', pro: '首层开放', con: '动静混杂' },
+        { role: 'ai_critic', point: '与场地文脉关系', pro: '回应街角', con: '日照待核' },
+      ]);
+      const inserted = db
+        .prepare(
+          'INSERT INTO debates (project_id, case_ids, direction, draft, resolution, confidence, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(projectId, '[]', '旧版历史辩论', legacyDraft, '折中推进', 0, 'deepseek', '2026-10-31T00:00:00Z');
+      const legacyId = Number(inserted.lastInsertRowid);
+
+      const res = await inject(app as NestFastifyApplication, 'GET', `/api/v1/projects/${projectId}/debates`);
+      expect(res.status).toBe(200);
+      const found = (res.body as Array<{ id: number; rounds: Array<Record<string, unknown>> }>).find(
+        (d) => d.id === legacyId,
+      );
+      expect(found).toBeTruthy();
+      expect(found!.rounds.map((r) => r.dimension)).toEqual([
+        '方案开放性',
+        '可行性/建造成本',
+        '公共性/使用体验',
+        '与场地文脉关系',
+      ]);
+      expect(found!.rounds.map((r) => r.roleId)).toEqual(['architect', 'cost', 'operator', 'urban']);
+      expect(found!.rounds.map((r) => r.roleName)).toEqual([
+        '主创建筑师',
+        '结构与造价师',
+        '运营与公共体验',
+        '城市文脉规划师',
+      ]);
+      expect(found!.rounds.every((r) => r.stance === 'neutral' && typeof r.weight === 'number')).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
   it('autoTag 的判定与 core 完全一致（api 不重算）', () => {
     const core = autoTag({ src: 'https://x.com/floor-plan.jpg', alt: '', context: '' });
     expect(core.group_type).toBe('平面图');

@@ -209,7 +209,7 @@ export function DebateStage({ projectId }: { projectId: number }) {
 
   // ── 左侧议题栏 + 中央主舞台 ──
   const primaryStudio = (
-    <div className="grid min-w-0 gap-3 lg:grid-cols-[232px_minmax(0,1fr)] lg:items-start">
+    <div className="grid min-w-0 gap-3 lg:grid-cols-[224px_minmax(0,1fr)] lg:items-start">
       {/* 左侧议题会话栏 */}
       <aside className="grid gap-2 rounded-xl border border-line bg-surface p-2.5 shadow-card">
         <div className="flex items-center justify-between px-1">
@@ -545,14 +545,15 @@ export function DebateStage({ projectId }: { projectId: number }) {
                 {activeDebate.rounds.map((r, idx) => {
                   const w = normalizeRoleWeight(r.weight);
                   const matchedRole = (activeDebate.roles ?? []).find((x) => x.id === r.roleId);
-                  const displayName = matchedRole?.name || r.roleName || r.dimension;
+                  const dimLabel = r.dimension || matchedRole?.dimension || `维度 ${idx + 1}`;
+                  const displayName = matchedRole?.name || r.roleName || dimLabel;
                   return (
                     <div
-                      key={`${r.roleId ?? r.dimension}-${idx}`}
+                      key={`${r.roleId ?? dimLabel}-${idx}`}
                       className={`flex h-full flex-col rounded-xl border border-line border-l-2 bg-surface shadow-card ${STANCE_ACCENT[r.stance] ?? 'border-l-line-strong'}`}
                     >
                       <div className="flex items-center justify-between gap-2 border-b border-line/80 px-3.5 py-2.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <BotAvatar
                             avatar={matchedRole?.avatar}
                             color={matchedRole?.color}
@@ -563,8 +564,8 @@ export function DebateStage({ projectId }: { projectId: number }) {
                             <div className="truncate text-xs font-semibold text-ink">
                               {displayName}
                             </div>
-                            {displayName !== r.dimension ? (
-                              <div className="text-[10px] text-faint">{r.dimension}</div>
+                            {displayName !== dimLabel ? (
+                              <div className="truncate text-[10px] text-faint">{dimLabel}</div>
                             ) : null}
                           </div>
                         </div>
@@ -572,7 +573,7 @@ export function DebateStage({ projectId }: { projectId: number }) {
                           <span
                             className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${STANCE_BADGE[r.stance] ?? 'bg-surface-2 text-muted'}`}
                           >
-                            {STANCE_LABEL[r.stance] ?? r.stance}
+                            {STANCE_LABEL[r.stance] ?? STANCE_LABEL.neutral}
                           </span>
                           <span className="num text-[10.5px] text-faint">权重 {w.score}/5</span>
                         </div>
@@ -679,11 +680,12 @@ export function DebateStage({ projectId }: { projectId: number }) {
             const w = normalizeRoleWeight(r.weight);
             const rid = r.roleId ?? '';
             const matchedRole = (activeDebate.roles ?? []).find((x) => x.id === rid);
-            const displayName = matchedRole?.name || r.roleName || r.dimension;
+            const dimLabel = r.dimension || matchedRole?.dimension || `维度 ${idx + 1}`;
+            const displayName = matchedRole?.name || r.roleName || dimLabel;
             const isEditing = Boolean(matchedRole && editingActiveRoleId === matchedRole.id);
             return (
               <div
-                key={`${rid || r.dimension}-${idx}`}
+                key={`${rid || dimLabel}-${idx}`}
                 className="grid gap-1.5 rounded-lg border border-line bg-surface-2/40 px-2.5 py-1.5 transition-colors hover:border-accent/40 hover:bg-surface"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -703,14 +705,14 @@ export function DebateStage({ projectId }: { projectId: number }) {
                     />
                     <div className="min-w-0">
                       <div className="truncate text-xs font-medium text-ink">{displayName}</div>
-                      <div className="truncate text-[10px] text-faint">{r.dimension}</div>
+                      <div className="truncate text-[10px] text-faint">{dimLabel}</div>
                     </div>
                   </button>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STANCE_BADGE[r.stance] ?? 'bg-surface-2 text-muted'}`}
                     >
-                      {STANCE_LABEL[r.stance] ?? r.stance}
+                      {STANCE_LABEL[r.stance] ?? STANCE_LABEL.neutral}
                     </span>
                     <span className="num text-[10px] text-muted">{w.score}/5</span>
                     {matchedRole ? (

@@ -55,7 +55,7 @@ export function Pane({
     >
       {hasHeader ? (
         <header className={`flex flex-wrap items-start justify-between gap-3 ${PANE_HEADER_BG[role]}`}>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             {eyebrow ? <div className="eyebrow mb-0.5">{eyebrow}</div> : null}
             {title ? (
               <div className="truncate text-[13px] font-semibold tracking-tight text-ink">
@@ -205,29 +205,28 @@ export function SupportingPaneLayout({
       ref={containerRef}
       data-layout-template="supporting-pane"
       data-pane-mode={isCollapsed ? 'collapsed' : 'split'}
-      className={`min-w-0 ${className}`}
+      className={`relative min-w-0 ${className}`}
     >
-      {hideToggle ? null : (
-        <div className="mb-2 flex items-center justify-end">
-          <button
-            type="button"
-            onClick={toggleCollapsed}
-            aria-expanded={!isCollapsed}
-            title={enableShortcut ? `${supportingTitle}（⌘.）` : supportingTitle}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[11px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
-          >
-            <span>{isCollapsed ? `展开${supportingTitle}` : `收起${supportingTitle}`}</span>
-            {enableShortcut ? (
-              <kbd className="rounded bg-surface-2 px-1 text-[9.5px] text-faint">⌘.</kbd>
-            ) : null}
-          </button>
-        </div>
-      )}
+      {!hideToggle && isCollapsed ? (
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-label={`展开${supportingTitle}`}
+          aria-expanded={false}
+          title={enableShortcut ? `展开${supportingTitle}（⌘.）` : `展开${supportingTitle}`}
+          className="absolute right-0 top-2.5 z-20 inline-flex h-8 items-center gap-1 rounded-l-lg border border-r-0 border-line bg-surface/95 px-2 text-[11px] font-medium text-muted shadow-card backdrop-blur transition-colors hover:border-line-strong hover:text-ink"
+        >
+          <span aria-hidden="true" className="text-[13px] leading-none">
+            ‹
+          </span>
+          <span>展开</span>
+        </button>
+      ) : null}
 
       <div
         className={`grid min-h-0 flex-1 min-w-0 ${stickySupporting ? 'items-start' : 'items-stretch'}`}
         style={{
-          gridTemplateColumns: isCollapsed ? 'minmax(0, 1fr)' : `minmax(0, 1fr) 16px ${width}px`,
+          gridTemplateColumns: isCollapsed ? 'minmax(0, 1fr)' : `minmax(0, 1fr) 14px ${width}px`,
         }}
       >
         <div className="flex min-h-0 min-w-0 flex-col [&>*]:flex-1">{primary}</div>
@@ -257,8 +256,21 @@ export function SupportingPaneLayout({
                   setWidth(defaultSupportingWidth);
                 }
               }}
-              className="group flex h-full min-h-[120px] cursor-col-resize select-none items-center justify-center outline-none"
+              className="group relative flex h-full min-h-[120px] cursor-col-resize select-none items-center justify-center outline-none"
             >
+              {hideToggle ? null : (
+                <button
+                  type="button"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={toggleCollapsed}
+                  aria-label={`收起${supportingTitle}`}
+                  aria-expanded={true}
+                  title={enableShortcut ? `收起${supportingTitle}（⌘.）` : `收起${supportingTitle}`}
+                  className="absolute top-3 z-10 flex h-8 w-4 items-center justify-center rounded-full border border-line bg-surface text-[12px] leading-none text-muted shadow-card transition-colors hover:border-line-strong hover:text-ink"
+                >
+                  <span aria-hidden="true">›</span>
+                </button>
+              )}
               <span
                 aria-hidden="true"
                 className={`h-10 w-1 rounded-full transition-colors ${
@@ -271,7 +283,7 @@ export function SupportingPaneLayout({
 
             <aside
               className={`flex min-h-0 min-w-0 flex-col [&>*]:flex-1 ${
-                stickySupporting ? 'xl:sticky xl:top-20' : ''
+                stickySupporting ? 'xl:sticky xl:top-14' : ''
               }`}
             >
               {supporting}

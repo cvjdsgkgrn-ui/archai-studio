@@ -56,14 +56,13 @@ beforeEach(() => {
 });
 
 describe('AgentDrawer 独立侧边弹窗', () => {
-  it('默认收起为右下角浮动按钮，点击或按 ⌘J 展开，按 Esc 收起，且不包含全屏跳转按钮', () => {
+  it('默认收起且不渲染右下角浮动按钮，按 ⌘J 展开，按 Esc 收起，且不包含全屏跳转按钮', () => {
     renderDrawer(1, 'site');
 
-    const trigger = screen.getByRole('button', { name: '打开 Agent 弹窗' });
-    expect(trigger).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开 Agent 弹窗' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Agent 侧边弹窗')).not.toBeInTheDocument();
 
-    fireEvent.click(trigger);
+    fireEvent.keyDown(window, { key: 'j', metaKey: true });
     expect(screen.getByLabelText('Agent 侧边弹窗')).toBeInTheDocument();
     expect(screen.getByText('1. 场地')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /全屏/ })).not.toBeInTheDocument();

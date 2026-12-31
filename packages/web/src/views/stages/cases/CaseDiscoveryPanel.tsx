@@ -242,8 +242,8 @@ export function CaseDiscoveryPanel({
         </div>
 
         <div className="grid gap-1.5">
-          <Label hint="可选，描述想要的空间气质/立面感觉，参与初筛打分或交给 AI 推荐">
-            向 AI 描述想要的风格 / 意象
+          <Label hint="可选，描述空间气质/立面感觉，参与初筛打分或交给 AI 推荐">
+            风格 / 意象描述
           </Label>
           <div className="flex gap-1.5">
             <Input

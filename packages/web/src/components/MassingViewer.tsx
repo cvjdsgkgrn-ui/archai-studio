@@ -602,6 +602,8 @@ export function MassingViewer({
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.localClippingEnabled = true;
     host.appendChild(renderer.domElement);
+    renderer.domElement.style.position = 'absolute';
+    renderer.domElement.style.inset = '0';
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -1811,10 +1813,10 @@ export function MassingViewer({
   const setbackAlerts = Object.values(complianceById ?? {}).filter((c) => c.status === 'setback').length;
 
   return (
-    <div className="relative flex h-full min-h-[460px] flex-col lg:min-h-[540px]">
+    <div className="relative flex flex-col">
       <div
         ref={hostRef}
-        className="min-h-[460px] w-full flex-1 overflow-hidden rounded-lg border border-line bg-surface-2 lg:min-h-[540px]"
+        className="relative h-[440px] w-full overflow-hidden rounded-lg border border-line bg-surface-2 lg:h-[calc(100vh-460px)] lg:min-h-[400px] lg:max-h-[620px]"
       >
         {unsupported ? (
           <img
