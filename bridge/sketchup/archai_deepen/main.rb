@@ -131,6 +131,7 @@ module ArchAI
     def self.atomic_write_json(path, data)
       tmp = path + '.tmp'
       File.open(tmp, 'w:UTF-8') { |f| f.write(JSON.pretty_generate(data)) }
+      File.delete(path) if File.exist?(path)
       File.rename(tmp, path)
     end
 
@@ -145,9 +146,17 @@ module ArchAI
         deepen = payload['deepen'] || payload
         comps = deepen['components'] || []
         model = Sketchup.active_model
+        raise 'SketchUp 尚未打开模型文档（请先新建或打开模板）' if model.nil?
+
         model.start_operation('ArchAI Deepen Build', true)
 
         begin
+          existing = model.entities.select do |ent|
+            (ent.is_a?(Sketchup::Group) || ent.is_a?(Sketchup::ComponentInstance)) &&
+              !ent.get_attribute(DICT_NAME, 'componentId').to_s.empty?
+          end
+          model.entities.erase_entities(existing) unless existing.empty?
+
           comps.each do |comp|
             c_start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
             build_component(model, comp)
@@ -160,7 +169,7 @@ module ArchAI
           raise e
         end
 
-        out_dir = payload['outputDir'].to_s
+        out_dir = payload['outputDir'].to_s.tr('\\', '/')
         skp_path = ''
         unless out_dir.empty?
           FileUtils.mkdir_p(out_dir) unless Dir.exist?(out_dir)

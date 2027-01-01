@@ -11,6 +11,7 @@ import { ErrorNote } from '../../../components/ErrorNote.js';
 import { Textarea } from '../../../components/Field.js';
 import { api } from '../../../lib/api.js';
 import { downloadTextFile } from '../../../lib/floor-plan-export.js';
+import { navigate } from '../../../lib/router.js';
 
 interface CriterionEval {
   index: number;
@@ -203,23 +204,53 @@ export function DeepenExternalPane({
       bodyClassName="grid gap-3 p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[11px]">
-        <span className="text-muted">
-          Windows Worker：
-          {workerStatus.isLoading
-            ? ' 探测中…'
-            : workerStatus.data?.ok
-              ? ` 已连通（${workerStatus.data.url}）`
-              : ` ${workerStatus.data?.note || '未启用'}`}
-        </span>
-        <span
-          className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
-            workerStatus.data?.ok
-              ? 'border-success/35 bg-success-soft text-success'
-              : 'border-line bg-surface text-muted'
-          }`}
-        >
-          {workerStatus.data?.ok ? '在线' : '离线 / 未启用'}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-muted">
+            Windows Worker：
+            {workerStatus.isLoading
+              ? ' 探测中…'
+              : workerStatus.data?.ok
+                ? ` 已连通（${workerStatus.data.url}）`
+                : ` ${workerStatus.data?.note || '未启用'}`}
+          </span>
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
+              workerStatus.data?.ok
+                ? 'border-success/35 bg-success-soft text-success'
+                : 'border-line bg-surface text-muted'
+            }`}
+          >
+            {workerStatus.data?.ok ? '在线' : '离线 / 未启用'}
+          </span>
+          {workerStatus.data?.ok ? (
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
+                workerStatus.data.worker?.sketchupRunning
+                  ? 'border-success/35 bg-success-soft text-success'
+                  : 'border-warning/35 bg-warning-soft text-warning'
+              }`}
+            >
+              {workerStatus.data.worker?.sketchupRunning ? 'SketchUp 2022 就绪' : 'SketchUp 未启动'}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={workerStatus.isFetching}
+            onClick={() => void workerStatus.refetch()}
+          >
+            {workerStatus.isFetching ? '探测中…' : '刷新探测'}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => navigate({ name: 'settings', section: 'system' })}
+          >
+            配置 Worker →
+          </Button>
+        </div>
       </div>
 
       <div className="grid gap-2">

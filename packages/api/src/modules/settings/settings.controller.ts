@@ -28,4 +28,11 @@ export class SettingsController {
   scanModels(@Body() body: Record<string, unknown>) {
     return this.svc.scanModels(body);
   }
+
+  @Post('worker/test')
+  @UseGuards(AdminGuard)
+  @ApiOperation({ summary: '探测 Windows 建模 Worker 连通性与 SketchUp 运行状态' })
+  testWorker(@Body() body: Record<string, unknown>) {
+    return this.svc.testWorker(body);
+  }
 }

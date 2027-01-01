@@ -25,6 +25,7 @@ import {
 } from '../../lib/queries.js';
 import { IconCompare } from '../../components/Icons.js';
 import { isAgentDrawerOpen, openAgentDrawerWithPrompt } from '../../lib/agent-stage-prompts.js';
+import { patchSpatialSync, subscribeSpatialSync } from '../../lib/spatial-sync.js';
 import {
   buildComplianceFixPrompt,
   evaluateMassingCompliance,
@@ -139,6 +140,21 @@ function MassingWorkbenchCard({
   const [past, setPast] = useState<MassingBlock[][]>([]);
   const [future, setFuture] = useState<MassingBlock[][]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(massing.blocks[0]?.id ?? null);
+  const draftBlocksRef = useRef<MassingBlock[]>(draftBlocks);
+  draftBlocksRef.current = draftBlocks;
+
+  useEffect(() => {
+    patchSpatialSync(projectId, { selectedBlockId: selectedId });
+  }, [projectId, selectedId]);
+
+  useEffect(() => {
+    return subscribeSpatialSync(projectId, (state) => {
+      if (!state.selectedBlockId) return;
+      if (draftBlocksRef.current.some((b) => b.id === state.selectedBlockId)) {
+        setSelectedId((cur) => (cur === state.selectedBlockId ? cur : state.selectedBlockId));
+      }
+    });
+  }, [projectId]);
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [editMode, setEditMode] = useState<MassingEditMode>('transform');
   const [snap, setSnap] = useState<SnapStep>(0.5);

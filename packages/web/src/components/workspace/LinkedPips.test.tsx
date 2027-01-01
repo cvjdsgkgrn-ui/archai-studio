@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildInitialFacadeSpec, projectElevationView } from '../../lib/facade-elevation.js';
 import type { FloorPlanModel } from '../../lib/floor-plan-model.js';
+import { getSpatialSync, patchSpatialSync, resetSpatialSync } from '../../lib/spatial-sync.js';
 import type { Massing, Project, Site, StyleRecord, Zoning } from '../../lib/types.js';
 import { LinkedElevationPip } from './LinkedElevationPip.js';
 import { LinkedPlanPip } from './LinkedPlanPip.js';
@@ -184,6 +185,7 @@ function makeStyle(): StyleRecord {
 describe('LinkedPlanPip', () => {
   beforeEach(() => {
     localStorage.clear();
+    resetSpatialSync();
   });
 
   it('在 deepen 与 site 阶段自动隐藏', () => {
@@ -346,6 +348,7 @@ describe('LinkedPlanPip', () => {
 describe('LinkedElevationPip', () => {
   beforeEach(() => {
     localStorage.clear();
+    resetSpatialSync();
   });
 
   it('在 style 阶段自动隐藏', () => {
@@ -416,7 +419,7 @@ describe('LinkedElevationPip', () => {
 
     expect(screen.getByText('3D 剖切实时联动')).toBeInTheDocument();
     expect(screen.getByText('+1.35m 剖面')).toBeInTheDocument();
-    expect(screen.getByText('与平面双向同步')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '快捷剖切高度' })).toBeInTheDocument();
     expect(container.querySelector('[data-role="section-cut-plane"]')).toBeInTheDocument();
     expect(container.querySelectorAll('[data-iso-block]').length).toBe(2);
     expect(screen.getByRole('link', { name: '切回三维体块 ↗' })).toHaveAttribute(
@@ -507,5 +510,62 @@ describe('LinkedElevationPip', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开立面联动' }));
     expect(localStorage.getItem('archai:pip:elev')).toBe('0');
     expect(screen.getByText('南立面实时联动')).toBeInTheDocument();
+  });
+
+  it('通过 spatial-sync 双向联动选中体块、楼层与立面朝向', () => {
+    const planView = render(
+      <LinkedPlanPip
+        projectId={3}
+        stage="massing"
+        site={makeSite()}
+        latestZoning={makeZoning()}
+        latestMassing={makeMassing()}
+        floorPlan={makeFloorPlan()}
+      />,
+    );
+    const elevView = render(
+      <LinkedElevationPip
+        projectId={3}
+        stage="massing"
+        project={makeProject()}
+        latestMassing={makeMassing()}
+        latestStyle={makeStyle()}
+        floorPlan={makeFloorPlan()}
+      />,
+    );
+
+    const blockPoly = planView.container.querySelector('[data-block-id="b_podium"]')!;
+    fireEvent.click(blockPoly);
+    expect(getSpatialSync(3).selectedBlockId).toBe('b_podium');
+    expect(blockPoly).toHaveAttribute('data-selected', 'true');
+    expect(elevView.container.querySelector('[data-elev-block="b_podium"]')).toHaveAttribute(
+      'data-selected',
+      'true',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '3F' }));
+    expect(getSpatialSync(3).activeFloor).toBe(3);
+
+    fireEvent.click(screen.getByRole('button', { name: '北' }));
+    expect(getSpatialSync(3).elevationDir).toBe('north');
+  });
+
+  it('深化模式下 3D 剖切小窗支持快捷切换剖切高度并写入 spatial-sync', () => {
+    patchSpatialSync(3, { liveCutOffsetM: 1.2 });
+    render(
+      <LinkedElevationPip
+        projectId={3}
+        stage="deepen"
+        project={makeProject()}
+        latestMassing={makeMassing()}
+        latestStyle={makeStyle()}
+        floorPlan={makeFloorPlan()}
+      />,
+    );
+
+    expect(screen.getByText('+1.20m 剖面')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '剖切高度 +1.5m' }));
+    expect(getSpatialSync(3).liveCutOffsetM).toBe(1.5);
+    expect(screen.getByText('+1.50m 剖面')).toBeInTheDocument();
   });
 });

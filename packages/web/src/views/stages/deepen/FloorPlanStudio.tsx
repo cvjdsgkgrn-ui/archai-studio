@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type
 import { SupportingPaneLayout } from '../../../components/AdaptiveLayout.js';
 import {
   buildGroupedFloorPlanDxf,
+  buildMultiFloorSheetDxf,
   downloadTextFile,
   exportSvgElementToPng,
   serializeLayeredSvg,
@@ -64,6 +65,7 @@ import {
   type WallKind,
 } from '../../../lib/floor-plan-model.js';
 import type { Massing, Project } from '../../../lib/types.js';
+import { getSpatialSync, patchSpatialSync, subscribeSpatialSync } from '../../../lib/spatial-sync.js';
 import type { FloorPlan3DHandle } from './FloorPlan3DPreview.js';
 import { type Layer3DVisibility, type Layers2DVisibility } from './floor-plan-layers.js';
 import { FloorPlan2DViewport } from './FloorPlan2DViewport.js';
@@ -126,8 +128,11 @@ export function FloorPlanStudio({
     [latestMassing, model.customLevels],
   );
   const maxFloor = levels.length;
+  const syncProjectId = project?.id ?? 0;
 
-  const [currentFloor, setCurrentFloor] = useState<number>(1);
+  const [currentFloor, setCurrentFloor] = useState<number>(() =>
+    Math.min(maxFloor, Math.max(1, getSpatialSync(syncProjectId).activeFloor)),
+  );
   const [tool, setTool] = useState<ToolMode>('select');
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [selection, setSelection] = useState<FloorPlanSelection>(null);
@@ -256,6 +261,31 @@ export function FloorPlanStudio({
   useEffect(() => {
     if (currentFloor > maxFloor) setCurrentFloor(maxFloor);
   }, [currentFloor, maxFloor]);
+
+  useEffect(() => {
+    if (!syncProjectId) return;
+    patchSpatialSync(syncProjectId, { activeFloor: currentFloor });
+  }, [syncProjectId, currentFloor]);
+
+  useEffect(() => {
+    if (!syncProjectId) return;
+    patchSpatialSync(syncProjectId, { liveCutOffsetM: model.cutOffsetM });
+  }, [syncProjectId, model.cutOffsetM]);
+
+  useEffect(() => {
+    if (!syncProjectId) return;
+    return subscribeSpatialSync(syncProjectId, (state) => {
+      if (state.activeFloor >= 1 && state.activeFloor <= maxFloor) {
+        setCurrentFloor((cur) => (cur === state.activeFloor ? cur : state.activeFloor));
+      }
+      if (state.liveCutOffsetM !== null) {
+        const nextCut = state.liveCutOffsetM;
+        setModel((prev) =>
+          Math.abs(prev.cutOffsetM - nextCut) > 0.005 ? { ...prev, cutOffsetM: nextCut } : prev,
+        );
+      }
+    });
+  }, [syncProjectId, maxFloor]);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const panDragRef = useRef<{ startClientX: number; startClientY: number; origPanX: number; origPanY: number } | null>(
@@ -1388,6 +1418,16 @@ export function FloorPlanStudio({
     setExportNotice('已导出分图层 AutoCAD .DXF（含 A-GRID / A-WALL-CUT / A-DOOR / A-WIND / A-COLS / A-BEAM / A-VOID / A-STAIR）');
   };
 
+  const handleExportAllFloorsDxf = () => {
+    const dxf = buildMultiFloorSheetDxf(latestMassing, model, levels, project?.name);
+    downloadTextFile(
+      dxf,
+      `project-${project?.id ?? 'plan'}-all-floors-cad.dxf`,
+      'application/dxf;charset=utf-8',
+    );
+    setExportNotice(`已导出整栋 ${levels.length} 层合图 AutoCAD .DXF（含标准图框、指北针与楼层标题栏）`);
+  };
+
   const handleExport2DPng = async () => {
     const el = svgRef.current;
     if (!el) {
@@ -1683,6 +1723,7 @@ export function FloorPlanStudio({
         handleSyncAxesFromGrid={handleSyncAxesFromGrid}
         handleClearCurrentFloor={handleClearCurrentFloor}
         handleExportDxf={handleExportDxf}
+        handleExportAllFloorsDxf={handleExportAllFloorsDxf}
         handleExportSvg={handleExportSvg}
         handleExport2DPng={handleExport2DPng}
         handleExportGlb={handleExportGlb}

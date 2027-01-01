@@ -10,6 +10,11 @@ import {
   type FloorPlanModel,
 } from '../../lib/floor-plan-model.js';
 import { navigate, projectPath } from '../../lib/router.js';
+import {
+  patchSpatialSync,
+  useSpatialSync,
+  type SpatialCardinalDir,
+} from '../../lib/spatial-sync.js';
 import type { Massing, MassingBlock, Project, StyleRecord } from '../../lib/types.js';
 
 export interface LinkedElevationPipProps {
@@ -25,11 +30,9 @@ export interface LinkedElevationPipProps {
   defaultMinimized?: boolean;
 }
 
-type CardinalDir = 'south' | 'north' | 'east' | 'west';
-
 const STORAGE_KEY = 'archai:pip:elev';
 
-const DIR_OPTIONS: readonly { key: CardinalDir; label: string }[] = [
+const DIR_OPTIONS: readonly { key: SpatialCardinalDir; label: string }[] = [
   { key: 'south', label: '南' },
   { key: 'north', label: '北' },
   { key: 'east', label: '东' },
@@ -69,7 +72,11 @@ function ptsToAttr(pts: { x: number; y: number }[]): string {
   return pts.map((p) => `${Math.round(p.x * 10) / 10},${Math.round(p.y * 10) / 10}`).join(' ');
 }
 
-function renderElevationSvg(proj: ElevationProjection, compact: boolean) {
+function renderElevationSvg(
+  proj: ElevationProjection,
+  compact: boolean,
+  selectedBlockId: string | null,
+) {
   const svgW = 220;
   const leftPad = 24;
   const rightPad = 14;
@@ -115,14 +122,18 @@ function renderElevationSvg(proj: ElevationProjection, compact: boolean) {
       {/* 投影体块轮廓（按 depthOrder 从后往前绘制） */}
       {proj.blocks.map((b, idx) => {
         const isFront = idx === proj.blocks.length - 1;
+        const isSelected = Boolean(selectedBlockId && b.id === selectedBlockId);
         const fill = isFront
           ? 'var(--color-surface)'
           : idx % 2 === 0
             ? 'var(--color-terracotta-soft, var(--color-danger-soft))'
             : 'var(--color-success-soft)';
-        const stroke = isFront
-          ? 'var(--color-ink)'
-          : 'var(--color-line-strong)';
+        const stroke = isSelected
+          ? 'var(--color-accent)'
+          : isFront
+            ? 'var(--color-ink)'
+            : 'var(--color-line-strong)';
+        const strokeW = isSelected ? 1.8 : isFront ? 1.05 : 0.85;
 
         const x0 = sx(b.u0);
         const x1 = sx(b.u1);
@@ -133,7 +144,7 @@ function renderElevationSvg(proj: ElevationProjection, compact: boolean) {
         const yRoof = sy(b.z1 + b.roofHeight);
 
         return (
-          <g key={b.id} data-elev-block={b.id}>
+          <g key={b.id} data-elev-block={b.id} data-selected={isSelected ? 'true' : undefined}>
             {b.steppedTiers && b.steppedTiers.length > 0 ? (
               b.steppedTiers.map((tier, tIdx) => {
                 const tx0 = sx(tier.u0);
@@ -149,7 +160,7 @@ function renderElevationSvg(proj: ElevationProjection, compact: boolean) {
                     height={Math.max(1.5, ty0 - ty1)}
                     fill={fill}
                     stroke={stroke}
-                    strokeWidth={isFront ? 1.05 : 0.85}
+                    strokeWidth={strokeW}
                   />
                 );
               })
@@ -161,7 +172,7 @@ function renderElevationSvg(proj: ElevationProjection, compact: boolean) {
                 height={h}
                 fill={fill}
                 stroke={stroke}
-                strokeWidth={isFront ? 1.05 : 0.85}
+                strokeWidth={strokeW}
               />
             )}
 
@@ -324,7 +335,12 @@ interface IsoBoxFaces {
   cutFace: string | null;
 }
 
-function renderSectionIsoSvg(massing: Massing | null, cutOffsetM: number, compact: boolean) {
+function renderSectionIsoSvg(
+  massing: Massing | null,
+  cutOffsetM: number,
+  compact: boolean,
+  selectedBlockId: string | null,
+) {
   const rawBlocks: MassingBlock[] =
     massing && massing.blocks.length > 0
       ? massing.blocks
@@ -499,32 +515,41 @@ function renderSectionIsoSvg(massing: Massing | null, cutOffsetM: number, compac
       />
 
       {/* 体块下半段实心轴测 */}
-      {boxes.map((box) => (
-        <g key={`lower-${box.id}`} data-iso-block={box.id}>
-          {box.lowerFaces && (
-            <>
-              <polygon
-                points={box.lowerFaces.left}
-                fill="var(--color-surface)"
-                stroke="var(--color-ink)"
-                strokeWidth={0.9}
-              />
-              <polygon
-                points={box.lowerFaces.right}
-                fill="var(--color-surface-2)"
-                stroke="var(--color-ink)"
-                strokeWidth={0.9}
-              />
-              <polygon
-                points={box.lowerFaces.top}
-                fill="var(--color-accent-soft)"
-                stroke="var(--color-ink)"
-                strokeWidth={0.85}
-              />
-            </>
-          )}
-        </g>
-      ))}
+      {boxes.map((box) => {
+        const isSelected = Boolean(selectedBlockId && box.id === selectedBlockId);
+        const stroke = isSelected ? 'var(--color-accent)' : 'var(--color-ink)';
+        const strokeW = isSelected ? 1.8 : 0.9;
+        return (
+          <g
+            key={`lower-${box.id}`}
+            data-iso-block={box.id}
+            data-selected={isSelected ? 'true' : undefined}
+          >
+            {box.lowerFaces && (
+              <>
+                <polygon
+                  points={box.lowerFaces.left}
+                  fill="var(--color-surface)"
+                  stroke={stroke}
+                  strokeWidth={strokeW}
+                />
+                <polygon
+                  points={box.lowerFaces.right}
+                  fill="var(--color-surface-2)"
+                  stroke={stroke}
+                  strokeWidth={strokeW}
+                />
+                <polygon
+                  points={box.lowerFaces.top}
+                  fill="var(--color-accent-soft)"
+                  stroke={stroke}
+                  strokeWidth={isSelected ? 1.6 : 0.85}
+                />
+              </>
+            )}
+          </g>
+        );
+      })}
 
       {/* 水平剖切高亮平面 */}
       <polygon
@@ -607,7 +632,8 @@ export function LinkedElevationPip({
   const [storedMinimized, setStoredMinimized] = useState<boolean | null>(() =>
     readMinimizedPreference(),
   );
-  const [dir, setDir] = useState<CardinalDir>('south');
+  const sync = useSpatialSync(projectId);
+  const dir = sync.elevationDir;
   const minimized = storedMinimized ?? defaultMinimized;
   const isRail = layout === 'rail';
 
@@ -628,7 +654,7 @@ export function LinkedElevationPip({
     return null;
   }
 
-  const cutOffsetM = floorPlan?.cutOffsetM ?? GB_DEFAULT_CUT_OFFSET_M;
+  const cutOffsetM = sync.liveCutOffsetM ?? floorPlan?.cutOffsetM ?? GB_DEFAULT_CUT_OFFSET_M;
   const dirShortLabel = ELEVATION_VIEW_META[dir].short;
 
   const toggleMinimized = (next: boolean) => {
@@ -746,15 +772,35 @@ export function LinkedElevationPip({
       {/* 实时 SVG 缩略视口 */}
       <div className="overflow-hidden rounded-xl border border-line bg-surface-2">
         {isDeepen
-          ? renderSectionIsoSvg(latestMassing, cutOffsetM, isRail)
-          : renderElevationSvg(projection, isRail)}
+          ? renderSectionIsoSvg(latestMassing, cutOffsetM, isRail, sync.selectedBlockId)
+          : renderElevationSvg(projection, isRail, sync.selectedBlockId)}
       </div>
 
       {/* 底栏 */}
       <div className={`${isRail ? 'mt-1.5' : 'mt-2'} flex items-center justify-between gap-1`}>
         {isDeepen ? (
           <>
-            <span className="truncate text-[10px] text-muted">与平面双向同步</span>
+            <div className="flex items-center gap-0.5" role="group" aria-label="快捷剖切高度">
+              {[1.2, 1.5, 1.8].map((preset) => {
+                const active = Math.abs(cutOffsetM - preset) < 0.02;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    aria-label={`剖切高度 +${preset}m`}
+                    aria-pressed={active}
+                    onClick={() => patchSpatialSync(projectId, { liveCutOffsetM: preset })}
+                    className={`num rounded-md ${isRail ? 'px-1' : 'px-1.5'} py-0.5 text-[10px] transition-colors ${
+                      active
+                        ? 'bg-accent font-semibold text-surface'
+                        : 'text-muted hover:bg-surface-2 hover:text-ink'
+                    }`}
+                  >
+                    +{preset}
+                  </button>
+                );
+              })}
+            </div>
             <a
               href={projectPath(projectId, 'massing')}
               className="whitespace-nowrap text-[10px] font-medium text-muted transition-colors hover:text-ink"
@@ -772,7 +818,7 @@ export function LinkedElevationPip({
                     key={opt.key}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setDir(opt.key)}
+                    onClick={() => patchSpatialSync(projectId, { elevationDir: opt.key })}
                     className={`rounded-md ${isRail ? 'px-1' : 'px-1.5'} py-0.5 text-[10px] transition-colors ${
                       active
                         ? 'bg-accent font-semibold text-surface'

@@ -310,10 +310,15 @@ export function MetricStrip({
   className = '',
 }: {
   items: MetricItem[];
-  columns?: 3 | 4;
+  columns?: 2 | 3 | 4;
   className?: string;
 }) {
-  const gridCols = columns === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-4';
+  const gridCols =
+    columns === 2
+      ? 'grid-cols-2'
+      : columns === 3
+        ? 'grid-cols-1 sm:grid-cols-3'
+        : 'grid-cols-2 sm:grid-cols-4';
   return (
     <dl
       data-metric-strip=""

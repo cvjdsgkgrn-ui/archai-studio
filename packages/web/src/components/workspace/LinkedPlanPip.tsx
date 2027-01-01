@@ -5,6 +5,7 @@ import {
   type FloorPlanModel,
 } from '../../lib/floor-plan-model.js';
 import { navigate, projectPath } from '../../lib/router.js';
+import { patchSpatialSync, useSpatialSync } from '../../lib/spatial-sync.js';
 import type { Massing, Site, Zoning } from '../../lib/types.js';
 
 export interface LinkedPlanPipProps {
@@ -85,7 +86,7 @@ export function LinkedPlanPip({
   const [storedMinimized, setStoredMinimized] = useState<boolean | null>(() =>
     readMinimizedPreference(),
   );
-  const [selectedFloor, setSelectedFloor] = useState<number>(1);
+  const sync = useSpatialSync(projectId);
   const minimized = storedMinimized ?? defaultMinimized;
   const isRail = layout === 'rail';
 
@@ -107,8 +108,8 @@ export function LinkedPlanPip({
     return [1];
   }, [latestMassing, latestZoning, floorPlan]);
 
-  const activeFloor = quickFloors.includes(selectedFloor)
-    ? selectedFloor
+  const activeFloor = quickFloors.includes(sync.activeFloor)
+    ? sync.activeFloor
     : (quickFloors[0] ?? 1);
 
   const geometry = useMemo(() => {
@@ -404,16 +405,24 @@ export function LinkedPlanPip({
             {/* 当前楼层激活体块 */}
             {geometry.activeBlocks.map((b) => {
               const palette = BLOCK_FILL_TOKENS[b.colorIdx % BLOCK_FILL_TOKENS.length]!;
+              const isSelected = b.id === sync.selectedBlockId;
               return (
                 <polygon
                   key={b.id}
                   points={b.pointsStr}
                   fill={palette.fill}
-                  stroke={palette.stroke}
-                  strokeWidth={1.1}
+                  stroke={isSelected ? 'var(--color-accent)' : palette.stroke}
+                  strokeWidth={isSelected ? 2 : 1.1}
+                  className="cursor-pointer transition-opacity hover:opacity-90"
+                  role="button"
+                  aria-label={`定位体块 ${b.label}`}
                   data-block-id={b.id}
                   data-floor={activeFloor}
-                />
+                  data-selected={isSelected ? 'true' : undefined}
+                  onClick={() => patchSpatialSync(projectId, { selectedBlockId: b.id })}
+                >
+                  <title>{b.label}</title>
+                </polygon>
               );
             })}
 
@@ -488,7 +497,7 @@ export function LinkedPlanPip({
                 key={f}
                 type="button"
                 aria-pressed={isCurrent}
-                onClick={() => setSelectedFloor(f)}
+                onClick={() => patchSpatialSync(projectId, { activeFloor: f })}
                 className={`num rounded-md ${isRail ? 'px-1' : 'px-1.5'} py-0.5 text-[10px] transition-colors ${
                   isCurrent
                     ? 'bg-accent font-semibold text-surface'

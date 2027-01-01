@@ -965,61 +965,82 @@ function dxfElevText(layer: string, x: number, z: number, height: number, text: 
   ].join('\n');
 }
 
-/** 导出立面/剖面分图层 AutoCAD .DXF（单位：米，Z 向上与 CAD 坐标系完全一致）。 */
-export function buildElevationDxf(
+function buildElevationDxfEntities(
   proj: ElevationProjection,
   spec: FacadeMaterialSpec,
-): string {
-  const layerEntries = ELEVATION_DXF_LAYERS.map((l) =>
-    ['0', 'LAYER', '2', l.name, '70', '0', '62', String(l.color), '6', 'CONTINUOUS'].join('\n'),
-  ).join('\n');
-
+  ox = 0,
+  oy = 0,
+): string[] {
   const entities: string[] = [];
   const pad = Math.max(3, proj.spanM * 0.14);
+  const tx = (u: number) => u + ox;
+  const ty = (z: number) => z + oy;
 
   // 1) 地坪线 ±0.000
-  entities.push(dxfElevLine('A-ELEV-GROUND', proj.minU - pad, 0, proj.maxU + pad, 0));
+  entities.push(dxfElevLine('A-ELEV-GROUND', tx(proj.minU - pad), ty(0), tx(proj.maxU + pad), ty(0)));
 
   // 2) 楼层标高线
   for (const lv of proj.levels) {
-    entities.push(dxfElevLine('A-ELEV-LEVEL', proj.minU - pad * 0.85, lv.elev, proj.maxU + pad * 0.4, lv.elev));
+    entities.push(
+      dxfElevLine('A-ELEV-LEVEL', tx(proj.minU - pad * 0.85), ty(lv.elev), tx(proj.maxU + pad * 0.4), ty(lv.elev)),
+    );
     entities.push(
       dxfElevText(
         'A-ELEV-LEVEL',
-        proj.minU - pad * 0.85,
-        lv.elev + 0.18,
+        tx(proj.minU - pad * 0.85),
+        ty(lv.elev + 0.18),
         0.42,
         `${lv.label} ${lv.elev === 0 ? '±0.000' : `+${lv.elev.toFixed(3)}`}`,
       ),
     );
   }
   entities.push(
-    dxfElevLine('A-ELEV-LEVEL', proj.minU - pad * 0.85, proj.maxHeightM, proj.maxU + pad * 0.4, proj.maxHeightM),
+    dxfElevLine(
+      'A-ELEV-LEVEL',
+      tx(proj.minU - pad * 0.85),
+      ty(proj.maxHeightM),
+      tx(proj.maxU + pad * 0.4),
+      ty(proj.maxHeightM),
+    ),
   );
   entities.push(
-    dxfElevText('A-ELEV-LEVEL', proj.minU - pad * 0.85, proj.maxHeightM + 0.18, 0.42, `ROOF +${proj.maxHeightM.toFixed(3)}`),
+    dxfElevText(
+      'A-ELEV-LEVEL',
+      tx(proj.minU - pad * 0.85),
+      ty(proj.maxHeightM + 0.18),
+      0.42,
+      `ROOF +${proj.maxHeightM.toFixed(3)}`,
+    ),
   );
 
   // 3) 投影轴线
   for (const g of proj.gridLines) {
-    entities.push(dxfElevLine('A-ELEV-GRID', g.u, -1.6, g.u, proj.maxHeightM + 1.2));
-    entities.push(dxfElevText('A-ELEV-GRID', g.u - 0.25, -2.2, 0.55, g.label));
+    entities.push(dxfElevLine('A-ELEV-GRID', tx(g.u), ty(-1.6), tx(g.u), ty(proj.maxHeightM + 1.2)));
+    entities.push(dxfElevText('A-ELEV-GRID', tx(g.u - 0.25), ty(-2.2), 0.55, g.label));
   }
 
   // 4) 体块轮廓、屋面、露台构架与分格遮阳
   for (const b of proj.blocks) {
-    entities.push(...dxfElevRect('A-ELEV-OUTLINE', b.u0, b.z0, b.u1, b.z1));
+    entities.push(...dxfElevRect('A-ELEV-OUTLINE', tx(b.u0), ty(b.z0), tx(b.u1), ty(b.z1)));
     if (b.roofType === 'gable' || b.roofType === 'hip') {
       const mid = (b.u0 + b.u1) / 2;
-      entities.push(dxfElevLine('A-ELEV-OUTLINE', b.u0, b.z1, mid, b.z1 + b.roofHeight));
-      entities.push(dxfElevLine('A-ELEV-OUTLINE', mid, b.z1 + b.roofHeight, b.u1, b.z1));
+      entities.push(dxfElevLine('A-ELEV-OUTLINE', tx(b.u0), ty(b.z1), tx(mid), ty(b.z1 + b.roofHeight)));
+      entities.push(dxfElevLine('A-ELEV-OUTLINE', tx(mid), ty(b.z1 + b.roofHeight), tx(b.u1), ty(b.z1)));
     } else if (b.roofType === 'shed') {
-      entities.push(dxfElevLine('A-ELEV-OUTLINE', b.u0, b.z1, b.u1, b.z1 + b.roofHeight));
-      entities.push(dxfElevLine('A-ELEV-OUTLINE', b.u1, b.z1, b.u1, b.z1 + b.roofHeight));
+      entities.push(dxfElevLine('A-ELEV-OUTLINE', tx(b.u0), ty(b.z1), tx(b.u1), ty(b.z1 + b.roofHeight)));
+      entities.push(dxfElevLine('A-ELEV-OUTLINE', tx(b.u1), ty(b.z1), tx(b.u1), ty(b.z1 + b.roofHeight)));
     } else {
       if (b.roofHeight > 0.05) {
-        entities.push(...dxfElevRect('A-ELEV-OUTLINE', b.u0, b.z1, b.u1, b.z1 + b.roofHeight));
-        entities.push(dxfElevLine('A-ELEV-OUTLINE', b.u0 - 0.1, b.z1 + b.roofHeight + 0.08, b.u1 + 0.1, b.z1 + b.roofHeight + 0.08));
+        entities.push(...dxfElevRect('A-ELEV-OUTLINE', tx(b.u0), ty(b.z1), tx(b.u1), ty(b.z1 + b.roofHeight)));
+        entities.push(
+          dxfElevLine(
+            'A-ELEV-OUTLINE',
+            tx(b.u0 - 0.1),
+            ty(b.z1 + b.roofHeight + 0.08),
+            tx(b.u1 + 0.1),
+            ty(b.z1 + b.roofHeight + 0.08),
+          ),
+        );
       }
       // 平屋面露台构架 / 采光天窗 / 雨棚
       if (spec.terraceCanopy !== 'none' && b.u1 - b.u0 >= 4) {
@@ -1028,11 +1049,11 @@ export function buildElevationDxf(
         const cU1 = b.u1 - inset;
         const cZ0 = b.z1;
         const cZ1 = b.z1 + Math.max(0.8, spec.canopyHeightM);
-        entities.push(...dxfElevRect('A-ELEV-SHADE', cU0, cZ0, cU1, cZ1));
+        entities.push(...dxfElevRect('A-ELEV-SHADE', tx(cU0), ty(cZ0), tx(cU1), ty(cZ1)));
         if (spec.terraceCanopy === 'skylight') {
           const mid = (cU0 + cU1) / 2;
-          entities.push(dxfElevLine('A-ELEV-OPEN', cU0, cZ0, mid, cZ1));
-          entities.push(dxfElevLine('A-ELEV-OPEN', mid, cZ1, cU1, cZ0));
+          entities.push(dxfElevLine('A-ELEV-OPEN', tx(cU0), ty(cZ0), tx(mid), ty(cZ1)));
+          entities.push(dxfElevLine('A-ELEV-OPEN', tx(mid), ty(cZ1), tx(cU1), ty(cZ0)));
         }
       }
     }
@@ -1041,24 +1062,24 @@ export function buildElevationDxf(
     if (ELEVATION_VIEW_META[proj.view].isSection) {
       for (const lv of proj.levels) {
         if (lv.elev > b.z0 + 0.1 && lv.elev < b.z1 - 0.1) {
-          entities.push(...dxfElevRect('A-ELEV-SLAB', b.u0, lv.elev - 0.18, b.u1, lv.elev));
+          entities.push(...dxfElevRect('A-ELEV-SLAB', tx(b.u0), ty(lv.elev - 0.18), tx(b.u1), ty(lv.elev)));
         }
       }
     } else {
       for (const fe of b.floorElevs) {
-        entities.push(dxfElevLine('A-ELEV-SLAB', b.u0, fe, b.u1, fe));
-        entities.push(dxfElevLine('A-ELEV-SLAB', b.u0, fe - 0.18, b.u1, fe - 0.18));
+        entities.push(dxfElevLine('A-ELEV-SLAB', tx(b.u0), ty(fe), tx(b.u1), ty(fe)));
+        entities.push(dxfElevLine('A-ELEV-SLAB', tx(b.u0), ty(fe - 0.18), tx(b.u1), ty(fe - 0.18)));
       }
       if (spec.shadingStyle !== 'none') {
         const step = Math.max(0.8, spec.moduleM);
         if (spec.shadingStyle === 'louver-v' || spec.shadingStyle === 'fin') {
           for (let u = b.u0 + step; u < b.u1 - 0.2; u += step) {
-            entities.push(dxfElevLine('A-ELEV-SHADE', u, b.z0, u, b.z1));
+            entities.push(dxfElevLine('A-ELEV-SHADE', tx(u), ty(b.z0), tx(u), ty(b.z1)));
           }
         } else {
           for (const lv of proj.levels) {
             if (lv.elev >= b.z0 && lv.elev <= b.z1) {
-              entities.push(dxfElevLine('A-ELEV-SHADE', b.u0 - 0.25, lv.elev, b.u1 + 0.25, lv.elev));
+              entities.push(dxfElevLine('A-ELEV-SHADE', tx(b.u0 - 0.25), ty(lv.elev), tx(b.u1 + 0.25), ty(lv.elev)));
             }
           }
         }
@@ -1068,32 +1089,32 @@ export function buildElevationDxf(
 
   // 5) 门窗投影洞口（含竖向分梃与上亮子横梃）
   for (const op of proj.openings) {
-    entities.push(...dxfElevRect('A-ELEV-OPEN', op.u0, op.z0, op.u1, op.z1));
+    entities.push(...dxfElevRect('A-ELEV-OPEN', tx(op.u0), ty(op.z0), tx(op.u1), ty(op.z1)));
     const ow = op.u1 - op.u0;
     const oh = op.z1 - op.z0;
     if (op.kind === 'window') {
       const mullions = ow >= 2.2 ? 2 : ow >= 1.1 ? 1 : 0;
       for (let mi = 1; mi <= mullions; mi += 1) {
         const mu = op.u0 + (ow * mi) / (mullions + 1);
-        entities.push(dxfElevLine('A-ELEV-OPEN', mu, op.z0, mu, op.z1));
+        entities.push(dxfElevLine('A-ELEV-OPEN', tx(mu), ty(op.z0), tx(mu), ty(op.z1)));
       }
       if (oh >= 1.6) {
-        entities.push(dxfElevLine('A-ELEV-OPEN', op.u0, op.z1 - 0.45, op.u1, op.z1 - 0.45));
+        entities.push(dxfElevLine('A-ELEV-OPEN', tx(op.u0), ty(op.z1 - 0.45), tx(op.u1), ty(op.z1 - 0.45)));
       }
     }
   }
 
   // 6) 剖面楼梯折跑
   for (const st of proj.stairs) {
-    entities.push(...dxfElevRect('A-ELEV-SLAB', st.u0, st.z0, st.u1, st.z1));
+    entities.push(...dxfElevRect('A-ELEV-SLAB', tx(st.u0), ty(st.z0), tx(st.u1), ty(st.z1)));
     const stepH = (st.z1 - st.z0) / Math.max(1, st.flights);
     for (let i = 0; i < st.flights; i++) {
       const za = st.z0 + i * stepH;
       const zb = za + stepH;
       if (i % 2 === 0) {
-        entities.push(dxfElevLine('A-ELEV-SLAB', st.u0, za, st.u1, zb));
+        entities.push(dxfElevLine('A-ELEV-SLAB', tx(st.u0), ty(za), tx(st.u1), ty(zb)));
       } else {
-        entities.push(dxfElevLine('A-ELEV-SLAB', st.u1, za, st.u0, zb));
+        entities.push(dxfElevLine('A-ELEV-SLAB', tx(st.u1), ty(za), tx(st.u0), ty(zb)));
       }
     }
   }
@@ -1102,12 +1123,20 @@ export function buildElevationDxf(
   entities.push(
     dxfElevText(
       'A-ANNO',
-      proj.minU,
-      -3.4,
+      tx(proj.minU),
+      ty(-3.4),
       0.65,
       `${ELEVATION_VIEW_META[proj.view].code} · H=${proj.maxHeightM.toFixed(2)}m · WWR=${proj.wwrPct}%`,
     ),
   );
+
+  return entities;
+}
+
+function wrapElevationDxf(entities: string[]): string {
+  const layerEntries = ELEVATION_DXF_LAYERS.map((l) =>
+    ['0', 'LAYER', '2', l.name, '70', '0', '62', String(l.color), '6', 'CONTINUOUS'].join('\n'),
+  ).join('\n');
 
   return [
     '0', 'SECTION',
@@ -1130,6 +1159,55 @@ export function buildElevationDxf(
     '0', 'EOF',
     '',
   ].join('\n');
+}
+
+/** 导出立面/剖面分图层 AutoCAD .DXF（单位：米，Z 向上与 CAD 坐标系完全一致）。 */
+export function buildElevationDxf(
+  proj: ElevationProjection,
+  spec: FacadeMaterialSpec,
+): string {
+  return wrapElevationDxf(buildElevationDxfEntities(proj, spec, 0, 0));
+}
+
+/** 导出四向立面 + A-A/B-B 双剖面 2×3 合图 AutoCAD .DXF（GB/T 50104 确定性排布）。 */
+export function buildMultiViewElevationDxf(
+  massing: Massing | null,
+  floorPlan: FloorPlanModel | null,
+  spec: FacadeMaterialSpec,
+  projectName?: string,
+): string {
+  const views: ElevationView[] = ['south', 'north', 'east', 'west', 'section-aa', 'section-bb'];
+  const projections = views.map((v) => projectElevationView(massing, floorPlan, v, spec));
+  const maxSpan = Math.max(...projections.map((p) => p.spanM), 24);
+  const maxH = Math.max(...projections.map((p) => p.maxHeightM), 6);
+  const colPitch = maxSpan + 18;
+  const rowPitch = maxH + 14;
+  const framePad = Math.max(4, maxSpan * 0.16);
+  const entities: string[] = [];
+
+  const headerTitle = `${projectName?.trim() ? `${projectName.trim()} · ` : ''}4 ELEVATIONS + 2 SECTIONS · GB/T 50104`;
+  entities.push(dxfElevText('A-ANNO', -framePad, 2 * rowPitch + maxH + 6.5, 1.0, headerTitle));
+
+  for (let i = 0; i < projections.length; i += 1) {
+    const p = projections[i]!;
+    const col = i % 2;
+    const row = 2 - Math.floor(i / 2); // South/North 在最上行，A-A/B-B 在最下行
+    const ox = col * colPitch - p.minU;
+    const oy = row * rowPitch;
+
+    entities.push(
+      ...dxfElevRect(
+        'A-ANNO',
+        col * colPitch - framePad,
+        oy - 4.8,
+        col * colPitch + maxSpan + framePad * 0.65,
+        oy + maxH + 4.2,
+      ),
+    );
+    entities.push(...buildElevationDxfEntities(p, spec, ox, oy));
+  }
+
+  return wrapElevationDxf(entities);
 }
 
 /** 导出第五立面（屋顶与露台平面图）分图层 AutoCAD .DXF（R12 / AC1009，单位：米）。 */

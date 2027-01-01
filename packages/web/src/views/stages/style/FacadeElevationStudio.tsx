@@ -10,6 +10,7 @@ import {
   TERRACE_CANOPY_META,
   buildElevationDxf,
   buildInitialFacadeSpec,
+  buildMultiViewElevationDxf,
   buildRoofPlanDxf,
   matchPresetFromStyleLeading,
   projectElevationView,
@@ -26,6 +27,7 @@ import {
   serializeLayeredSvg,
 } from '../../../lib/floor-plan-export.js';
 import type { FloorPlanModel } from '../../../lib/floor-plan-model.js';
+import { getSpatialSync, patchSpatialSync } from '../../../lib/spatial-sync.js';
 import type { Massing, Project, StyleRecord } from '../../../lib/types.js';
 import type { Facade3DHandle } from './Facade3DPreview.js';
 import { FacadeElevationSvg } from './facade-elevation-svg.js';
@@ -59,7 +61,15 @@ export function FacadeElevationStudio({
   saving = false,
   onSaveFacadeSpec,
 }: FacadeElevationStudioProps) {
-  const [view, setView] = useState<ElevationView>('south');
+  const [view, setView] = useState<ElevationView>(() =>
+    project?.id ? getSpatialSync(project.id).elevationDir : 'south',
+  );
+  useEffect(() => {
+    if (!project?.id) return;
+    if (view === 'south' || view === 'north' || view === 'east' || view === 'west') {
+      patchSpatialSync(project.id, { elevationDir: view });
+    }
+  }, [project?.id, view]);
   const [spec, setSpec] = useState<FacadeMaterialSpec>(() =>
     buildInitialFacadeSpec(project, latestStyle),
   );
@@ -137,6 +147,16 @@ export function FacadeElevationStudio({
         ? `已导出分图层第五立面 .DXF（含 A-ROOF-OUTLINE / A-ROOF-TERRACE / A-ROOF-CANOPY / A-ROOF-RIDGE）`
         : `已导出分图层 ${viewMeta.short} .DXF（含 A-ELEV-OUTLINE / A-ELEV-OPEN / A-ELEV-LEVEL / A-ELEV-GRID）`,
     );
+  };
+
+  const handleExportAllElevationsDxf = () => {
+    const dxf = buildMultiViewElevationDxf(latestMassing, savedFloorPlan, spec, project?.name);
+    downloadTextFile(
+      dxf,
+      `project-${project?.id ?? 'elev'}-all-elevations-sections-cad.dxf`,
+      'application/dxf;charset=utf-8',
+    );
+    setExportNotice('已导出全套 2×3 合图 .DXF（四向立面 + A-A/B-B 剖面）');
   };
 
   const handleExportSvg = () => {
@@ -605,6 +625,9 @@ export function FacadeElevationStudio({
           <span className="text-[11px] font-semibold text-ink">立面/屋顶/剖面直接导出：</span>
           <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExportDxf}>
             导出分图层 .DXF（CAD）
+          </Button>
+          <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExportAllElevationsDxf}>
+            全套立面/剖面合图 .DXF
           </Button>
           <Button size="sm" variant="secondary" disabled={exporting} onClick={handleExportSvg}>
             导出分层 .SVG

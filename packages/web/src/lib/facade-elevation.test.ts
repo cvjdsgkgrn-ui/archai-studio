@@ -5,6 +5,7 @@ import {
   ROOF_DXF_LAYERS,
   buildElevationDxf,
   buildInitialFacadeSpec,
+  buildMultiViewElevationDxf,
   buildRoofPlanDxf,
   matchPresetFromStyleLeading,
   projectElevationView,
@@ -282,5 +283,29 @@ describe('facade-elevation', () => {
     expect(stepped.blocks[0]?.depthRank).toBeLessThan(stepped.blocks[1]!.depthRank);
     expect(stepped.roofBulkheads).toHaveLength(1);
     expect(stepped.blocks[0]?.floorElevs).toEqual([4.2]);
+  });
+
+  it('buildMultiViewElevationDxf 导出四向立面 + 双剖面 2×3 合图且无 NaN/Infinity', () => {
+    const spec = FACADE_PRESETS[0]!;
+    const dxf = buildMultiViewElevationDxf(sampleMassing, sampleFloorPlan, spec, '街角小剧场');
+
+    expect(dxf).toContain('AC1009');
+    for (const layer of ELEVATION_DXF_LAYERS) {
+      expect(dxf).toContain(`\n${layer.name}\n`);
+    }
+    expect(dxf).toContain('4 ELEVATIONS + 2 SECTIONS');
+    for (const code of [
+      'SOUTH ELEVATION',
+      'NORTH ELEVATION',
+      'EAST ELEVATION',
+      'WEST ELEVATION',
+      'SECTION A-A',
+      'SECTION B-B',
+    ]) {
+      expect(dxf).toContain(code);
+    }
+    expect(dxf).not.toContain('NaN');
+    expect(dxf).not.toContain('Infinity');
+    expect(dxf.trim().endsWith('EOF')).toBe(true);
   });
 });

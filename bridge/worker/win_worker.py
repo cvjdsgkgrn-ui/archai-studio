@@ -255,7 +255,8 @@ def _run_job(job_id: str, target: str, deepen: dict) -> dict:
                 "error": f"{type(exc).__name__}: {exc}",
             }
         with _CACHE_LOCK:
-            _RESULTS_BY_KEY[idem_key] = result
+            if result.get("ok") is True:
+                _RESULTS_BY_KEY[idem_key] = result
             _JOBS_BY_ID[job_id] = result
         return result
 

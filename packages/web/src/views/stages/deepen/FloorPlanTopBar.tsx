@@ -48,6 +48,7 @@ export interface FloorPlanTopBarProps {
   handleSyncAxesFromGrid: () => void;
   handleClearCurrentFloor: () => void;
   handleExportDxf: () => void;
+  handleExportAllFloorsDxf: () => void;
   handleExportSvg: () => void;
   handleExport2DPng: () => void | Promise<void>;
   handleExportGlb: () => void | Promise<void>;
@@ -89,6 +90,7 @@ export function FloorPlanTopBar({
   handleSyncAxesFromGrid,
   handleClearCurrentFloor,
   handleExportDxf,
+  handleExportAllFloorsDxf,
   handleExportSvg,
   handleExport2DPng,
   handleExportGlb,
@@ -348,6 +350,18 @@ export function FloorPlanTopBar({
                 >
                   <span>导出分图层 .DXF（CAD）</span>
                   <span className="text-[10px] text-faint">分层</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleExportAllFloorsDxf();
+                    setOpenMenu('none');
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2"
+                >
+                  <span>导出整栋全楼层合图 .DXF（{levels.length}层）</span>
+                  <span className="text-[10px] text-faint">合图</span>
                 </button>
                 <button
                   type="button"

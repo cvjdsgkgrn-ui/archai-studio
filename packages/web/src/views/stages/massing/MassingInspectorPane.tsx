@@ -143,8 +143,8 @@ export function MassingInspectorPane({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <MetricStrip
-        columns={4}
-        className="shrink-0 sm:grid-cols-2"
+        columns={2}
+        className="shrink-0"
         items={[
           { label: '实时 GFA', value: `${liveMetrics.gfa} ㎡` },
           { label: '最高', value: `${liveMetrics.maxHeight} m` },

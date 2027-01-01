@@ -589,7 +589,8 @@ export function FacadeElevationSvg({
 
   // ── 四向立面 & A-A / B-B 施工级剖面 ──
   const padLeft = Math.max(5.8, proj.spanM * 0.22);
-  const padRight = showCallouts && !isSection ? Math.max(9.2, proj.spanM * 0.21) : Math.max(3.8, proj.spanM * 0.14);
+  const padRight =
+    showCallouts && !isSection ? Math.max(14.5, proj.spanM * 0.34) : Math.max(3.8, proj.spanM * 0.14);
   const padTop = Math.max(2.2, proj.maxHeightM * 0.14);
   const padBottom = 4.0;
   const vbX = proj.minU - padLeft;

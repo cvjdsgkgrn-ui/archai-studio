@@ -302,37 +302,29 @@ function dxfQuarterDoorArc(
   return dxfArc(layer, hingeX, hingeY, r, a2, a1);
 }
 
-/** 生成分图层可直接在 AutoCAD / 天正 / Rhino 中编辑的建筑平面图 DXF（单位：米）。 */
-export function buildGroupedFloorPlanDxf(
+function buildSingleFloorPlanDxfEntities(
   massing: Massing | null,
   model: FloorPlanModel,
   levels: FloorLevelInfo[],
   currentFloor: number,
-): string {
+  bounds: ReturnType<typeof computePlanBounds>,
+  margin: number,
+  ox = 0,
+  oy = 0,
+): string[] {
   const currentLevel = levels.find((l) => l.floor === currentFloor) ?? levels[0]!;
   const cutZ = computeCutElevation(currentLevel, model.cutOffsetM);
-  const bounds = computePlanBounds(massing, model);
-  const margin = Math.max(4, Math.min(8, Math.max(bounds.width, bounds.height) * 0.14));
-
-  const layerTableEntries = DXF_LAYER_SPECS.map((spec) =>
-    [
-      '0', 'LAYER',
-      '2', spec.name,
-      '70', '0',
-      '62', String(spec.color),
-      '6', 'CONTINUOUS',
-    ].join('\n'),
-  ).join('\n');
-
   const entities: string[] = [];
+  const tx = (x: number) => x + ox;
+  const ty = (y: number) => y + oy;
 
   // 1) A-MASS：体块外轮廓（按当前层真实多边形与旋转角输出）
   for (const b of massing?.blocks ?? []) {
     const poly = getBlockFloorPolygonWorld(b, Math.max(0, currentFloor - 1));
     if (poly.length >= 3) {
-      entities.push(...dxfPolygon('A-MASS', poly.map((p) => [p.x, p.y] as [number, number])));
+      entities.push(...dxfPolygon('A-MASS', poly.map((p) => [tx(p.x), ty(p.y)] as [number, number])));
     } else {
-      entities.push(...dxfRect('A-MASS', b.ox, b.oy, b.mW, b.mD));
+      entities.push(...dxfRect('A-MASS', tx(b.ox), ty(b.oy), b.mW, b.mD));
     }
   }
 
@@ -341,15 +333,15 @@ export function buildGroupedFloorPlanDxf(
     if (axis.orientation === 'vertical') {
       const yTop = bounds.minY - margin * 0.55;
       const yBot = bounds.maxY + margin * 0.55;
-      entities.push(dxfLine('A-GRID', axis.coord, yTop + 0.9, axis.coord, yBot - 0.9));
-      entities.push(dxfCircle('A-GRID', axis.coord, yTop, 0.9));
-      entities.push(dxfText('A-GRID', axis.coord - 0.35, yTop + 0.3, 0.6, axis.label));
+      entities.push(dxfLine('A-GRID', tx(axis.coord), ty(yTop + 0.9), tx(axis.coord), ty(yBot - 0.9)));
+      entities.push(dxfCircle('A-GRID', tx(axis.coord), ty(yTop), 0.9));
+      entities.push(dxfText('A-GRID', tx(axis.coord - 0.35), ty(yTop + 0.3), 0.6, axis.label));
     } else {
       const xLeft = bounds.minX - margin * 0.55;
       const xRight = bounds.maxX + margin * 0.55;
-      entities.push(dxfLine('A-GRID', xLeft + 0.9, axis.coord, xRight - 0.9, axis.coord));
-      entities.push(dxfCircle('A-GRID', xLeft, axis.coord, 0.9));
-      entities.push(dxfText('A-GRID', xLeft - 0.35, axis.coord + 0.3, 0.6, axis.label));
+      entities.push(dxfLine('A-GRID', tx(xLeft + 0.9), ty(axis.coord), tx(xRight - 0.9), ty(axis.coord)));
+      entities.push(dxfCircle('A-GRID', tx(xLeft), ty(axis.coord), 0.9));
+      entities.push(dxfText('A-GRID', tx(xLeft - 0.35), ty(axis.coord + 0.3), 0.6, axis.label));
     }
   }
 
@@ -359,34 +351,34 @@ export function buildGroupedFloorPlanDxf(
     const dimY1 = bounds.minY - margin * 0.55 - 2.1;
     const dimY2 = bounds.minY - margin * 0.55 - 3.6;
     for (const seg of axisDims.vertical.spans) {
-      entities.push(dxfLine('A-DIMS', seg.start, dimY1, seg.end, dimY1));
-      entities.push(dxfLine('A-DIMS', seg.start, dimY1 - 0.3, seg.start, dimY1 + 0.3));
-      entities.push(dxfLine('A-DIMS', seg.end, dimY1 - 0.3, seg.end, dimY1 + 0.3));
-      entities.push(dxfText('A-DIMS', seg.mid - 0.6, dimY1 - 0.25, 0.45, String(seg.lengthMm)));
+      entities.push(dxfLine('A-DIMS', tx(seg.start), ty(dimY1), tx(seg.end), ty(dimY1)));
+      entities.push(dxfLine('A-DIMS', tx(seg.start), ty(dimY1 - 0.3), tx(seg.start), ty(dimY1 + 0.3)));
+      entities.push(dxfLine('A-DIMS', tx(seg.end), ty(dimY1 - 0.3), tx(seg.end), ty(dimY1 + 0.3)));
+      entities.push(dxfText('A-DIMS', tx(seg.mid - 0.6), ty(dimY1 - 0.25), 0.45, String(seg.lengthMm)));
     }
     if (axisDims.vertical.total && axisDims.vertical.spans.length >= 2) {
       const tot = axisDims.vertical.total;
-      entities.push(dxfLine('A-DIMS', tot.start, dimY2, tot.end, dimY2));
-      entities.push(dxfLine('A-DIMS', tot.start, dimY2 - 0.3, tot.start, dimY2 + 0.3));
-      entities.push(dxfLine('A-DIMS', tot.end, dimY2 - 0.3, tot.end, dimY2 + 0.3));
-      entities.push(dxfText('A-DIMS', tot.mid - 0.8, dimY2 - 0.25, 0.5, String(tot.lengthMm)));
+      entities.push(dxfLine('A-DIMS', tx(tot.start), ty(dimY2), tx(tot.end), ty(dimY2)));
+      entities.push(dxfLine('A-DIMS', tx(tot.start), ty(dimY2 - 0.3), tx(tot.start), ty(dimY2 + 0.3)));
+      entities.push(dxfLine('A-DIMS', tx(tot.end), ty(dimY2 - 0.3), tx(tot.end), ty(dimY2 + 0.3)));
+      entities.push(dxfText('A-DIMS', tx(tot.mid - 0.8), ty(dimY2 - 0.25), 0.5, String(tot.lengthMm)));
     }
   }
   if (axisDims.horizontal.spans.length > 0) {
     const dimX1 = bounds.minX - margin * 0.55 - 2.1;
     const dimX2 = bounds.minX - margin * 0.55 - 3.8;
     for (const seg of axisDims.horizontal.spans) {
-      entities.push(dxfLine('A-DIMS', dimX1, seg.start, dimX1, seg.end));
-      entities.push(dxfLine('A-DIMS', dimX1 - 0.3, seg.start, dimX1 + 0.3, seg.start));
-      entities.push(dxfLine('A-DIMS', dimX1 - 0.3, seg.end, dimX1 + 0.3, seg.end));
-      entities.push(dxfText('A-DIMS', dimX1 - 1.4, seg.mid + 0.15, 0.45, String(seg.lengthMm)));
+      entities.push(dxfLine('A-DIMS', tx(dimX1), ty(seg.start), tx(dimX1), ty(seg.end)));
+      entities.push(dxfLine('A-DIMS', tx(dimX1 - 0.3), ty(seg.start), tx(dimX1 + 0.3), ty(seg.start)));
+      entities.push(dxfLine('A-DIMS', tx(dimX1 - 0.3), ty(seg.end), tx(dimX1 + 0.3), ty(seg.end)));
+      entities.push(dxfText('A-DIMS', tx(dimX1 - 1.4), ty(seg.mid + 0.15), 0.45, String(seg.lengthMm)));
     }
     if (axisDims.horizontal.total && axisDims.horizontal.spans.length >= 2) {
       const tot = axisDims.horizontal.total;
-      entities.push(dxfLine('A-DIMS', dimX2, tot.start, dimX2, tot.end));
-      entities.push(dxfLine('A-DIMS', dimX2 - 0.3, tot.start, dimX2 + 0.3, tot.start));
-      entities.push(dxfLine('A-DIMS', dimX2 - 0.3, tot.end, dimX2 + 0.3, tot.end));
-      entities.push(dxfText('A-DIMS', dimX2 - 1.6, tot.mid + 0.15, 0.5, String(tot.lengthMm)));
+      entities.push(dxfLine('A-DIMS', tx(dimX2), ty(tot.start), tx(dimX2), ty(tot.end)));
+      entities.push(dxfLine('A-DIMS', tx(dimX2 - 0.3), ty(tot.start), tx(dimX2 + 0.3), ty(tot.start)));
+      entities.push(dxfLine('A-DIMS', tx(dimX2 - 0.3), ty(tot.end), tx(dimX2 + 0.3), ty(tot.end)));
+      entities.push(dxfText('A-DIMS', tx(dimX2 - 1.6), ty(tot.mid + 0.15), 0.5, String(tot.lengthMm)));
     }
   }
 
@@ -410,21 +402,45 @@ export function buildGroupedFloorPlanDxf(
 
     for (const seg of segs) {
       entities.push(
-        dxfLine(layer, seg.x1 + nx * halfT, seg.y1 + ny * halfT, seg.x2 + nx * halfT, seg.y2 + ny * halfT),
+        dxfLine(
+          layer,
+          tx(seg.x1 + nx * halfT),
+          ty(seg.y1 + ny * halfT),
+          tx(seg.x2 + nx * halfT),
+          ty(seg.y2 + ny * halfT),
+        ),
       );
       entities.push(
-        dxfLine(layer, seg.x1 - nx * halfT, seg.y1 - ny * halfT, seg.x2 - nx * halfT, seg.y2 - ny * halfT),
+        dxfLine(
+          layer,
+          tx(seg.x1 - nx * halfT),
+          ty(seg.y1 - ny * halfT),
+          tx(seg.x2 - nx * halfT),
+          ty(seg.y2 - ny * halfT),
+        ),
       );
       entities.push(
-        dxfLine(layer, seg.x1 + nx * halfT, seg.y1 + ny * halfT, seg.x1 - nx * halfT, seg.y1 - ny * halfT),
+        dxfLine(
+          layer,
+          tx(seg.x1 + nx * halfT),
+          ty(seg.y1 + ny * halfT),
+          tx(seg.x1 - nx * halfT),
+          ty(seg.y1 - ny * halfT),
+        ),
       );
       entities.push(
-        dxfLine(layer, seg.x2 + nx * halfT, seg.y2 + ny * halfT, seg.x2 - nx * halfT, seg.y2 - ny * halfT),
+        dxfLine(
+          layer,
+          tx(seg.x2 + nx * halfT),
+          ty(seg.y2 + ny * halfT),
+          tx(seg.x2 - nx * halfT),
+          ty(seg.y2 - ny * halfT),
+        ),
       );
     }
 
     entities.push(
-      dxfText('A-ANNO', (wall.x1 + wall.x2) / 2, (wall.y1 + wall.y2) / 2 - 0.3, 0.45, `H=${wall.height}m`),
+      dxfText('A-ANNO', tx((wall.x1 + wall.x2) / 2), ty((wall.y1 + wall.y2) / 2 - 0.3), 0.45, `H=${wall.height}m`),
     );
   }
 
@@ -453,23 +469,35 @@ export function buildGroupedFloorPlanDxf(
       const halfT = Math.max(0.06, wall.thicknessMm / 2000);
       entities.push(
         ...dxfPolygon('A-WIND', [
-          [sx + nx * halfT, sy + ny * halfT],
-          [ex + nx * halfT, ey + ny * halfT],
-          [ex - nx * halfT, ey - ny * halfT],
-          [sx - nx * halfT, sy - ny * halfT],
+          [tx(sx + nx * halfT), ty(sy + ny * halfT)],
+          [tx(ex + nx * halfT), ty(ey + ny * halfT)],
+          [tx(ex - nx * halfT), ty(ey - ny * halfT)],
+          [tx(sx - nx * halfT), ty(sy - ny * halfT)],
         ]),
       );
-      entities.push(dxfText('A-ANNO', mx, my - 0.25, 0.38, 'HIGH-W'));
+      entities.push(dxfText('A-ANNO', tx(mx), ty(my - 0.25), 0.38, 'HIGH-W'));
     } else if (meta.category === 'window') {
-      entities.push(dxfLine('A-WIND', sx, sy, ex, ey));
-      entities.push(dxfLine('A-WIND', sx + nx * 0.06, sy + ny * 0.06, ex + nx * 0.06, ey + ny * 0.06));
-      entities.push(dxfLine('A-WIND', sx - nx * 0.06, sy - ny * 0.06, ex - nx * 0.06, ey - ny * 0.06));
+      entities.push(dxfLine('A-WIND', tx(sx), ty(sy), tx(ex), ty(ey)));
+      entities.push(dxfLine('A-WIND', tx(sx + nx * 0.06), ty(sy + ny * 0.06), tx(ex + nx * 0.06), ty(ey + ny * 0.06)));
+      entities.push(dxfLine('A-WIND', tx(sx - nx * 0.06), ty(sy - ny * 0.06), tx(ex - nx * 0.06), ty(ey - ny * 0.06)));
     } else if (op.kind === 'sliding-door') {
       entities.push(
-        dxfLine('A-DOOR', sx + nx * 0.04, sy + ny * 0.04, mx + ux * 0.08 + nx * 0.04, my + uy * 0.08 + ny * 0.04),
+        dxfLine(
+          'A-DOOR',
+          tx(sx + nx * 0.04),
+          ty(sy + ny * 0.04),
+          tx(mx + ux * 0.08 + nx * 0.04),
+          ty(my + uy * 0.08 + ny * 0.04),
+        ),
       );
       entities.push(
-        dxfLine('A-DOOR', mx - ux * 0.08 - nx * 0.04, my - uy * 0.08 - ny * 0.04, ex - nx * 0.04, ey - ny * 0.04),
+        dxfLine(
+          'A-DOOR',
+          tx(mx - ux * 0.08 - nx * 0.04),
+          ty(my - uy * 0.08 - ny * 0.04),
+          tx(ex - nx * 0.04),
+          ty(ey - ny * 0.04),
+        ),
       );
     } else if (op.kind === 'double-door') {
       const dir = op.swingDir;
@@ -477,16 +505,16 @@ export function buildGroupedFloorPlanDxf(
       const tipLY = sy + ny * dir * half;
       const tipRX = ex + nx * dir * half;
       const tipRY = ey + ny * dir * half;
-      entities.push(dxfLine('A-DOOR', sx, sy, tipLX, tipLY));
-      entities.push(dxfQuarterDoorArc('A-DOOR', sx, sy, tipLX, tipLY, mx, my, half));
-      entities.push(dxfLine('A-DOOR', ex, ey, tipRX, tipRY));
-      entities.push(dxfQuarterDoorArc('A-DOOR', ex, ey, tipRX, tipRY, mx, my, half));
+      entities.push(dxfLine('A-DOOR', tx(sx), ty(sy), tx(tipLX), ty(tipLY)));
+      entities.push(dxfQuarterDoorArc('A-DOOR', tx(sx), ty(sy), tx(tipLX), ty(tipLY), tx(mx), ty(my), half));
+      entities.push(dxfLine('A-DOOR', tx(ex), ty(ey), tx(tipRX), ty(tipRY)));
+      entities.push(dxfQuarterDoorArc('A-DOOR', tx(ex), ty(ey), tx(tipRX), ty(tipRY), tx(mx), ty(my), half));
     } else {
       const dir = op.swingDir;
       const tipX = sx + nx * dir * op.widthM;
       const tipY = sy + ny * dir * op.widthM;
-      entities.push(dxfLine('A-DOOR', sx, sy, tipX, tipY));
-      entities.push(dxfQuarterDoorArc('A-DOOR', sx, sy, tipX, tipY, ex, ey, op.widthM));
+      entities.push(dxfLine('A-DOOR', tx(sx), ty(sy), tx(tipX), ty(tipY)));
+      entities.push(dxfQuarterDoorArc('A-DOOR', tx(sx), ty(sy), tx(tipX), ty(tipY), tx(ex), ty(ey), op.widthM));
     }
   }
 
@@ -496,7 +524,7 @@ export function buildGroupedFloorPlanDxf(
     const w = Math.max(0.3, col.widthMm / 1000);
     const d = Math.max(0.3, col.depthMm / 1000);
     if (col.shape === 'round') {
-      entities.push(dxfCircle('A-COLS', col.x, col.y, Math.max(w, d) / 2));
+      entities.push(dxfCircle('A-COLS', tx(col.x), ty(col.y), Math.max(w, d) / 2));
     } else if (col.shape === 'l-shape') {
       const arm = Math.max(0.18, w * 0.42);
       const localPts: [number, number][] = [
@@ -508,7 +536,7 @@ export function buildGroupedFloorPlanDxf(
         [-w / 2, d / 2],
       ];
       entities.push(
-        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(col.x, col.y, lx, ly, col.rotDeg))),
+        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(tx(col.x), ty(col.y), lx, ly, col.rotDeg))),
       );
     } else if (col.shape === 't-shape') {
       const arm = Math.max(0.18, w * 0.36);
@@ -523,7 +551,7 @@ export function buildGroupedFloorPlanDxf(
         [-w / 2, -d / 2 + arm],
       ];
       entities.push(
-        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(col.x, col.y, lx, ly, col.rotDeg))),
+        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(tx(col.x), ty(col.y), lx, ly, col.rotDeg))),
       );
     } else {
       const localPts: [number, number][] = [
@@ -533,12 +561,12 @@ export function buildGroupedFloorPlanDxf(
         [-w / 2, d / 2],
       ];
       entities.push(
-        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(col.x, col.y, lx, ly, col.rotDeg))),
+        ...dxfPolygon('A-COLS', localPts.map(([lx, ly]) => rot2D(tx(col.x), ty(col.y), lx, ly, col.rotDeg))),
       );
       if (col.shape === 'slanted' || col.shape === 'tie') {
         const dx = Number(col.slantDx ?? 0.9);
         const dy = Number(col.slantDy ?? 0.4);
-        entities.push(dxfLine('A-COLS', col.x, col.y, col.x + dx, col.y + dy));
+        entities.push(dxfLine('A-COLS', tx(col.x), ty(col.y), tx(col.x + dx), ty(col.y + dy)));
       }
     }
   }
@@ -555,21 +583,21 @@ export function buildGroupedFloorPlanDxf(
       const rIn = isCurved ? Math.max(0.35, r * 0.44) : 0.18;
       const steps = isCurved ? 12 : 16;
       const sweep = isCurved ? Math.PI : Math.PI * 2;
-      entities.push(dxfCircle('A-STAIR', stair.x, stair.y, r));
-      entities.push(dxfCircle('A-STAIR', stair.x, stair.y, rIn));
+      entities.push(dxfCircle('A-STAIR', tx(stair.x), ty(stair.y), r));
+      entities.push(dxfCircle('A-STAIR', tx(stair.x), ty(stair.y), rIn));
       for (let i = 0; i < steps; i += 1) {
         const ang = (i / steps) * sweep;
         entities.push(
           dxfLine(
             'A-STAIR',
-            stair.x + Math.cos(ang) * rIn,
-            stair.y + Math.sin(ang) * rIn,
-            stair.x + Math.cos(ang) * r,
-            stair.y + Math.sin(ang) * r,
+            tx(stair.x + Math.cos(ang) * rIn),
+            ty(stair.y + Math.sin(ang) * rIn),
+            tx(stair.x + Math.cos(ang) * r),
+            ty(stair.y + Math.sin(ang) * r),
           ),
         );
       }
-      entities.push(dxfText('A-ANNO', stair.x - 0.7, stair.y + r + 0.65, 0.42, isCurved ? 'CURVED' : 'SPIRAL'));
+      entities.push(dxfText('A-ANNO', tx(stair.x - 0.7), ty(stair.y + r + 0.65), 0.42, isCurved ? 'CURVED' : 'SPIRAL'));
       continue;
     }
     const box: [number, number][] = [
@@ -579,20 +607,20 @@ export function buildGroupedFloorPlanDxf(
       [-hw, hd],
     ];
     entities.push(
-      ...dxfPolygon('A-STAIR', box.map(([lx, ly]) => rot2D(stair.x, stair.y, lx, ly, stair.rotDeg))),
+      ...dxfPolygon('A-STAIR', box.map(([lx, ly]) => rot2D(tx(stair.x), ty(stair.y), lx, ly, stair.rotDeg))),
     );
     const dividerStart = stair.kind === 'scissor' ? -hd : -hd + 1.1;
     const dividerEnd = stair.kind === 'scissor' ? hd : hd - 1.1;
-    const [m1x, m1y] = rot2D(stair.x, stair.y, 0, dividerStart, stair.rotDeg);
-    const [m2x, m2y] = rot2D(stair.x, stair.y, 0, dividerEnd, stair.rotDeg);
+    const [m1x, m1y] = rot2D(tx(stair.x), ty(stair.y), 0, dividerStart, stair.rotDeg);
+    const [m2x, m2y] = rot2D(tx(stair.x), ty(stair.y), 0, dividerEnd, stair.rotDeg);
     entities.push(dxfLine('A-STAIR', m1x, m1y, m2x, m2y));
     const stepCount = stair.kind === 'scissor' ? 10 : 8;
     const treadStart = stair.kind === 'scissor' ? -hd + 0.4 : -hd + 1.2;
     const treadSpan = stair.kind === 'scissor' ? stair.depth - 0.8 : stair.depth - 2.4;
     for (let i = 0; i < stepCount; i++) {
       const ly = treadStart + (treadSpan / stepCount) * i;
-      const [p1x, p1y] = rot2D(stair.x, stair.y, -hw, ly, stair.rotDeg);
-      const [p2x, p2y] = rot2D(stair.x, stair.y, hw, ly, stair.rotDeg);
+      const [p1x, p1y] = rot2D(tx(stair.x), ty(stair.y), -hw, ly, stair.rotDeg);
+      const [p2x, p2y] = rot2D(tx(stair.x), ty(stair.y), hw, ly, stair.rotDeg);
       entities.push(dxfLine('A-STAIR', p1x, p1y, p2x, p2y));
     }
   }
@@ -606,8 +634,8 @@ export function buildGroupedFloorPlanDxf(
     const nx = -(bm.y2 - bm.y1) / len;
     const ny = (bm.x2 - bm.x1) / len;
     entities.push(
-      dxfLine('A-BEAM', bm.x1 + nx * halfW, bm.y1 + ny * halfW, bm.x2 + nx * halfW, bm.y2 + ny * halfW),
-      dxfLine('A-BEAM', bm.x1 - nx * halfW, bm.y1 - ny * halfW, bm.x2 - nx * halfW, bm.y2 - ny * halfW),
+      dxfLine('A-BEAM', tx(bm.x1 + nx * halfW), ty(bm.y1 + ny * halfW), tx(bm.x2 + nx * halfW), ty(bm.y2 + ny * halfW)),
+      dxfLine('A-BEAM', tx(bm.x1 - nx * halfW), ty(bm.y1 - ny * halfW), tx(bm.x2 - nx * halfW), ty(bm.y2 - ny * halfW)),
     );
   }
 
@@ -616,9 +644,9 @@ export function buildGroupedFloorPlanDxf(
     if (!evaluateSlabVoidVisible(sv, currentFloor)) continue;
     const corners = getSlabVoidCornersWorld(sv);
     if (corners.length === 4) {
-      entities.push(...dxfPolygon('A-VOID', corners.map((p) => [p.x, p.y] as [number, number])));
-      entities.push(dxfLine('A-VOID', corners[0]!.x, corners[0]!.y, corners[2]!.x, corners[2]!.y));
-      entities.push(dxfLine('A-VOID', corners[1]!.x, corners[1]!.y, corners[3]!.x, corners[3]!.y));
+      entities.push(...dxfPolygon('A-VOID', corners.map((p) => [tx(p.x), ty(p.y)] as [number, number])));
+      entities.push(dxfLine('A-VOID', tx(corners[0]!.x), ty(corners[0]!.y), tx(corners[2]!.x), ty(corners[2]!.y)));
+      entities.push(dxfLine('A-VOID', tx(corners[1]!.x), ty(corners[1]!.y), tx(corners[3]!.x), ty(corners[3]!.y)));
     }
   }
 
@@ -627,21 +655,35 @@ export function buildGroupedFloorPlanDxf(
     if (!evaluateRoomVisible(rm, currentFloor)) continue;
     const hw = Math.max(0.5, rm.width) / 2;
     const hd = Math.max(0.5, rm.depth) / 2;
-    entities.push(...dxfRect('A-ROOM', rm.x - hw, rm.y - hd, hw * 2, hd * 2));
-    entities.push(dxfText('A-ROOM', rm.x - 1.2, rm.y - 0.2, 0.55, rm.name || '房间'));
-    entities.push(dxfText('A-ROOM', rm.x - 1.2, rm.y + 0.65, 0.42, `${roomAreaSqm(rm)}m2`));
+    entities.push(...dxfRect('A-ROOM', tx(rm.x - hw), ty(rm.y - hd), hw * 2, hd * 2));
+    entities.push(dxfText('A-ROOM', tx(rm.x - 1.2), ty(rm.y - 0.2), 0.55, rm.name || '房间'));
+    entities.push(dxfText('A-ROOM', tx(rm.x - 1.2), ty(rm.y + 0.65), 0.42, `${roomAreaSqm(rm)}m2`));
   }
 
   // 7) A-ANNO：图签标注
   entities.push(
     dxfText(
       'A-ANNO',
-      bounds.minX,
-      bounds.maxY + margin * 0.85,
+      tx(bounds.minX),
+      ty(bounds.maxY + margin * 0.85),
       0.75,
       `${currentLevel.label} FLOOR PLAN · GB/T 50104 CUT +${cutZ.toFixed(2)}m`,
     ),
   );
+
+  return entities;
+}
+
+function wrapFloorPlanDxf(entities: string[]): string {
+  const layerTableEntries = DXF_LAYER_SPECS.map((spec) =>
+    [
+      '0', 'LAYER',
+      '2', spec.name,
+      '70', '0',
+      '62', String(spec.color),
+      '6', 'CONTINUOUS',
+    ].join('\n'),
+  ).join('\n');
 
   return [
     '0', 'SECTION',
@@ -664,6 +706,74 @@ export function buildGroupedFloorPlanDxf(
     '0', 'EOF',
     '',
   ].join('\n');
+}
+
+/** 生成分图层可直接在 AutoCAD / 天正 / Rhino 中编辑的建筑平面图 DXF（单位：米）。 */
+export function buildGroupedFloorPlanDxf(
+  massing: Massing | null,
+  model: FloorPlanModel,
+  levels: FloorLevelInfo[],
+  currentFloor: number,
+): string {
+  const bounds = computePlanBounds(massing, model);
+  const margin = Math.max(4, Math.min(8, Math.max(bounds.width, bounds.height) * 0.14));
+  return wrapFloorPlanDxf(
+    buildSingleFloorPlanDxfEntities(massing, model, levels, currentFloor, bounds, margin, 0, 0),
+  );
+}
+
+/** 将整栋所有楼层按横向图框排布导出为单份合图 AutoCAD .DXF（GB/T 50104 图框 + 指北针 + 图签）。 */
+export function buildMultiFloorSheetDxf(
+  massing: Massing | null,
+  model: FloorPlanModel,
+  levels: FloorLevelInfo[],
+  projectName?: string,
+): string {
+  const bounds = computePlanBounds(massing, model);
+  const margin = Math.max(4, Math.min(8, Math.max(bounds.width, bounds.height) * 0.14));
+  const frameLeft = bounds.minX - margin - 4;
+  const frameBottom = bounds.minY - margin - 5;
+  const sheetW = bounds.width + margin * 2 + 8;
+  const sheetH = bounds.height + margin * 2 + 8;
+  const pitchX = sheetW + 8;
+  const labelPrefix = projectName?.trim() ? `${projectName.trim()} · ` : '';
+  const allEntities: string[] = [];
+
+  for (let i = 0; i < levels.length; i += 1) {
+    const lv = levels[i]!;
+    const ox = i * pitchX;
+    const cutZ = computeCutElevation(lv, model.cutOffsetM);
+    const fx = frameLeft + ox;
+    const fy = frameBottom;
+
+    // 外图框 + 底部标题栏
+    allEntities.push(...dxfRect('A-ANNO', fx, fy, sheetW, sheetH));
+    allEntities.push(dxfLine('A-ANNO', fx, fy + 2.6, fx + sheetW, fy + 2.6));
+    allEntities.push(
+      dxfText(
+        'A-ANNO',
+        fx + 1.2,
+        fy + 0.9,
+        0.7,
+        `${labelPrefix}${lv.label} FLOOR PLAN · ELEV ${lv.elev === 0 ? '±0.000' : `+${lv.elev.toFixed(3)}`} · CUT +${cutZ.toFixed(2)}m · SCALE 1:100`,
+      ),
+    );
+
+    // 右上角指北针
+    const nx = fx + sheetW - 2.6;
+    const ny = fy + sheetH - 2.8;
+    allEntities.push(dxfCircle('A-ANNO', nx, ny, 0.95));
+    allEntities.push(dxfLine('A-ANNO', nx, ny - 0.85, nx, ny + 0.95));
+    allEntities.push(dxfLine('A-ANNO', nx, ny + 0.95, nx - 0.35, ny + 0.3));
+    allEntities.push(dxfLine('A-ANNO', nx, ny + 0.95, nx + 0.35, ny + 0.3));
+    allEntities.push(dxfText('A-ANNO', nx - 0.25, ny + 1.25, 0.55, 'N'));
+
+    allEntities.push(
+      ...buildSingleFloorPlanDxfEntities(massing, model, levels, lv.floor, bounds, margin, ox, 0),
+    );
+  }
+
+  return wrapFloorPlanDxf(allEntities);
 }
 
 /** 将 2D 分层 SVG 规范化序列化（自动剥离编辑辅助叠加层，并可选复位满幅 viewBox）。 */

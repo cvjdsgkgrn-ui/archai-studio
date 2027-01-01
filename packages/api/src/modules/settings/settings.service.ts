@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import path from 'node:path';
 import type { AppPaths } from '../../config.js';
 import { HttpError, badRequest } from '../../common/http-error.js';
+import { workerRequest } from '../../common/worker-client.js';
 import { DEFAULT_BACKCHECK_THRESHOLDS, clampBackcheckThresholds } from '@archai/core';
 
 export const SETTINGS_DEFAULTS = {
@@ -586,5 +587,57 @@ export class SettingsService {
     }
 
     throw lastError ?? new HttpError(502, '扫描模型失败，请检查 Base URL 与 API Key');
+  }
+
+  /**
+   * 探测 Windows 建模 Worker 连通性与 SketchUp 运行状态。
+   * 复用窄客户端 workerRequest（仅私网 IPv4 白名单 + 强制 Bearer + 禁重定向），绝不回显令牌。
+   */
+  async testWorker(body: Record<string, unknown> = {}): Promise<{
+    ok: boolean;
+    url: string;
+    latencyMs: number;
+    status?: number;
+    worker?: Record<string, unknown>;
+    error?: string;
+  }> {
+    const curW = (this.all().worker ?? SETTINGS_DEFAULTS.worker) as Json;
+    const rawUrl =
+      typeof body.url === 'string' && body.url.trim()
+        ? body.url.trim()
+        : String(curW.url || 'http://192.168.31.89:8765');
+    const presentedToken =
+      typeof body.token === 'string' && body.token.trim() && body.token.trim() !== '***'
+        ? body.token.trim()
+        : this.workerToken();
+    const rawTimeout = Number(body.timeoutMs);
+    const timeoutMs = Number.isFinite(rawTimeout)
+      ? Math.min(15_000, Math.max(2_000, Math.round(rawTimeout)))
+      : 5_000;
+
+    const started = Date.now();
+    const res = await workerRequest<Record<string, unknown>>(
+      { url: rawUrl, token: presentedToken, timeoutMs },
+      '/health',
+      { method: 'GET' },
+    );
+    const latencyMs = Date.now() - started;
+
+    if (res.ok) {
+      return {
+        ok: true,
+        url: rawUrl,
+        latencyMs,
+        status: res.status,
+        worker: res.data,
+      };
+    }
+    return {
+      ok: false,
+      url: rawUrl,
+      latencyMs,
+      ...(res.status !== undefined ? { status: res.status } : {}),
+      error: res.error,
+    };
   }
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DXF_LAYER_SPECS,
   buildGroupedFloorPlanDxf,
+  buildMultiFloorSheetDxf,
   serializeGroupedObj,
   serializeGroupedObjWithMtl,
   serializeLayeredSvg,
@@ -301,5 +302,21 @@ describe('floor-plan-export', () => {
     expect(out).toContain('viewBox="-10 -10 80 60"');
     expect(out).toContain('03_Walls_墙体');
     expect(out).not.toContain('temp-handle');
+  });
+
+  it('buildMultiFloorSheetDxf 横向排布全部楼层图框并保持合法 R12 结构与零 NaN', () => {
+    const levels = deriveFloorLevels(sampleMassing);
+    expect(levels.length).toBeGreaterThanOrEqual(2);
+    const dxf = buildMultiFloorSheetDxf(sampleMassing, sampleModel, levels, '街角小剧场');
+
+    expect(dxf).toContain('AC1009');
+    expect(dxf).toContain('街角小剧场 · 1F FLOOR PLAN');
+    expect(dxf).toContain('街角小剧场 · 2F FLOOR PLAN');
+    expect(dxf).toContain('SCALE 1:100');
+    expect(dxf).not.toContain('NaN');
+    expect(dxf).not.toContain('Infinity');
+    expect(dxf.trim().endsWith('EOF')).toBe(true);
+    // 确认多图框存在明显横向偏移，不会叠放在原点
+    expect(dxf.indexOf('2F FLOOR PLAN')).toBeGreaterThan(dxf.indexOf('1F FLOOR PLAN'));
   });
 });
