@@ -6,8 +6,9 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 
+import { closeAgentDrawer } from '../lib/agent-stage-prompts.js';
 import { api } from '../lib/api.js';
-import { setMemoDrawerOpenState, subscribeMemoToggle } from '../lib/memo-drawer.js';
+import { setMemoDrawerOpenState, subscribeMemoClose, subscribeMemoToggle } from '../lib/memo-drawer.js';
 import { Button } from './Button.js';
 import { ErrorNote } from './ErrorNote.js';
 
@@ -125,10 +126,22 @@ export function MemoDrawer({ projectId }: { projectId?: number | null }) {
 
   useEffect(() => {
     setMemoDrawerOpenState(open);
+    if (open) closeAgentDrawer();
     return () => setMemoDrawerOpenState(false);
   }, [open]);
 
-  useEffect(() => subscribeMemoToggle(() => setOpen((v) => !v)), []);
+  useEffect(
+    () =>
+      subscribeMemoToggle(() =>
+        setOpen((v) => {
+          const next = !v;
+          if (next) closeAgentDrawer();
+          return next;
+        }),
+      ),
+    [],
+  );
+  useEffect(() => subscribeMemoClose(() => setOpen(false)), []);
 
   const addMemo = useCallback(async () => {
     if (pid === null || savingRef.current) return;
@@ -206,6 +219,8 @@ export function MemoDrawer({ projectId }: { projectId?: number | null }) {
     if (pid === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (!open || event.defaultPrevented) return;
+        event.preventDefault();
         setOpen(false);
         return;
       }
@@ -218,17 +233,19 @@ export function MemoDrawer({ projectId }: { projectId?: number | null }) {
 
       if (event.shiftKey) {
         event.preventDefault();
+        closeAgentDrawer();
         setOpen(true);
         void ask();
         return;
       }
       if (inComposer) return;
       event.preventDefault();
+      closeAgentDrawer();
       setOpen(true);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pid, ask]);
+  }, [pid, open, ask]);
 
   const onComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {

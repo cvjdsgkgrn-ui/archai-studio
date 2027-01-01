@@ -5,6 +5,7 @@ import { Button } from '../../components/Button.js';
 import { Callout } from '../../components/Callout.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
 import { Input, Label } from '../../components/Field.js';
+import { useWorkspaceUi } from '../../components/Notifications.js';
 import { api } from '../../lib/api.js';
 import { useMeta, useSettings } from '../../lib/queries.js';
 import type { Health } from '../../lib/types.js';
@@ -59,6 +60,8 @@ export function SettingsSystemSection({
   const meta = useMeta();
   const settingsQuery = useSettings();
   const queryClient = useQueryClient();
+  const { setShortcutsOpen, notify } = useWorkspaceUi();
+  const [workerCmdCopied, setWorkerCmdCopied] = useState(false);
   const [bcAreaPct, setBcAreaPct] = useState('5');
   const [bcHeightPct, setBcHeightPct] = useState('5');
   const [bcCoveragePct, setBcCoveragePct] = useState('5');
@@ -71,20 +74,18 @@ export function SettingsSystemSection({
   const [workerHasToken, setWorkerHasToken] = useState(false);
   const [deepenCfgSaving, setDeepenCfgSaving] = useState(false);
   const [deepenCfgNote, setDeepenCfgNote] = useState<string | null>(null);
+  const [workerTesting, setWorkerTesting] = useState(false);
+  const [workerProbeResult, setWorkerProbeResult] = useState<{
+    ok: boolean;
+    url: string;
+    latencyMs: number;
+    status?: number;
+    worker?: { python?: unknown; sketchupRunning?: unknown };
+    error?: string;
+  } | null>(null);
 
   useEffect(() => {
-    const raw = settingsQuery.data as
-      | {
-          backcheck?: {
-            areaPct?: number;
-            heightPct?: number;
-            coveragePct?: number;
-            elevationMm?: number;
-            redrawPct?: number;
-          };
-          worker?: { enabled?: boolean; url?: string; timeoutMs?: number; hasToken?: boolean };
-        }
-      | undefined;
+    const raw = settingsQuery.data;
     if (!raw) return;
     if (raw.backcheck) {
       setBcAreaPct(String(raw.backcheck.areaPct ?? 5));
@@ -100,6 +101,45 @@ export function SettingsSystemSection({
       setWorkerHasToken(Boolean(raw.worker.hasToken));
     }
   }, [settingsQuery.data]);
+
+  const resetBackcheckDefaults = () => {
+    setBcAreaPct('5');
+    setBcHeightPct('5');
+    setBcCoveragePct('5');
+    setBcElevMm('50');
+    setBcRedrawPct('30');
+    setDeepenCfgNote('已填回默认容差，点击保存深化配置生效');
+  };
+
+  const testWorkerConnection = async () => {
+    setWorkerTesting(true);
+    setWorkerProbeResult(null);
+    try {
+      const payload: Record<string, unknown> = {
+        url: workerUrl.trim(),
+        timeoutMs: Math.min(15000, Math.max(2000, Number(workerTimeoutMs) || 5000)),
+      };
+      if (workerTokenInput.trim()) payload.token = workerTokenInput.trim();
+      const res = await api.post<{
+        ok: boolean;
+        url: string;
+        latencyMs: number;
+        status?: number;
+        worker?: { python?: unknown; sketchupRunning?: unknown };
+        error?: string;
+      }>('/settings/worker/test', payload);
+      setWorkerProbeResult(res);
+    } catch (err) {
+      setWorkerProbeResult({
+        ok: false,
+        url: workerUrl.trim(),
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setWorkerTesting(false);
+    }
+  };
 
   const saveDeepenConfig = async (clearToken = false) => {
     setDeepenCfgSaving(true);
@@ -124,6 +164,7 @@ export function SettingsSystemSection({
       });
       setWorkerTokenInput('');
       await queryClient.invalidateQueries({ queryKey: ['settings'] });
+      await queryClient.invalidateQueries({ queryKey: ['deepen-worker-status'] });
       setDeepenCfgNote(clearToken ? '已清除 Worker 令牌并保存' : '已保存回校容差与 Worker 设置');
     } catch (err) {
       setDeepenCfgNote(err instanceof Error ? `保存失败：${err.message}` : '保存失败');
@@ -223,6 +264,31 @@ export function SettingsSystemSection({
     window.setTimeout(() => setCopied(false), 1500);
   };
 
+  const rawSettings = settingsQuery.data;
+  const hasDeepenChanges = Boolean(
+    workerTokenInput.trim() ||
+      (rawSettings?.backcheck &&
+        (String(rawSettings.backcheck.areaPct ?? 5) !== bcAreaPct ||
+          String(rawSettings.backcheck.heightPct ?? 5) !== bcHeightPct ||
+          String(rawSettings.backcheck.coveragePct ?? 5) !== bcCoveragePct ||
+          String(rawSettings.backcheck.elevationMm ?? 50) !== bcElevMm ||
+          String(rawSettings.backcheck.redrawPct ?? 30) !== bcRedrawPct)) ||
+      (rawSettings?.worker &&
+        (Boolean(rawSettings.worker.enabled) !== workerEnabled ||
+          String(rawSettings.worker.url || 'http://192.168.31.89:8765') !== workerUrl ||
+          String(rawSettings.worker.timeoutMs ?? 60000) !== workerTimeoutMs)),
+  );
+
+  const workerStartCmd =
+    'python win_worker.py --host 0.0.0.0 --port 8765 --token-file C:\\ArchAI-Worker\\token.txt';
+
+  const copyWorkerCmd = () => {
+    void navigator.clipboard.writeText(workerStartCmd).catch(() => {});
+    setWorkerCmdCopied(true);
+    notify({ tone: 'ok', title: '已复制 Windows Worker 启动命令' });
+    window.setTimeout(() => setWorkerCmdCopied(false), 1500);
+  };
+
   const hot = updateResult?.hotUpdate ?? null;
 
   return (
@@ -233,9 +299,14 @@ export function SettingsSystemSection({
         title="运行状态与诊断"
         note="排查问题时可一键复制环境摘要"
         actions={
-          <Button variant="secondary" size="sm" onClick={copyDiagnostics}>
-            {copied ? '已复制' : '复制诊断信息'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setShortcutsOpen(true)}>
+              快捷键指南 (?)
+            </Button>
+            <Button variant="secondary" size="sm" onClick={copyDiagnostics}>
+              {copied ? '已复制' : '复制诊断信息'}
+            </Button>
+          </div>
         }
         bodyClassName="grid gap-2 p-4 text-xs text-muted sm:grid-cols-2"
       >
@@ -364,6 +435,14 @@ export function SettingsSystemSection({
         eyebrow="深化回校"
         title="深化回校容差与 Windows Worker"
         note="五项容差自动夹紧；Worker 令牌仅存入本机 secrets.json (0600)，不回显"
+        actions={
+          hasDeepenChanges ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning-soft px-2 py-0.5 text-[10.5px] font-medium text-warning">
+              <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+              未保存
+            </span>
+          ) : undefined
+        }
         bodyClassName="grid gap-3 p-4"
       >
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
@@ -455,7 +534,23 @@ export function SettingsSystemSection({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-muted">{deepenCfgNote ?? ''}</span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={deepenCfgSaving}
+              onClick={resetBackcheckDefaults}
+            >
+              恢复默认容差
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={workerTesting}
+              onClick={() => void testWorkerConnection()}
+            >
+              {workerTesting ? '探测中…' : '测试连通'}
+            </Button>
             {workerHasToken ? (
               <Button
                 size="sm"
@@ -476,6 +571,52 @@ export function SettingsSystemSection({
             </Button>
           </div>
         </div>
+
+        {workerProbeResult ? (
+          <div
+            role="status"
+            className={`rounded-lg border px-3 py-2 text-[11px] ${
+              workerProbeResult.ok
+                ? 'border-success/35 bg-success-soft text-success'
+                : 'border-warning/35 bg-warning-soft text-warning'
+            }`}
+          >
+            {workerProbeResult.ok ? (
+              <span>
+                已连通（{workerProbeResult.latencyMs} ms · Python{' '}
+                {String(workerProbeResult.worker?.python ?? '—')} · SketchUp{' '}
+                {workerProbeResult.worker?.sketchupRunning ? '已运行' : '未启动'}）
+              </span>
+            ) : (
+              <span>
+                {workerProbeResult.error || '探测失败'}
+                <span className="ml-1.5 text-muted">
+                  若为局域网连接超时，请确认 Windows 已启动 win_worker.py 并放行入站 :8765。
+                </span>
+              </span>
+            )}
+          </div>
+        ) : null}
+
+        <details className="rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-[11px] text-muted">
+          <summary className="cursor-pointer font-medium text-ink">
+            Windows Worker 启动与防火墙配置指引
+          </summary>
+          <div className="mt-2 grid gap-2">
+            <p className="leading-relaxed">
+              在 Windows 工作站进入 Worker 目录后运行以下命令（请确保已放行专用局域网入站 TCP 8765 端口，不要暴露到公网）：
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5">
+              <code className="break-all font-mono text-[10.5px] text-ink">{workerStartCmd}</code>
+              <Button type="button" size="sm" variant="secondary" onClick={copyWorkerCmd}>
+                {workerCmdCopied ? '已复制' : '复制启动命令'}
+              </Button>
+            </div>
+            <p className="text-[10.5px] text-faint">
+              令牌文件位于 Windows 侧 C:\ArchAI-Worker\token.txt；填入上方 Bearer 令牌后点击「测试连通」确认 SketchUp 状态。
+            </p>
+          </div>
+        </details>
       </Pane>
 
       <Callout tone="info" title="阶段与维度表">

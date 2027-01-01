@@ -10,6 +10,7 @@ type VoidListener = () => void;
 
 const openListeners = new Set<BoolListener>();
 const toggleListeners = new Set<VoidListener>();
+const closeListeners = new Set<VoidListener>();
 let memoOpen = false;
 
 export function isMemoDrawerOpen(): boolean {
@@ -37,5 +38,16 @@ export function subscribeMemoToggle(fn: VoidListener): () => void {
   toggleListeners.add(fn);
   return () => {
     toggleListeners.delete(fn);
+  };
+}
+
+export function closeMemoDrawer(): void {
+  for (const fn of closeListeners) fn();
+}
+
+export function subscribeMemoClose(fn: VoidListener): () => void {
+  closeListeners.add(fn);
+  return () => {
+    closeListeners.delete(fn);
   };
 }

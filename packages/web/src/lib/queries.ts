@@ -3,8 +3,15 @@
 // 约定：
 //   - 每个写操作都在成功后 invalidate 相关 query，界面自动刷新
 //   - key 用数组形式（['zonings', projectId]），失效时按前缀批量刷
-import { useMemo } from 'react';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useContext, useMemo } from 'react';
+import {
+  QueryClientContext,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { api, fetchSiteLayerAsset, type ImageGenStatus } from './api.js';
 import type {
   AgentSessionDetail,
@@ -73,10 +80,11 @@ export function useHealth() {
   });
 }
 
-export function useProjects(includeArchived = false) {
+export function useProjects(includeArchived = false, enabled = true) {
   return useQuery({
     queryKey: qk.projects(includeArchived),
     queryFn: () => api.get<Project[]>(`/projects${includeArchived ? '?archived=1' : ''}`),
+    enabled,
   });
 }
 
@@ -958,4 +966,122 @@ export function useDeleteAgentSession() {
       void qc.invalidateQueries({ queryKey: ['agentSessions'] });
     },
   });
+}
+
+/**
+ * 安全读取 QueryClient：在未包裹 QueryClientProvider 的独立单测中返回 undefined 而非抛错。
+ */
+export function useOptionalQueryClient(): QueryClient | undefined {
+  return useContext(QueryClientContext);
+}
+
+const PREFETCH_STALE_MS = 30_000;
+
+export function prefetchProjectEntry(qc: QueryClient | undefined, projectId: number): void {
+  if (!qc || !projectId) return;
+  void qc.prefetchQuery({
+    queryKey: qk.project(projectId),
+    queryFn: () => api.get<Project>(`/projects/${projectId}`),
+    staleTime: PREFETCH_STALE_MS,
+  });
+  void qc.prefetchQuery({
+    queryKey: qk.overview(projectId),
+    queryFn: () => api.get<ProjectOverview>(`/projects/${projectId}/overview`),
+    staleTime: PREFETCH_STALE_MS,
+  });
+  void qc.prefetchQuery({
+    queryKey: qk.site(projectId),
+    queryFn: () => api.get<Site>(`/projects/${projectId}/site`),
+    staleTime: PREFETCH_STALE_MS,
+  });
+}
+
+export function prefetchProjectStage(
+  qc: QueryClient | undefined,
+  projectId: number,
+  stage: string,
+): void {
+  if (!qc || !projectId) return;
+  switch (stage) {
+    case 'site':
+      void qc.prefetchQuery({
+        queryKey: qk.site(projectId),
+        queryFn: () => api.get<Site>(`/projects/${projectId}/site`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    case 'cases':
+      void qc.prefetchQuery({
+        queryKey: qk.cases(projectId),
+        queryFn: () => api.get<Case[]>(`/projects/${projectId}/cases`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    case 'debate':
+      void qc.prefetchQuery({
+        queryKey: qk.debates(projectId),
+        queryFn: () => api.get<Debate[]>(`/projects/${projectId}/debates`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    case 'zoning':
+      void qc.prefetchQuery({
+        queryKey: qk.zonings(projectId),
+        queryFn: () => api.get<Zoning[]>(`/projects/${projectId}/zonings`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    case 'massing':
+      void qc.prefetchQuery({
+        queryKey: qk.massings(projectId),
+        queryFn: () => api.get<Massing[]>(`/projects/${projectId}/massings`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    case 'style':
+      void qc.prefetchQuery({
+        queryKey: qk.styles(projectId),
+        queryFn: () => api.get<StyleRecord[]>(`/projects/${projectId}/styles`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    case 'chain':
+      void qc.prefetchQuery({
+        queryKey: qk.chain(projectId),
+        queryFn: () => api.get<ChainEntry[]>(`/projects/${projectId}/chain`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    case 'assets':
+      void qc.prefetchQuery({
+        queryKey: qk.assets(projectId),
+        queryFn: () => api.get<Asset[]>(`/projects/${projectId}/assets`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      void qc.prefetchQuery({
+        queryKey: qk.attachments(projectId),
+        queryFn: () => api.get<Attachment[]>(`/projects/${projectId}/attachments`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    case 'deepen':
+      void qc.prefetchQuery({
+        queryKey: qk.project(projectId),
+        queryFn: () => api.get<Project>(`/projects/${projectId}`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      void qc.prefetchQuery({
+        queryKey: qk.massings(projectId),
+        queryFn: () => api.get<Massing[]>(`/projects/${projectId}/massings`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      void qc.prefetchQuery({
+        queryKey: qk.overview(projectId),
+        queryFn: () => api.get<ProjectOverview>(`/projects/${projectId}/overview`),
+        staleTime: PREFETCH_STALE_MS,
+      });
+      break;
+    default:
+      break;
+  }
 }

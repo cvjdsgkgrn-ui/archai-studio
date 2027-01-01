@@ -30,6 +30,7 @@ interface ProjectCardProps {
   onDuplicate: () => void;
   onToggleArchive: () => void;
   onDelete: () => void;
+  onPrefetch?: () => void;
 }
 
 export function ProjectCard({
@@ -46,6 +47,7 @@ export function ProjectCard({
   onDuplicate,
   onToggleArchive,
   onDelete,
+  onPrefetch,
 }: ProjectCardProps) {
   return (
     <article
@@ -105,6 +107,8 @@ export function ProjectCard({
           <button
             type="button"
             onClick={() => navigate({ name: 'project', projectId: p.id, stage: lastStage(p.id) })}
+            onMouseEnter={onPrefetch}
+            onFocus={onPrefetch}
             className="mt-2.5 flex flex-1 flex-col text-left focus-visible:outline-none"
           >
             <h2 className="m-0 line-clamp-1 text-[15px] font-semibold tracking-tight text-ink transition-colors group-hover:text-accent">

@@ -12,7 +12,7 @@ import {
   toggleMemoDrawer,
 } from '../../lib/memo-drawer.js';
 import { hasInsetTitleBar } from '../../lib/platform.js';
-import { useProjects } from '../../lib/queries.js';
+import { useOptionalQueryClient, useProjects } from '../../lib/queries.js';
 import { navigate } from '../../lib/router.js';
 import { SPINE_STAGE_KEYS } from '../../lib/stage-groups.js';
 import { applyTheme } from '../../lib/theme.js';
@@ -226,6 +226,7 @@ export function WorkspaceTopPills({
   drawerOpen,
   onToggleDrawer,
 }: WorkspaceTopPillsProps) {
+  const qc = useOptionalQueryClient();
   const projects = useProjects();
   const { setPaletteOpen } = useWorkspaceUi();
 
@@ -274,7 +275,10 @@ export function WorkspaceTopPills({
     const next = isDark ? 'light' : 'dark';
     applyTheme(next);
     setIsDark(next === 'dark');
-    void api.put('/settings', { ui: { theme: next } }).catch(() => {});
+    void api
+      .put('/settings', { ui: { theme: next } })
+      .then(() => qc?.invalidateQueries({ queryKey: ['settings'] }))
+      .catch(() => {});
   };
 
   const metrics = useMemo(() => computeWorkspaceMetrics(site, latestMassing), [site, latestMassing]);
@@ -485,7 +489,7 @@ export function WorkspaceTopPills({
           type="button"
           aria-label="切换方案资料抽屉"
           aria-pressed={drawerOpen}
-          title={drawerOpen ? '收起方案资料抽屉' : '展开方案资料抽屉'}
+          title={drawerOpen ? '收起方案资料抽屉 (⌘\\)' : '展开方案资料抽屉 (⌘\\)'}
           onClick={onToggleDrawer}
           className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11.5px] transition-colors ${
             drawerActive

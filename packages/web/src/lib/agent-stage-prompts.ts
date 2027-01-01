@@ -241,6 +241,7 @@ type AgentOpenListener = (request: AgentDrawerPromptRequest) => void;
 type AgentOpenStateListener = (open: boolean) => void;
 
 const toggleListeners = new Set<AgentToggleListener>();
+const closeListeners = new Set<AgentToggleListener>();
 const openListeners = new Set<AgentOpenListener>();
 const openStateListeners = new Set<AgentOpenStateListener>();
 let agentDrawerOpen = false;
@@ -285,6 +286,19 @@ export function toggleAgentDrawer(): void {
   for (const listener of toggleListeners) {
     listener();
   }
+}
+
+export function closeAgentDrawer(): void {
+  for (const listener of closeListeners) {
+    listener();
+  }
+}
+
+export function subscribeAgentClose(listener: AgentToggleListener): () => void {
+  closeListeners.add(listener);
+  return () => {
+    closeListeners.delete(listener);
+  };
 }
 
 /** 原地展开右侧浮动 Agent 弹窗并预填（或立即执行）一段带上下文的指令。 */

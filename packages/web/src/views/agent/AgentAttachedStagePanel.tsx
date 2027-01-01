@@ -1,4 +1,6 @@
+import { Suspense } from 'react';
 import { STAGES } from '@archai/core';
+import { ViewFallback } from '../../components/ViewFallback.js';
 import { getStageActions } from '../../lib/agent-stage-prompts.js';
 import { projectPath } from '../../lib/router.js';
 import { STAGE_VIEWS } from '../stages/registry.js';
@@ -84,7 +86,11 @@ export function AgentAttachedStagePanel({
       ) : null}
 
       <div className="min-h-0 flex-1 overflow-auto p-3.5">
-        {AttachedStageBody ? <AttachedStageBody projectId={projectId} /> : null}
+        {AttachedStageBody ? (
+          <Suspense fallback={<ViewFallback label="正在加载附属阶段…" compact />}>
+            <AttachedStageBody projectId={projectId} />
+          </Suspense>
+        ) : null}
       </div>
     </aside>
   );

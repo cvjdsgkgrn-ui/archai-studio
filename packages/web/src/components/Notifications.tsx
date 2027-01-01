@@ -125,12 +125,16 @@ export function WorkspaceUiProvider({ children }: { children: ReactNode }) {
   }, []);
   const closeAuth = useCallback(() => setAuthOpen(false), []);
 
-  // 全局快捷键：⌘/Ctrl+K 命令面板、? 快捷键说明
+  // 全局快捷键：⌘/Ctrl+K 命令面板、? 快捷键说明（彼此互斥）
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setPaletteOpen((v) => !v);
+        setPaletteOpen((v) => {
+          const next = !v;
+          if (next) setShortcutsOpen(false);
+          return next;
+        });
         return;
       }
       if (event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -140,7 +144,11 @@ export function WorkspaceUiProvider({ children }: { children: ReactNode }) {
           return;
         }
         event.preventDefault();
-        setShortcutsOpen((v) => !v);
+        setShortcutsOpen((v) => {
+          const next = !v;
+          if (next) setPaletteOpen(false);
+          return next;
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown);

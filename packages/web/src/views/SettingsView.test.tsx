@@ -9,18 +9,29 @@ const mocks = vi.hoisted(() => ({
   put: vi.fn(),
   post: vi.fn(),
   applyTheme: vi.fn(),
+  applyUiPreferences: vi.fn(),
 }));
 
-vi.mock('../lib/api.js', () => ({
-  api: {
-    get: mocks.get,
-    put: mocks.put,
-    post: mocks.post,
-  },
-}));
+const MOCK_QUERY_SETTINGS = {
+  backcheck: { areaPct: 5, heightPct: 5, coveragePct: 5, elevationMm: 50, redrawPct: 30 },
+  worker: { enabled: false, url: 'http://192.168.31.89:8765', timeoutMs: 60000, hasToken: false },
+};
+
+vi.mock('../lib/api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/api.js')>();
+  return {
+    ...actual,
+    api: {
+      get: mocks.get,
+      put: mocks.put,
+      post: mocks.post,
+    },
+  };
+});
 
 vi.mock('../lib/theme.js', () => ({
   applyTheme: mocks.applyTheme,
+  applyUiPreferences: mocks.applyUiPreferences,
 }));
 
 vi.mock('../lib/queries.js', () => ({
@@ -34,8 +45,16 @@ vi.mock('../lib/queries.js', () => ({
     isPending: false,
     error: null,
   }),
+  useProjects: () => ({
+    data: [
+      { id: 1, name: '美术馆', archived: null },
+      { id: 2, name: '旧方案', archived: '2026-12-01' },
+    ],
+    isPending: false,
+    error: null,
+  }),
   useSettings: () => ({
-    data: undefined,
+    data: MOCK_QUERY_SETTINGS,
     isPending: false,
     error: null,
   }),
@@ -59,7 +78,7 @@ function renderSettings(section?: 'ai' | 'appearance' | 'data' | 'system') {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   mocks.get.mockResolvedValue(SAMPLE_SETTINGS);
   mocks.put.mockResolvedValue(SAMPLE_SETTINGS);
 });
@@ -84,6 +103,38 @@ describe('SettingsView', () => {
     expect(screen.getByText('应用内更新')).toBeInTheDocument();
   });
 
+  it('系统设置支持恢复默认容差与测试 Windows Worker 连通性', async () => {
+    mocks.post.mockResolvedValueOnce({
+      ok: true,
+      url: 'http://192.168.31.89:8765',
+      latencyMs: 18,
+      status: 200,
+      worker: { python: '3.12.10', sketchupRunning: true },
+    });
+    renderSettings('system');
+
+    const areaInput = (await screen.findByLabelText('回校面积容差')) as HTMLInputElement;
+    fireEvent.change(areaInput, { target: { value: '12' } });
+    expect(areaInput.value).toBe('12');
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认容差' }));
+    expect(areaInput.value).toBe('5');
+    expect(screen.getByText('已填回默认容差，点击保存深化配置生效')).toBeInTheDocument();
+
+    // 折叠的 Windows Worker 启动指引默认可展开
+    expect(screen.getByText('Windows Worker 启动与防火墙配置指引')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '快捷键指南 (?)' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '测试连通' }));
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledWith(
+        '/settings/worker/test',
+        expect.objectContaining({ url: 'http://192.168.31.89:8765' }),
+      );
+      expect(screen.getByRole('status')).toHaveTextContent('已连通（18 ms · Python 3.12.10 · SketchUp 已运行）');
+    });
+  });
+
   it('保存设置时立即应用界面主题', async () => {
     renderSettings();
     const saveBtn = await screen.findByRole('button', { name: '保存设置' });
@@ -91,7 +142,7 @@ describe('SettingsView', () => {
 
     await waitFor(() => {
       expect(mocks.put).toHaveBeenCalledWith('/settings', expect.objectContaining({ ui: SAMPLE_SETTINGS.ui }));
-      expect(mocks.applyTheme).toHaveBeenCalledWith('dark');
+      expect(mocks.applyUiPreferences).toHaveBeenCalledWith(SAMPLE_SETTINGS.ui);
     });
   });
 
@@ -200,10 +251,72 @@ describe('SettingsView', () => {
     expect(screen.getByLabelText('模型')).toHaveValue('deepseek-chat');
   });
 
-  it('外观设置点击深色/浅色卡片时立即预览主题', async () => {
+  it('外观设置支持实时预览主题/密度/网格，并可重置本地工作区布局偏好', async () => {
+    window.localStorage.setItem('archai:pip:plan', '1');
+    window.localStorage.setItem('archai:pane:massing', '{"width":320}');
     renderSettings('appearance');
     const lightRadio = await screen.findByRole('radio', { name: /浅色/ });
     fireEvent.click(lightRadio);
-    expect(mocks.applyTheme).toHaveBeenCalledWith('light');
+    expect(mocks.applyUiPreferences).toHaveBeenCalledWith(
+      expect.objectContaining({ theme: 'light' }),
+    );
+
+    fireEvent.change(screen.getByLabelText('界面密度'), { target: { value: 'compact' } });
+    expect(mocks.applyUiPreferences).toHaveBeenCalledWith(
+      expect.objectContaining({ density: 'compact' }),
+    );
+
+    fireEvent.click(screen.getByLabelText('显示网格'));
+    expect(mocks.applyUiPreferences).toHaveBeenCalledWith(
+      expect.objectContaining({ showGrid: false }),
+    );
+
+    // 放弃修改会恢复为原始已保存设置并重设实时预览
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    expect(mocks.applyUiPreferences).toHaveBeenCalledWith(SAMPLE_SETTINGS.ui);
+
+    // 重置面板布局会清掉 archai:pip:* 与 archai:pane:* 偏好
+    expect(screen.getByText(/当前已保存/)).toHaveTextContent('2');
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认面板布局' }));
+    expect(window.localStorage.getItem('archai:pip:plan')).toBeNull();
+    expect(window.localStorage.getItem('archai:pane:massing')).toBeNull();
+    expect(screen.getByText(/当前已保存/)).toHaveTextContent('0');
+  });
+
+  it('AI 预设可一键填入 DeepSeek，支持清除已保存密钥及 ⌘S 保存', async () => {
+    mocks.get.mockResolvedValueOnce({
+      ...SAMPLE_SETTINGS,
+      ai: { ...SAMPLE_SETTINGS.ai, provider: 'openai', hasKey: true },
+    });
+    renderSettings('ai');
+
+    const deepseekBtn = await screen.findByRole('button', { name: 'DeepSeek' });
+    fireEvent.click(deepseekBtn);
+    expect(screen.getByLabelText('Base URL')).toHaveValue('https://api.deepseek.com/v1');
+    expect(screen.getByLabelText('模型')).toHaveValue('deepseek-chat');
+
+    fireEvent.click(screen.getByRole('button', { name: '清除密钥' }));
+    expect(screen.getByText(/保存后将从本地 secrets.json 移除/)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 's', metaKey: true });
+    await waitFor(() => {
+      expect(mocks.put).toHaveBeenCalledWith(
+        '/settings',
+        expect.objectContaining({
+          ai: expect.objectContaining({
+            baseUrl: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            apiKey: '',
+          }),
+        }),
+      );
+    });
+  });
+
+  it('数据与备份页显示项目总数、复制路径按钮与备份范围说明', async () => {
+    renderSettings('data');
+    expect(await screen.findByText('共 2 个项目（含 1 个已归档）')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '复制路径' })).toBeInTheDocument();
+    expect(screen.getByText(/secrets\.json/)).toBeInTheDocument();
   });
 });

@@ -43,3 +43,14 @@ export function applyTheme(theme: Theme): void {
   systemThemeListener = (event) => setDocumentTheme(event.matches);
   media.addEventListener('change', systemThemeListener);
 }
+
+export function applyUiPreferences(ui?: {
+  theme?: string;
+  density?: string;
+  showGrid?: boolean;
+}): void {
+  applyTheme((ui?.theme as Theme) || 'light');
+  document.documentElement.dataset.density =
+    ui?.density === 'compact' ? 'compact' : 'comfortable';
+  document.documentElement.dataset.grid = ui?.showGrid === false ? 'off' : 'on';
+}

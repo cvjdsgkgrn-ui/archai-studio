@@ -372,7 +372,21 @@ export interface PublicSettings {
   account: { baseUrl: string; plan: string; activatedAt: string; hasToken: boolean; mode?: string; email?: string; displayName?: string };
   ui: { theme: string; density: string; showGrid: boolean };
   style: { enabledDims: string[] };
+  map?: { customTileUrl: string };
   imageGen?: ImageGenSettings;
+  backcheck?: {
+    areaPct: number;
+    heightPct: number;
+    coveragePct: number;
+    elevationMm: number;
+    redrawPct: number;
+  };
+  worker?: {
+    enabled: boolean;
+    url: string;
+    timeoutMs: number;
+    hasToken: boolean;
+  };
 }
 
 interface AgentTool {

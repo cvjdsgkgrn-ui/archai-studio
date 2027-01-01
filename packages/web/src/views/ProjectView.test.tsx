@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   useZonings: vi.fn(),
   useMassings: vi.fn(),
   useStyles: vi.fn(),
+  prefetchProjectStage: vi.fn(),
 }));
 
 vi.mock('../lib/queries.js', () => ({
@@ -23,6 +24,8 @@ vi.mock('../lib/queries.js', () => ({
   useZonings: mocks.useZonings,
   useMassings: mocks.useMassings,
   useStyles: mocks.useStyles,
+  useOptionalQueryClient: () => undefined,
+  prefetchProjectStage: mocks.prefetchProjectStage,
 }));
 
 // Stage 组件各自带真实查询与画布，全部换成占位；本测试专注 ProjectView 工作台壳层装配。
@@ -188,10 +191,10 @@ beforeEach(() => {
 });
 
 describe('ProjectView Fused Master 工作台装配', () => {
-  it('空间阶段 site 渲染顶栏胶囊、模式坞与共享左侧联动栏，收起后卸掉左栏并以折叠胶囊挂载立面小窗', () => {
+  it('空间阶段 site 渲染顶栏胶囊、模式坞与共享左侧联动栏，收起后卸掉左栏并以折叠胶囊挂载立面小窗', async () => {
     render(<ProjectView projectId={1} stage="site" />);
 
-    expect(screen.getByText('stage-site')).toBeInTheDocument();
+    expect(await screen.findByText('stage-site')).toBeInTheDocument();
     expect(screen.getByText('苏州独墅湖美术馆')).toBeInTheDocument();
     expect(screen.getByLabelText('项目核心指标')).toHaveTextContent('2,400 ㎡');
 
@@ -226,10 +229,10 @@ describe('ProjectView Fused Master 工作台装配', () => {
     expect(main.className).toContain('lg:pl-[236px]');
   });
 
-  it('空间阶段 massing 在共享左侧联动栏堆叠资料抽屉与双联动小窗，收起后双悬浮胶囊默认折叠且不内嵌 Agent 推演条', () => {
+  it('空间阶段 massing 在共享左侧联动栏堆叠资料抽屉与双联动小窗，收起后双悬浮胶囊默认折叠且不内嵌 Agent 推演条', async () => {
     render(<ProjectView projectId={1} stage="massing" />);
 
-    expect(screen.getByText('stage-massing')).toBeInTheDocument();
+    expect(await screen.findByText('stage-massing')).toBeInTheDocument();
     expect(screen.getByLabelText('项目核心指标')).toHaveTextContent('1,920 ㎡');
 
     const rail = screen.getByLabelText('空间辅助联动栏');
@@ -255,10 +258,10 @@ describe('ProjectView Fused Master 工作台装配', () => {
     expect(screen.getByRole('button', { name: '展开立面联动' })).toBeInTheDocument();
   });
 
-  it('空间阶段 deepen 渲染深化工作台并在共享左侧联动栏内将立面小窗切换为 3D 剖切实时联动', () => {
+  it('空间阶段 deepen 渲染深化工作台并在共享左侧联动栏内将立面小窗切换为 3D 剖切实时联动', async () => {
     render(<ProjectView projectId={1} stage="deepen" />);
 
-    expect(screen.getByText('stage-deepen')).toBeInTheDocument();
+    expect(await screen.findByText('stage-deepen')).toBeInTheDocument();
     expect(screen.queryByText('stage-brief')).not.toBeInTheDocument();
 
     const rail = screen.getByLabelText('空间辅助联动栏');
@@ -273,12 +276,12 @@ describe('ProjectView Fused Master 工作台装配', () => {
     );
   });
 
-  it('非空间阶段 brief 在宽幅资料抽屉内渲染，并提供返回底层空间画布按钮与底部空间模式坞', () => {
+  it('非空间阶段 brief 在宽幅资料抽屉内渲染，并提供返回底层空间画布按钮与底部空间模式坞', async () => {
     rememberSpatialStage(1, 'massing');
     render(<ProjectView projectId={1} stage="brief" />);
 
     const workbench = screen.getByLabelText('方案资料工作台');
-    expect(within(workbench).getByText('stage-brief')).toBeInTheDocument();
+    expect(await within(workbench).findByText('stage-brief')).toBeInTheDocument();
     expect(screen.queryByText('stage-deepen')).not.toBeInTheDocument();
 
     const backLink = within(workbench).getByRole('link', { name: /收起回全屏画布/ });
@@ -363,5 +366,25 @@ describe('ProjectView Fused Master 工作台装配', () => {
       expect(screen.queryByText('上游数据已更新，当前阶段产物待同步')).not.toBeInTheDocument();
       view.unmount();
     }
+  });
+
+  it('支持 Alt+1..5 快速切换五大空间模式，且在输入框内自动跳过', async () => {
+    window.location.hash = '#/p/1/site';
+    render(
+      <div>
+        <input aria-label="测试输入框" />
+        <ProjectView projectId={1} stage="site" />
+      </div>,
+    );
+    await screen.findByText('stage-site');
+
+    // 输入框聚焦时不触发快捷键
+    const input = screen.getByLabelText('测试输入框');
+    fireEvent.keyDown(input, { key: '3', code: 'Digit3', altKey: true });
+    expect(window.location.hash).toBe('#/p/1/site');
+
+    // 画布区域按 Alt+3 切换到 massing
+    fireEvent.keyDown(window, { key: '3', code: 'Digit3', altKey: true });
+    expect(window.location.hash).toBe('#/p/1/massing');
   });
 });

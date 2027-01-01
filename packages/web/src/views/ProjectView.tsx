@@ -1,17 +1,22 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { STAGES } from '@archai/core';
 import { Callout } from '../components/Callout.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { StaleSyncButton } from '../components/StaleSyncButton.js';
 import { UpstreamContextBar } from '../components/UpstreamContextBar.js';
+import { ViewFallback } from '../components/ViewFallback.js';
 import { LinkedElevationPip } from '../components/workspace/LinkedElevationPip.js';
 import { LinkedPlanPip } from '../components/workspace/LinkedPlanPip.js';
 import { MaterialDrawerOverlay } from '../components/workspace/MaterialDrawerOverlay.js';
 import { SpatialModeDock } from '../components/workspace/SpatialModeDock.js';
 import { WorkspaceTopPills } from '../components/workspace/WorkspaceTopPills.js';
+import { isAgentDrawerOpen } from '../lib/agent-stage-prompts.js';
 import type { FloorPlanModel } from '../lib/floor-plan-model.js';
+import { isMemoDrawerOpen } from '../lib/memo-drawer.js';
 import {
+  prefetchProjectStage,
   useMassings,
+  useOptionalQueryClient,
   useOverview,
   useProject,
   useSite,
@@ -30,12 +35,15 @@ import {
   subscribeMaterialDrawer,
   toggleMaterialDrawer,
 } from '../lib/workspace-drawer.js';
-import { STAGE_VIEWS } from './stages/registry.js';
+import { preloadStage, STAGE_VIEWS } from './stages/registry.js';
+
+const SPATIAL_HOTKEY_STAGES = ['site', 'zoning', 'massing', 'style', 'deepen'] as const;
 
 /** 自带专属上游串联同步提醒条的阶段；壳层不再重复渲染通用过期 Callout。 */
 const SELF_MANAGED_STALE_STAGES = new Set(['zoning', 'massing', 'deepen']);
 
 export function ProjectView({ projectId, stage }: { projectId: number; stage: string }) {
+  const qc = useOptionalQueryClient();
   const project = useProject(projectId);
   const overview = useOverview(projectId);
   const site = useSite(projectId);
@@ -48,6 +56,35 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
   useEffect(() => subscribeMaterialDrawer(setDrawerOpen), []);
 
   useLayoutShortcut('\\', toggleMaterialDrawer, true);
+
+  // Alt/Option + 1~5 快速切换五大空间模式；输入框内或侧边弹窗展开时跳过
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.defaultPrevented || isAgentDrawerOpen() || isMemoDrawerOpen()) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      const digit = /^Digit([1-5])$/.exec(event.code)?.[1] ?? (/^[1-5]$/.test(event.key) ? event.key : null);
+      if (!digit) return;
+      const nextStage = SPATIAL_HOTKEY_STAGES[Number(digit) - 1];
+      if (!nextStage) return;
+      event.preventDefault();
+      navigate({ name: 'project', projectId, stage: nextStage });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [projectId]);
+
+  const handlePrefetchStage = useCallback(
+    (stageKey: string) => {
+      preloadStage(stageKey);
+      prefetchProjectStage(qc, projectId, stageKey);
+    },
+    [qc, projectId],
+  );
 
   // 记住用户停在哪个阶段以及最近的空间画布阶段：切走再回来应该回到原处
   useEffect(() => {
@@ -105,7 +142,9 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
     ) : null;
 
   const stageElement = StageBody ? (
-    <StageBody projectId={projectId} />
+    <Suspense fallback={<ViewFallback label="正在加载阶段工作台…" />}>
+      <StageBody projectId={projectId} />
+    </Suspense>
   ) : (
     <ErrorNote error={new Error(`阶段「${stage}」还没有界面`)} />
   );
@@ -150,6 +189,7 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
               done={overview.data?.stages}
               stale={overview.data?.stale}
               counts={overview.data?.counts}
+              onPrefetchStage={handlePrefetchStage}
             >
               {staleBanner}
               {stageElement}
@@ -161,6 +201,7 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
             lastSpatialStage={activeSpatialStage}
             done={overview.data?.stages}
             stale={overview.data?.stale}
+            onPrefetchStage={handlePrefetchStage}
           />
         </>
       ) : (
@@ -180,6 +221,7 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
                 done={overview.data?.stages}
                 stale={overview.data?.stale}
                 counts={overview.data?.counts}
+                onPrefetchStage={handlePrefetchStage}
               />
               <LinkedPlanPip
                 key="rail"
@@ -254,6 +296,7 @@ export function ProjectView({ projectId, stage }: { projectId: number; stage: st
             lastSpatialStage={activeSpatialStage}
             done={overview.data?.stages}
             stale={overview.data?.stale}
+            onPrefetchStage={handlePrefetchStage}
           />
         </>
       )}

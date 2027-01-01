@@ -31,23 +31,45 @@ interface ScanModelsResult {
   latencyMs: number;
 }
 
+const AI_PROVIDER_PRESETS = [
+  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', local: false },
+  { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', local: false },
+  { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini', local: false },
+  { label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3', local: false },
+  { label: '本地 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b', local: true },
+] as const;
+
+const DEFAULT_GATEWAY_URL = 'http://127.0.0.1:8326/v1';
+
 export function SettingsAiSection({
   form,
   apiKey,
   accountToken,
   imageGenApiKey,
+  clearAiKey = false,
+  clearAccountToken = false,
+  clearImageGenKey = false,
   onApiKeyChange,
   onAccountTokenChange,
   onImageGenApiKeyChange,
+  onToggleClearAiKey,
+  onToggleClearAccountToken,
+  onToggleClearImageGenKey,
   onPatch,
 }: {
   form: PublicSettings;
   apiKey: string;
   accountToken: string;
   imageGenApiKey: string;
+  clearAiKey?: boolean;
+  clearAccountToken?: boolean;
+  clearImageGenKey?: boolean;
   onApiKeyChange: (value: string) => void;
   onAccountTokenChange: (value: string) => void;
   onImageGenApiKeyChange: (value: string) => void;
+  onToggleClearAiKey?: () => void;
+  onToggleClearAccountToken?: () => void;
+  onToggleClearImageGenKey?: () => void;
   onPatch: (sectionKey: keyof PublicSettings, value: Record<string, unknown>) => void;
 }) {
   const imageGen = { ...DEFAULT_IMAGE_GEN_SETTINGS, ...(form.imageGen ?? {}) };
@@ -62,6 +84,7 @@ export function SettingsAiSection({
   const [imgScanError, setImgScanError] = useState<unknown>(null);
   const [imgModels, setImgModels] = useState<ScannedModel[]>([]);
   const [imgScanMeta, setImgScanMeta] = useState<{ count: number; latencyMs: number; fixedUrl?: string } | null>(null);
+  const [imgModelFilter, setImgModelFilter] = useState('');
 
   const handleScanAiModels = async () => {
     setAiScanning(true);
@@ -121,6 +144,20 @@ export function SettingsAiSection({
   const filteredAiModels = aiModelFilter.trim()
     ? aiModels.filter((m) => m.id.toLowerCase().includes(aiModelFilter.trim().toLowerCase()))
     : aiModels;
+
+  const filteredImgModels = imgModelFilter.trim()
+    ? imgModels.filter((m) => m.id.toLowerCase().includes(imgModelFilter.trim().toLowerCase()))
+    : imgModels;
+
+  const applyPreset = (preset: (typeof AI_PROVIDER_PRESETS)[number]) => {
+    onPatch('ai', { baseUrl: preset.baseUrl, model: preset.model });
+    if (!preset.local && form.gateway.useGatewayKey) {
+      onPatch('gateway', { useGatewayKey: false });
+    }
+  };
+
+  const isCustomParams =
+    form.ai.temperature !== 0.7 || form.ai.timeoutMs !== 30000 || form.ai.maxTokens !== 1200;
 
   const handleImageProviderChange = (nextProvider: 'disabled' | 'openai' | 'gemini') => {
     const patch: Record<string, unknown> = { provider: nextProvider };
@@ -189,6 +226,26 @@ export function SettingsAiSection({
 
             <div>
               <Label hint="支持自动补全 /v1；末尾不带斜杠">Base URL</Label>
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] text-faint">常用预设：</span>
+                {AI_PROVIDER_PRESETS.map((preset) => {
+                  const active = form.ai.baseUrl.trim() === preset.baseUrl;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => applyPreset(preset)}
+                      className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                        active
+                          ? 'border-accent bg-accent-soft text-accent-strong'
+                          : 'border-line bg-surface-2 text-muted hover:border-line-strong hover:text-ink'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
               <Input
                 aria-label="Base URL"
                 value={form.ai.baseUrl}
@@ -198,14 +255,24 @@ export function SettingsAiSection({
             </div>
 
             <div>
-              <Label hint={form.ai.hasKey ? '已保存；留空表示不改' : '还未设置'}>API Key</Label>
+              <Label
+                hint={
+                  clearAiKey
+                    ? '保存后将清除已保存密钥'
+                    : form.ai.hasKey
+                      ? '已保存；留空表示不改'
+                      : '还未设置'
+                }
+              >
+                API Key
+              </Label>
               <div className="flex gap-2">
                 <Input
                   aria-label="API Key"
                   type="password"
                   value={apiKey}
                   onChange={(e) => onApiKeyChange(e.target.value)}
-                  placeholder={form.ai.hasKey ? '已保存（留空不改）' : 'sk-…'}
+                  placeholder={clearAiKey ? '保存后清除' : form.ai.hasKey ? '已保存（留空不改）' : 'sk-…'}
                 />
                 <Button
                   type="button"
@@ -216,7 +283,20 @@ export function SettingsAiSection({
                 >
                   {aiScanning ? '扫描中…' : '自动扫描模型'}
                 </Button>
+                {form.ai.hasKey && onToggleClearAiKey ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="shrink-0"
+                    onClick={onToggleClearAiKey}
+                  >
+                    {clearAiKey ? '撤销清除' : '清除密钥'}
+                  </Button>
+                ) : null}
               </div>
+              {clearAiKey ? (
+                <p className="mt-1 text-[10.5px] text-warning">保存后将从本地 secrets.json 移除该 API Key。</p>
+              ) : null}
             </div>
 
             {aiScanError ? <ErrorNote error={aiScanError} /> : null}
@@ -294,53 +374,88 @@ export function SettingsAiSection({
             </Callout>
             <div className="text-xs text-muted">网关：{form.account.baseUrl}</div>
             <div>
-              <Label hint={form.account.hasToken ? '已保存；留空表示不改' : '还未设置'}>激活码 / 令牌</Label>
-              <Input
-                type="password"
-                value={accountToken}
-                onChange={(e) => onAccountTokenChange(e.target.value)}
-                placeholder={form.account.hasToken ? '已保存（留空不改）' : ''}
-              />
+              <Label
+                hint={
+                  clearAccountToken
+                    ? '保存后将清除已保存令牌'
+                    : form.account.hasToken
+                      ? '已保存；留空表示不改'
+                      : '还未设置'
+                }
+              >
+                激活码 / 令牌
+              </Label>
+              <div className="flex gap-2">
+                <Input
+                  type="password"
+                  value={accountToken}
+                  onChange={(e) => onAccountTokenChange(e.target.value)}
+                  placeholder={clearAccountToken ? '保存后清除' : form.account.hasToken ? '已保存（留空不改）' : ''}
+                />
+                {form.account.hasToken && onToggleClearAccountToken ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="shrink-0"
+                    onClick={onToggleClearAccountToken}
+                  >
+                    {clearAccountToken ? '撤销清除' : '清除令牌'}
+                  </Button>
+                ) : null}
+              </div>
             </div>
           </>
         ) : null}
 
-        <div className="grid grid-cols-3 gap-2">
-          <div>
-            <Label>温度</Label>
-            <Input
-              aria-label="温度"
-              type="number"
-              step={0.1}
-              min={0}
-              max={2}
-              value={form.ai.temperature}
-              onChange={(e) => onPatch('ai', { temperature: Number(e.target.value) })}
-            />
+        <div className="grid gap-1.5">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div>
+              <Label hint="0 严谨 · 0.7 均衡 · 2 发散">温度</Label>
+              <Input
+                aria-label="温度"
+                type="number"
+                step={0.1}
+                min={0}
+                max={2}
+                value={form.ai.temperature}
+                onChange={(e) => onPatch('ai', { temperature: Number(e.target.value) })}
+              />
+            </div>
+            <div>
+              <Label hint="默认 30000 ms">超时（ms）</Label>
+              <Input
+                aria-label="超时（毫秒）"
+                type="number"
+                min={3000}
+                max={120000}
+                step={1000}
+                value={form.ai.timeoutMs}
+                onChange={(e) => onPatch('ai', { timeoutMs: Number(e.target.value) })}
+              />
+            </div>
+            <div>
+              <Label hint="建议 1200–4096">最大 tokens</Label>
+              <Input
+                aria-label="最大 tokens"
+                type="number"
+                min={128}
+                max={8000}
+                value={form.ai.maxTokens}
+                onChange={(e) => onPatch('ai', { maxTokens: Number(e.target.value) })}
+              />
+            </div>
           </div>
-          <div>
-            <Label>超时（ms）</Label>
-            <Input
-              aria-label="超时（毫秒）"
-              type="number"
-              min={3000}
-              max={120000}
-              step={1000}
-              value={form.ai.timeoutMs}
-              onChange={(e) => onPatch('ai', { timeoutMs: Number(e.target.value) })}
-            />
-          </div>
-          <div>
-            <Label>最大 tokens</Label>
-            <Input
-              aria-label="最大 tokens"
-              type="number"
-              min={128}
-              max={8000}
-              value={form.ai.maxTokens}
-              onChange={(e) => onPatch('ai', { maxTokens: Number(e.target.value) })}
-            />
-          </div>
+          {isCustomParams ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => onPatch('ai', { temperature: 0.7, timeoutMs: 30000, maxTokens: 1200 })}
+                className="text-[11px] text-muted hover:text-ink hover:underline"
+              >
+                恢复推荐参数（0.7 / 30000 / 1200）
+              </button>
+            </div>
+          ) : null}
         </div>
       </Pane>
 
@@ -401,7 +516,15 @@ export function SettingsAiSection({
                 />
               </div>
               <div>
-                <Label hint={imageGen.hasKey ? '已保存；留空表示不改' : '独立密钥，保存在本地 secrets.json'}>
+                <Label
+                  hint={
+                    clearImageGenKey
+                      ? '保存后将清除已保存密钥'
+                      : imageGen.hasKey
+                        ? '已保存；留空表示不改'
+                        : '独立密钥，保存在本地 secrets.json'
+                  }
+                >
                   生图 API Key
                 </Label>
                 <div className="flex gap-2">
@@ -410,7 +533,9 @@ export function SettingsAiSection({
                     type="password"
                     value={imageGenApiKey}
                     onChange={(e) => onImageGenApiKeyChange(e.target.value)}
-                    placeholder={imageGen.hasKey ? '已保存（留空不改）' : 'sk-… / AIza…'}
+                    placeholder={
+                      clearImageGenKey ? '保存后清除' : imageGen.hasKey ? '已保存（留空不改）' : 'sk-… / AIza…'
+                    }
                   />
                   <Button
                     type="button"
@@ -421,6 +546,16 @@ export function SettingsAiSection({
                   >
                     {imgScanning ? '扫描中…' : '扫描模型'}
                   </Button>
+                  {imageGen.hasKey && onToggleClearImageGenKey ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="shrink-0"
+                      onClick={onToggleClearImageGenKey}
+                    >
+                      {clearImageGenKey ? '撤销清除' : '清除'}
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -428,12 +563,27 @@ export function SettingsAiSection({
             {imgScanError ? <ErrorNote error={imgScanError} /> : null}
 
             {imgScanMeta && imgModels.length > 0 ? (
-              <div className="rounded-xl border border-line bg-surface-2 p-2.5 text-[11.5px]">
-                <div className="font-medium text-success">
-                  已扫描到 {imgScanMeta.count} 个模型（{imgScanMeta.latencyMs}ms）
+              <div className="grid gap-2 rounded-xl border border-line bg-surface-2 p-2.5 text-[11.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-success">
+                    已扫描到 {imgScanMeta.count} 个模型（{imgScanMeta.latencyMs}ms）
+                  </span>
+                  {imgScanMeta.fixedUrl ? (
+                    <span className="text-[10.5px] text-muted">
+                      已自动修正地址为 {imgScanMeta.fixedUrl}
+                    </span>
+                  ) : null}
                 </div>
-                <div className="mt-2 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-1">
-                  {imgModels.map((m) => {
+                {imgModels.length > 8 ? (
+                  <Input
+                    aria-label="筛选扫描到的生图模型"
+                    value={imgModelFilter}
+                    onChange={(e) => setImgModelFilter(e.target.value)}
+                    placeholder={`搜索生图模型名（共 ${imgModels.length} 个）…`}
+                  />
+                ) : null}
+                <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                  {filteredImgModels.map((m) => {
                     const selected = imageGen.model === m.id;
                     return (
                       <button
@@ -450,6 +600,9 @@ export function SettingsAiSection({
                       </button>
                     );
                   })}
+                  {filteredImgModels.length === 0 ? (
+                    <span className="text-[11px] text-faint">没有匹配的生图模型名</span>
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -531,6 +684,17 @@ export function SettingsAiSection({
         eyebrow="LOCAL GATEWAY"
         title="本机网关"
         note="在 127.0.0.1 跑模型时用它；开启后走网关地址与网关 key"
+        actions={
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
+              form.gateway.useGatewayKey
+                ? 'border-success/35 bg-success-soft text-success'
+                : 'border-line bg-surface-2 text-muted'
+            }`}
+          >
+            {form.gateway.useGatewayKey ? '已启用' : '未启用'}
+          </span>
+        }
         bodyClassName="grid gap-3 p-4"
       >
         <label className="flex items-center gap-2 text-xs text-ink">
@@ -545,11 +709,24 @@ export function SettingsAiSection({
         </label>
         <div>
           <Label>网关地址</Label>
-          <Input
-            aria-label="网关地址"
-            value={form.gateway.baseUrl}
-            onChange={(e) => onPatch('gateway', { baseUrl: e.target.value })}
-          />
+          <div className="flex gap-2">
+            <Input
+              aria-label="网关地址"
+              value={form.gateway.baseUrl}
+              onChange={(e) => onPatch('gateway', { baseUrl: e.target.value })}
+            />
+            {form.gateway.baseUrl !== DEFAULT_GATEWAY_URL ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="shrink-0"
+                onClick={() => onPatch('gateway', { baseUrl: DEFAULT_GATEWAY_URL })}
+              >
+                恢复默认
+              </Button>
+            ) : null}
+          </div>
         </div>
         <div>
           <Label>网关模型</Label>

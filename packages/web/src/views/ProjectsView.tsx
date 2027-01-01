@@ -8,13 +8,16 @@ import { Input, Select } from '../components/Field.js';
 import { useWorkspaceUi } from '../components/Notifications.js';
 import { PageHead } from '../components/PageHead.js';
 import {
+  prefetchProjectEntry,
   useCreateProject,
   useDeleteProject,
   useDuplicateProject,
+  useOptionalQueryClient,
   useProjects,
   useUpdateProject,
 } from '../lib/queries.js';
 import { lastStage, navigate } from '../lib/router.js';
+import { preloadStage } from './stages/registry.js';
 import { ProjectCard } from './projects/ProjectCard.js';
 import {
   PROJECT_TEMPLATES,
@@ -37,6 +40,7 @@ export function ProjectsView() {
   const duplicate = useDuplicateProject();
   const { askConfirm, dialog } = useConfirmDialog();
   const { notify } = useWorkspaceUi();
+  const qc = useOptionalQueryClient();
 
   const submitRename = (id: number) => {
     const clean = renameText.trim();
@@ -266,6 +270,10 @@ export function ProjectsView() {
                   },
                 )
               }
+              onPrefetch={() => {
+                prefetchProjectEntry(qc, p.id);
+                preloadStage(lastStage(p.id));
+              }}
               onDelete={async () => {
                 const ok = await askConfirm({
                   title: '删除项目',

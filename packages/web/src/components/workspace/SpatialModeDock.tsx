@@ -9,6 +9,7 @@ export interface SpatialModeDockProps {
   lastSpatialStage: string;
   done?: Record<string, StageStatus | undefined>;
   stale?: Record<string, StageStaleInfo>;
+  onPrefetchStage?: (stageKey: string) => void;
 }
 
 const SPATIAL_MODES = [
@@ -33,6 +34,7 @@ export function SpatialModeDock({
   lastSpatialStage,
   done,
   stale,
+  onPrefetchStage,
 }: SpatialModeDockProps) {
   const isOnSpatialStage = SPATIAL_KEY_SET.has(activeStage);
   const isExportActive = activeStage === 'assets';
@@ -42,7 +44,7 @@ export function SpatialModeDock({
       aria-label="空间模式坞"
       className="fixed bottom-3.5 left-1/2 z-20 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto whitespace-nowrap rounded-2xl border border-line bg-surface/95 px-2 py-1.5 shadow-float backdrop-blur sm:gap-1"
     >
-      {SPATIAL_MODES.map((mode) => {
+      {SPATIAL_MODES.map((mode, index) => {
         const isActive = activeStage === mode.key;
         const isUnderneath = !isOnSpatialStage && lastSpatialStage === mode.key;
         const status: StageStatus = done?.[mode.key] ?? 'pending';
@@ -74,6 +76,9 @@ export function SpatialModeDock({
             href={projectPath(projectId, mode.key)}
             aria-current={isActive ? 'page' : undefined}
             data-underneath={isUnderneath ? 'true' : undefined}
+            title={`${mode.num} ${mode.label}（⌥${index + 1}）`}
+            onMouseEnter={() => onPrefetchStage?.(mode.key)}
+            onFocus={() => onPrefetchStage?.(mode.key)}
             className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-[11.5px] transition-colors sm:px-2.5 sm:text-[12px] ${pillClass}`}
           >
             <StageIcon
@@ -115,6 +120,8 @@ export function SpatialModeDock({
         href={projectPath(projectId, 'assets')}
         aria-label="全链路成果导出"
         aria-current={isExportActive ? 'page' : undefined}
+        onMouseEnter={() => onPrefetchStage?.('assets')}
+        onFocus={() => onPrefetchStage?.('assets')}
         className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[11.5px] transition-colors sm:px-3 sm:text-[12px] ${
           isExportActive
             ? 'bg-accent text-surface font-semibold shadow-sm'

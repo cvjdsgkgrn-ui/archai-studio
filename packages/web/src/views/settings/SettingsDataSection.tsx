@@ -5,7 +5,9 @@ import { Button } from '../../components/Button.js';
 import { Callout } from '../../components/Callout.js';
 import { useConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ErrorNote } from '../../components/ErrorNote.js';
+import { useWorkspaceUi } from '../../components/Notifications.js';
 import { api } from '../../lib/api.js';
+import { useProjects } from '../../lib/queries.js';
 
 export interface BackupCheckResult {
   ok: boolean;
@@ -57,11 +59,25 @@ export function SettingsDataSection({
   onStateChange: (next: DataSectionState) => void;
 }) {
   const qc = useQueryClient();
+  const projects = useProjects(true);
+  const { notify } = useWorkspaceUi();
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const [backupChecking, setBackupChecking] = useState(false);
   const [backupRestoring, setBackupRestoring] = useState(false);
+  const [pathCopied, setPathCopied] = useState(false);
   const { askConfirm, dialog } = useConfirmDialog();
+
+  const totalProjects = projects.data?.length ?? 0;
+  const archivedProjects = (projects.data ?? []).filter((p) => Boolean(p.archived)).length;
+
+  const copyDataDir = () => {
+    if (!dataDir) return;
+    void navigator.clipboard.writeText(dataDir).catch(() => {});
+    setPathCopied(true);
+    notify({ tone: 'ok', title: '已复制数据目录路径' });
+    window.setTimeout(() => setPathCopied(false), 1500);
+  };
 
   const { backupCheck, backupCheckErr, restoreResult } = state;
 
@@ -124,8 +140,23 @@ export function SettingsDataSection({
           <span>数据库引擎</span>
           <span className="font-mono text-ink">{db ?? '—'}</span>
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>项目数量</span>
+          <span className="num text-ink">
+            {projects.data
+              ? `共 ${totalProjects} 个项目（含 ${archivedProjects} 个已归档）`
+              : '—'}
+          </span>
+        </div>
         <div className="grid gap-1">
-          <span>数据目录</span>
+          <div className="flex items-center justify-between gap-2">
+            <span>数据目录</span>
+            {dataDir ? (
+              <Button variant="ghost" size="sm" onClick={copyDataDir}>
+                {pathCopied ? '已复制' : '复制路径'}
+              </Button>
+            ) : null}
+          </div>
           <div className="break-all rounded-lg border border-line bg-surface-2 px-2.5 py-1.5 font-mono text-[11px] text-ink">
             {dataDir ?? '—'}
           </div>
@@ -220,6 +251,17 @@ export function SettingsDataSection({
             )}
           </Callout>
         ) : null}
+        <div className="rounded-lg border border-line bg-surface-2/60 px-3 py-2 text-[11px] leading-relaxed text-muted">
+          <div>
+            <strong className="text-ink">包含：</strong>
+            <span className="font-mono">archai.sqlite</span>（全部项目与阶段产物）、
+            <span className="font-mono">uploads/</span>、<span className="font-mono">site-assets/</span>。
+          </div>
+          <div>
+            <strong className="text-ink">不含：</strong>
+            <span className="font-mono">secrets.json</span>（AI API Key、生图密钥与 Windows Worker 令牌）。
+          </div>
+        </div>
         <p className="text-[11px] text-faint">
           手动恢复步骤详见备份 zip 内的 README.md（退出应用 → 覆盖 archai.sqlite / uploads/ / site-assets/）。
         </p>

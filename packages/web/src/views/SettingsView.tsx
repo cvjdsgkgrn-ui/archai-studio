@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../components/Button.js';
 import { ErrorNote } from '../components/ErrorNote.js';
@@ -7,7 +7,7 @@ import { PageHead } from '../components/PageHead.js';
 import { api } from '../lib/api.js';
 import { useHealth } from '../lib/queries.js';
 import { navigate, SETTINGS_SECTION_META, type SettingsSection } from '../lib/router.js';
-import { applyTheme, type Theme } from '../lib/theme.js';
+import { applyUiPreferences } from '../lib/theme.js';
 import type { PublicSettings } from '../lib/types.js';
 import { DEFAULT_IMAGE_GEN_SETTINGS, SettingsAiSection } from './settings/SettingsAiSection.js';
 import { SettingsAppearanceSection } from './settings/SettingsAppearanceSection.js';
@@ -86,8 +86,12 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
   const [apiKey, setApiKey] = useState('');
   const [accountToken, setAccountToken] = useState('');
   const [imageGenApiKey, setImageGenApiKey] = useState('');
+  const [clearAiKey, setClearAiKey] = useState(false);
+  const [clearAccountToken, setClearAccountToken] = useState(false);
+  const [clearImageGenKey, setClearImageGenKey] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  const prevSavedRef = useRef<PublicSettings | undefined>(undefined);
   const [dataState, setDataState] = useState<DataSectionState>({
     backupCheck: null,
     backupCheckErr: null,
@@ -99,25 +103,40 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
     if (section) setActiveSection(section);
   }, [section]);
 
+  const aiDirty = useMemo(() => {
+    if (!form || !settings.data) return false;
+    if (apiKey || accountToken || imageGenApiKey || clearAiKey || clearAccountToken || clearImageGenKey) {
+      return true;
+    }
+    return (
+      JSON.stringify(form.ai) !== JSON.stringify(settings.data.ai) ||
+      JSON.stringify(form.gateway) !== JSON.stringify(settings.data.gateway) ||
+      JSON.stringify(form.imageGen ?? null) !== JSON.stringify(settings.data.imageGen ?? null)
+    );
+  }, [form, settings.data, apiKey, accountToken, imageGenApiKey, clearAiKey, clearAccountToken, clearImageGenKey]);
+
+  const appearanceDirty = useMemo(() => {
+    if (!form || !settings.data) return false;
+    return (
+      JSON.stringify(form.ui) !== JSON.stringify(settings.data.ui) ||
+      (form.map?.customTileUrl ?? '') !== (settings.data.map?.customTileUrl ?? '')
+    );
+  }, [form, settings.data]);
+
+  const hasUnsavedChanges = aiDirty || appearanceDirty;
+
   useEffect(() => {
-    if (settings.data && !form) setForm(settings.data);
-  }, [settings.data, form]);
+    if (!settings.data) return;
+    if (!form || (prevSavedRef.current !== settings.data && !hasUnsavedChanges)) {
+      setForm(settings.data);
+    }
+    prevSavedRef.current = settings.data;
+  }, [settings.data, form, hasUnsavedChanges]);
 
   const selectSection = (next: SettingsSection) => {
     setActiveSection(next);
     navigate({ name: 'settings', section: next });
   };
-
-  const hasUnsavedChanges = useMemo(() => {
-    if (!form || !settings.data) return false;
-    if (apiKey || accountToken || imageGenApiKey) return true;
-    return (
-      JSON.stringify(form.ai) !== JSON.stringify(settings.data.ai) ||
-      JSON.stringify(form.gateway) !== JSON.stringify(settings.data.gateway) ||
-      JSON.stringify(form.ui) !== JSON.stringify(settings.data.ui) ||
-      JSON.stringify(form.imageGen ?? null) !== JSON.stringify(settings.data.imageGen ?? null)
-    );
-  }, [form, settings.data, apiKey, accountToken, imageGenApiKey]);
 
   const patch = (sectionKey: keyof PublicSettings, value: Record<string, unknown>) => {
     setForm((prev) => {
@@ -130,12 +149,25 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
     });
   };
 
-  const save = async () => {
-    if (!form) return;
+  const discardChanges = () => {
+    if (!settings.data) return;
+    setForm(settings.data);
+    setApiKey('');
+    setAccountToken('');
+    setImageGenApiKey('');
+    setClearAiKey(false);
+    setClearAccountToken(false);
+    setClearImageGenKey(false);
+    setSaveError(null);
+    applyUiPreferences(settings.data.ui);
+    notify({ tone: 'info', title: '已放弃未保存修改' });
+  };
+
+  const save = useCallback(async () => {
+    if (!form || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
-      // 密钥传 '***' 表示「保持原值」：后端照此处理，不用前端判断有没有改过
       const payload: Record<string, unknown> = {
         ai: {
           provider: form.ai.provider,
@@ -144,12 +176,13 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
           temperature: form.ai.temperature,
           timeoutMs: form.ai.timeoutMs,
           maxTokens: form.ai.maxTokens,
-          ...(apiKey ? { apiKey } : {}),
+          ...(apiKey ? { apiKey } : clearAiKey ? { apiKey: '' } : {}),
         },
         gateway: form.gateway,
         ui: form.ui,
+        map: { customTileUrl: form.map?.customTileUrl ?? '' },
       };
-      if (form.imageGen || imageGenApiKey) {
+      if (form.imageGen || imageGenApiKey || clearImageGenKey) {
         const ig = form.imageGen;
         payload.imageGen = {
           ...(ig
@@ -164,15 +197,24 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
                 timeoutMs: ig.timeoutMs,
               }
             : {}),
-          ...(imageGenApiKey ? { apiKey: imageGenApiKey } : {}),
+          ...(imageGenApiKey ? { apiKey: imageGenApiKey } : clearImageGenKey ? { apiKey: '' } : {}),
         };
       }
       if (accountToken) payload.account = { token: accountToken };
-      await api.put<PublicSettings>('/settings', payload);
-      applyTheme((form.ui.theme as Theme) || 'light');
+      else if (clearAccountToken) payload.account = { token: '' };
+
+      const saved = await api.put<PublicSettings>('/settings', payload);
+      if (saved?.ai && saved?.ui) {
+        setForm(saved);
+        prevSavedRef.current = saved;
+      }
+      applyUiPreferences(saved?.ui ?? form.ui);
       setApiKey('');
       setAccountToken('');
       setImageGenApiKey('');
+      setClearAiKey(false);
+      setClearAccountToken(false);
+      setClearImageGenKey(false);
       await qc.invalidateQueries({ queryKey: ['settings'] });
       await qc.invalidateQueries({ queryKey: ['imageGenStatus'] });
       await qc.invalidateQueries({ queryKey: ['agentTools'] });
@@ -184,7 +226,30 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
     } finally {
       setSaving(false);
     }
-  };
+  }, [
+    form,
+    saving,
+    apiKey,
+    clearAiKey,
+    imageGenApiKey,
+    clearImageGenKey,
+    accountToken,
+    clearAccountToken,
+    qc,
+    notify,
+  ]);
+
+  // ⌘S / Ctrl+S 快捷保存设置
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void save();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [save]);
 
   if (settings.isPending) return <main className="p-8 text-[12px] text-faint">读取设置…</main>;
   if (settings.error) {
@@ -205,14 +270,19 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
         title="设置"
         description="按分类管理模型接入、外观偏好、本地数据备份与系统诊断。个人账号与额度请从左下角头像管理。"
         actions={
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {hasUnsavedChanges ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning-soft px-2.5 py-1 text-[11px] font-medium text-warning">
-                <span className="h-1.5 w-1.5 rounded-full bg-warning" />
-                有未保存修改
-              </span>
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning-soft px-2.5 py-1 text-[11px] font-medium text-warning">
+                  <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                  有未保存修改
+                </span>
+                <Button variant="ghost" size="sm" onClick={discardChanges} disabled={saving}>
+                  放弃修改
+                </Button>
+              </>
             ) : null}
-            <Button variant="primary" onClick={save} disabled={saving}>
+            <Button variant="primary" onClick={() => void save()} disabled={saving} title="保存设置 (⌘S)">
               {saving ? '保存中…' : '保存设置'}
             </Button>
           </div>
@@ -255,6 +325,7 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
                 {group.items.map(({ key, icon: Icon }) => {
                   const active = activeSection === key;
                   const info = SETTINGS_SECTION_META[key];
+                  const isDirty = (key === 'ai' && aiDirty) || (key === 'appearance' && appearanceDirty);
                   return (
                     <button
                       key={key}
@@ -280,9 +351,15 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
                       >
                         <Icon />
                       </span>
-                      <span className="min-w-0">
-                        <span className={`block truncate text-[12.5px] leading-snug ${active ? 'font-semibold text-ink' : 'font-medium'}`}>
-                          {info.label}
+                      <span className="min-w-0 flex-1">
+                        <span className={`flex items-center gap-1.5 truncate text-[12.5px] leading-snug ${active ? 'font-semibold text-ink' : 'font-medium'}`}>
+                          <span className="truncate">{info.label}</span>
+                          {isDirty ? (
+                            <span
+                              title="有未保存修改"
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"
+                            />
+                          ) : null}
                         </span>
                         <span className="mt-0.5 block truncate text-[10.5px] text-faint">
                           {info.shortDesc}
@@ -332,9 +409,33 @@ export function SettingsView({ section }: { section?: SettingsSection }) {
               apiKey={apiKey}
               accountToken={accountToken}
               imageGenApiKey={imageGenApiKey}
-              onApiKeyChange={setApiKey}
-              onAccountTokenChange={setAccountToken}
-              onImageGenApiKeyChange={setImageGenApiKey}
+              clearAiKey={clearAiKey}
+              clearAccountToken={clearAccountToken}
+              clearImageGenKey={clearImageGenKey}
+              onApiKeyChange={(val) => {
+                setApiKey(val);
+                if (val) setClearAiKey(false);
+              }}
+              onAccountTokenChange={(val) => {
+                setAccountToken(val);
+                if (val) setClearAccountToken(false);
+              }}
+              onImageGenApiKeyChange={(val) => {
+                setImageGenApiKey(val);
+                if (val) setClearImageGenKey(false);
+              }}
+              onToggleClearAiKey={() => {
+                setApiKey('');
+                setClearAiKey((v) => !v);
+              }}
+              onToggleClearAccountToken={() => {
+                setAccountToken('');
+                setClearAccountToken((v) => !v);
+              }}
+              onToggleClearImageGenKey={() => {
+                setImageGenApiKey('');
+                setClearImageGenKey((v) => !v);
+              }}
               onPatch={patch}
             />
           ) : null}

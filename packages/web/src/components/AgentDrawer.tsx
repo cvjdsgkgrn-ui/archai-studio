@@ -6,10 +6,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   getNextStepPrompts,
   setAgentDrawerOpenState,
+  subscribeAgentClose,
   subscribeAgentOpen,
   subscribeAgentToggle,
 } from '../lib/agent-stage-prompts.js';
 import { streamAgent } from '../lib/api.js';
+import { closeMemoDrawer } from '../lib/memo-drawer.js';
 import {
   useAgentSession,
   useAgentSessions,
@@ -19,7 +21,9 @@ import {
   useProjects,
 } from '../lib/queries.js';
 import { navigate } from '../lib/router.js';
+import { getSpatialSync, subscribeSpatialSync, type SpatialCardinalDir, type SpatialSyncState } from '../lib/spatial-sync.js';
 import type { AgentStep, Attachment } from '../lib/types.js';
+import { isSpatialStage } from '../lib/workspace-drawer.js';
 import { AgentArtifactCards } from '../views/agent/AgentArtifactCards.js';
 import { AgentComposer } from '../views/agent/AgentComposer.js';
 import { AgentStepRow, formatAgentTrace } from './AgentTrace.js';
@@ -89,6 +93,9 @@ export function AgentDrawer({
 
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState('');
+  const [spatialFocus, setSpatialFocus] = useState<SpatialSyncState | null>(() =>
+    projectId ? getSpatialSync(projectId) : null,
+  );
   // 默认只读隔离模式：不主动改动工作台数据，需设计师显式开启「允许写入」才允许落库。
   const [allowWrite, setAllowWrite] = useState(false);
   const [allowOfflineTools, setAllowOfflineTools] = useState(true);
@@ -106,11 +113,22 @@ export function AgentDrawer({
     [stage],
   );
 
-  // 广播开关状态，使后台工作台在 Agent 弹窗展开时自动隔离快捷键，且导航轨高亮当前状态。
+  // 广播开关状态，展开时自动收起备忘录抽屉避免右侧浮层互相遮挡。
   useEffect(() => {
     setAgentDrawerOpenState(open);
+    if (open) closeMemoDrawer();
     return () => setAgentDrawerOpenState(false);
   }, [open]);
+
+  // 订阅当前项目的空间联动焦点（楼层 / 立面朝向 / 选中体块 / 实时剖切标高）
+  useEffect(() => {
+    if (!activeProjectId) {
+      setSpatialFocus(null);
+      return;
+    }
+    setSpatialFocus(getSpatialSync(activeProjectId));
+    return subscribeSpatialSync(activeProjectId, setSpatialFocus);
+  }, [activeProjectId]);
 
   // 切换项目时同步上下文并重置会话与流状态
   useEffect(() => {
@@ -249,14 +267,24 @@ export function AgentDrawer({
   const allowWriteRef = useRef(allowWrite);
   allowWriteRef.current = allowWrite;
 
-  // 订阅独立弹窗开关（来自左侧导航轨 Agent 按钮或命令面板）
-  useEffect(() => {
-    return subscribeAgentToggle(() => setOpen((v) => !v));
-  }, []);
+  // 订阅独立弹窗开关与互斥关闭（同步关闭备忘录抽屉，避免单帧重叠）
+  useEffect(
+    () =>
+      subscribeAgentToggle(() =>
+        setOpen((v) => {
+          const next = !v;
+          if (next) closeMemoDrawer();
+          return next;
+        }),
+      ),
+    [],
+  );
+  useEffect(() => subscribeAgentClose(() => setOpen(false)), []);
 
   // 订阅工作台上下文直连（如 3D 体块检查器一键带选中体块参数唤起 Agent）
   useEffect(() => {
     return subscribeAgentOpen(({ prompt, autoRun, requiresWrite }) => {
+      closeMemoDrawer();
       setOpen(true);
       if (requiresWrite && !allowWriteRef.current) {
         setWriteHintNotice('当前处于只读隔离模式，若需 Agent 直接写回工作台请开启上方「允许写入」。');
@@ -276,7 +304,11 @@ export function AgentDrawer({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
-        setOpen((v) => !v);
+        setOpen((v) => {
+          const next = !v;
+          if (next) closeMemoDrawer();
+          return next;
+        });
       } else if (e.key === 'Escape' && open && !e.defaultPrevented) {
         e.preventDefault();
         setOpen(false);
@@ -292,6 +324,31 @@ export function AgentDrawer({
     if (!open) return;
     scrollEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [open, messages.length, liveSteps.length, pendingUserText]);
+
+  const dirLabelMap: Record<SpatialCardinalDir, string> = {
+    south: '南立面',
+    north: '北立面',
+    east: '东立面',
+    west: '西立面',
+  };
+  const showSpatialFocus = Boolean(
+    activeProjectId &&
+      stage &&
+      isSpatialStage(stage) &&
+      spatialFocus &&
+      (spatialFocus.activeFloor > 1 ||
+        spatialFocus.elevationDir !== 'south' ||
+        spatialFocus.selectedBlockId ||
+        spatialFocus.liveCutOffsetM !== null),
+  );
+  const spatialFocusParts = showSpatialFocus && spatialFocus
+    ? [
+        `${spatialFocus.activeFloor}F`,
+        dirLabelMap[spatialFocus.elevationDir],
+        ...(spatialFocus.liveCutOffsetM !== null ? [`剖切 +${spatialFocus.liveCutOffsetM.toFixed(1)}m`] : []),
+        ...(spatialFocus.selectedBlockId ? [`体块 ${spatialFocus.selectedBlockId}`] : []),
+      ]
+    : [];
 
   if (!open) return null;
 
@@ -380,6 +437,25 @@ export function AgentDrawer({
           {allowWrite ? '切回只读隔离' : '允许写入'}
         </button>
       </div>
+
+      {showSpatialFocus && spatialFocusParts.length > 0 ? (
+        <div className="flex items-center justify-between gap-2 border-b border-line/70 bg-surface-2/50 px-3.5 py-1.5 text-[10.5px]">
+          <span className="truncate text-muted">
+            联动焦点：<span className="font-medium text-ink">{spatialFocusParts.join(' · ')}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setQuestion(
+                `结合当前画布焦点（${spatialFocusParts.join('，')}），分析空间组织、采光视线与需要调整的细节。`,
+              )
+            }
+            className="shrink-0 rounded-md border border-accent/35 bg-accent-soft/60 px-2 py-0.5 text-[10.5px] font-medium text-accent transition-colors hover:border-accent hover:bg-accent hover:text-surface"
+          >
+            带焦点提问
+          </button>
+        </div>
+      ) : null}
 
       {writeHintNotice ? (
         <div className="border-b border-warning/30 bg-warning-soft/70 px-3.5 py-1.5 text-[10.5px] text-warning">

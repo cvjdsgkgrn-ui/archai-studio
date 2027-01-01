@@ -18,6 +18,7 @@ export interface MaterialDrawerOverlayProps {
   embedded?: boolean;
   /** Non-spatial stage rendered content when activeStage is non-spatial */
   children?: ReactNode;
+  onPrefetchStage?: (stageKey: string) => void;
 }
 
 interface NonSpatialItem {
@@ -87,6 +88,7 @@ export function MaterialDrawerOverlay({
   counts,
   embedded = false,
   children,
+  onPrefetchStage,
 }: MaterialDrawerOverlayProps) {
   const [prevOpen, setPrevOpen] = useState(open);
   const [explicitlyOpened, setExplicitlyOpened] = useState(false);
@@ -137,6 +139,8 @@ export function MaterialDrawerOverlay({
               <a
                 key={item.key}
                 href={projectPath(projectId, item.key)}
+                onMouseEnter={() => onPrefetchStage?.(item.key)}
+                onFocus={() => onPrefetchStage?.(item.key)}
                 className="group flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-[12px] text-ink transition-colors hover:bg-surface-2"
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -213,6 +217,8 @@ export function MaterialDrawerOverlay({
                   key={item.key}
                   href={projectPath(projectId, item.key)}
                   aria-current={isActive ? 'page' : undefined}
+                  onMouseEnter={() => onPrefetchStage?.(item.key)}
+                  onFocus={() => onPrefetchStage?.(item.key)}
                   className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[12px] transition-colors ${
                     isActive
                       ? 'bg-accent text-surface font-semibold shadow-sm'

@@ -19,6 +19,8 @@ vi.mock('../lib/queries.js', () => ({
   useDeleteProject: mocks.useDeleteProject,
   useUpdateProject: mocks.useUpdateProject,
   useDuplicateProject: mocks.useDuplicateProject,
+  useOptionalQueryClient: () => undefined,
+  prefetchProjectEntry: vi.fn(),
 }));
 
 function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'name'>): Project {

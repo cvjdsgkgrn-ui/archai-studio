@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openAgentDrawerWithPrompt, toggleAgentDrawer } from '../lib/agent-stage-prompts.js';
+import { patchSpatialSync, resetSpatialSync } from '../lib/spatial-sync.js';
 import { AgentDrawer } from './AgentDrawer.js';
 
 const mocks = vi.hoisted(() => ({
@@ -41,6 +42,7 @@ function renderDrawer(projectId: number | null = 1, stage?: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetSpatialSync();
   mocks.useAgentTools.mockReturnValue({
     data: { ai: { ready: false, provider: 'mock', model: '', hint: '离线' }, tools: [] },
   });
@@ -169,5 +171,25 @@ describe('AgentDrawer 独立侧边弹窗', () => {
     expect(invalidatedKeys).toContain(JSON.stringify(['overview', 1]));
     expect(invalidatedKeys).not.toContain(JSON.stringify(['cases', 1]));
     expect(screen.getByText('已同步工作台：体块')).toBeInTheDocument();
+  });
+
+  it('空间阶段同步显示 spatial-sync 实时焦点，并支持一键带焦点提问', () => {
+    patchSpatialSync(1, {
+      activeFloor: 2,
+      elevationDir: 'east',
+      liveCutOffsetM: 1.5,
+      selectedBlockId: 'b2',
+    });
+    renderDrawer(1, 'deepen');
+
+    act(() => {
+      toggleAgentDrawer();
+    });
+
+    expect(screen.getByText(/2F · 东立面 · 剖切 \+1\.5m · 体块 b2/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '带焦点提问' }));
+    expect(
+      screen.getByDisplayValue(/2F，东立面，剖切 \+1\.5m，体块 b2/),
+    ).toBeInTheDocument();
   });
 });

@@ -51,6 +51,7 @@ vi.mock('../../lib/router.js', () => ({
 
 vi.mock('../../lib/queries.js', () => ({
   useProjects: () => mockProjects,
+  useOptionalQueryClient: () => undefined,
 }));
 
 vi.mock('../Notifications.js', () => ({
