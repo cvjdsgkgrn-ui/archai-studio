@@ -6,7 +6,7 @@
 
 |                    |                                                                                                    |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
-| **算法自己写**     | 面积、分区、体块、导出全部是自己写的确定性代码，被 811 项测试锁住；框架用 NestJS / React / Drizzle |
+| **算法自己写**     | 面积、分区、体块、导出全部是自己写的确定性代码，被 896 项测试锁住；框架用 NestJS / React / Drizzle |
 | **数据不出本机**   | 全部内容进一份 SQLite，默认只监听 `127.0.0.1`                                                      |
 | **数字不由 AI 编** | 面积、层高、体块、构件全部确定性计算。模型只做判断和措辞，不产出一个数字                           |
 | **两种用法**       | 装了 Node 就 `npm start`；不想碰终端就装桌面版（Tauri v2 dmg / exe，内置服务 + OTA 热更新）        |
@@ -24,7 +24,7 @@
 | Windows ARM64（骁龙设备） | [`ArchAI Studio Setup 1.3.0-arm64.exe`](https://archaistudio.cn/downloads/ArchAI%20Studio%20Setup%201.3.0-arm64.exe)         |
 | macOS Intel（2020 年以前）| [1.1.2 的 x64 dmg](https://archaistudio.cn/downloads/ArchAI%20Studio-1.1.2-x64.dmg)（1.2.0 起仅出 Apple 芯片 dmg）           |
 
-1.3.0 底座支持应用内 OTA 热更新（线上当前热更包：`v1.3.1`），日常修复无需重新下载安装包。
+1.3.0 底座支持应用内 OTA 热更新（线上当前热更包：`v1.3.6`），日常修复无需重新下载安装包。v1.3.3–v1.3.6 陆续上线有机分区与生物形态体块、3D 立面外观与半透明剖切、螺旋楼梯/飘窗墙/木格栅玻璃幕墙、极简融合工作台重构（悬浮顶栏胶囊 + 底部五空间模式坞 + 可收起方案资料抽屉 + 2D 平面/立面/3D 剖切实时联动小窗），以及十阶段按需分片（主入口减重 81%）+ 悬停预热、空间双向联动总线与 Agent 焦点感知、全楼层/立面剖面合图 DXF、设置页细部完善与 Windows Worker / SketchUp 2022 闭环加固。
 
 包都未签名：macOS 首次打开要**右键 → 打开**；Windows 会弹 SmartScreen，点「更多信息 → 仍要运行」。
 
@@ -39,7 +39,7 @@
 ```bash
 npm start     # http://127.0.0.1:4399（Node ≥ 22）
 npm run dev   # 改动自动重启
-npm test      # 559 项（Node 侧，88 个文件）+ npm run test:web 252 项（49 个文件）
+npm test      # 583 项（Node 侧，94 个文件）+ npm run test:web 313 项（57 个文件）
 ```
 
 ---
@@ -62,7 +62,7 @@ npm test      # 559 项（Node 侧，88 个文件）+ npm run test:web 252 项�
 
 拖空白平移、滚轮缩放、拖蓝点改边界、双击边线插点；选中顶点可在右栏输入精确 X/Y。世界 **Y 轴向上**，原点由项目自己定义。虚线是出图范围：没显式保存过就按边界自动外扩 10 m，拖点时跟着走；保存后写入 `sites` 表并递增 revision。面积、周长和默认图框都由 `@archai/core` 的纯函数算，后端落库口径为准。
 
-底图已支持 PNG / JPG / WebP / DXF：栅格图按图层显示/隐藏、锁定、改透明度，解锁后可点两个已知点配准（比例 + 可选方位角）；DXF 先读单位、CAD 图层与实体，再按图层显隐，指北针也能直接改北向角。DXF 在服务端解析，完整几何存独立 gzip 资产（`site_layer_assets`），`sites.layers` 只留 `assetId`、校验和与图层级包围盒；前端只加载当前可见图层的几何，切到隐藏图层不会拉整份 DXF。PDF / SVG 导入、地形 TIN、识图候选仍在 S1.1–S3，界面里明确标成未支持。
+底图已支持 PNG / JPG / WebP / DXF / SVG / PDF：栅格图按图层显示/隐藏、锁定、改透明度，解锁后可点两个已知点配准（比例 + 可选方位角）；PDF 支持多页切换渲染；DXF / SVG 先读单位、图层与实体，再按图层显隐，指北针也能直接改北向角。DXF 在服务端解析，完整几何存独立 gzip 资产（`site_layer_assets`），`sites.layers` 只留 `assetId`、校验和与图层级包围盒；前端只加载当前可见图层的几何，切到隐藏图层不会拉整份 DXF。地形卡片已支持高程点拾取、CSV 导入与 DXF 等高线提取并统计标高范围/最大高差/估算平均坡度，另有地图选址取景与周边 3D 语境体量。
 
 ![场地底图与 DXF](docs/screenshots/17-site-dxf.png)
 
@@ -253,15 +253,15 @@ AI 有四种来源：
 | 桌面     | Tauri v2 桌面壳为主（内置 Node Sidecar + OTA 热更新），Electron 壳并存 |
 | 桥接     | Python 3.12+ / `bridge/`，独立环境，不进主包依赖                    |
 
-core 14,932 行、api 17,622 行、web 52,273 行（不含测试），88 个 Node 测试文件（559 项）、49 个 web 测试文件（252 项）。
+core 14,932 行、api 17,622 行、web 52,273 行（不含测试），94 个 Node 测试文件（583 项）、57 个 web 测试文件（313 项）。
 
 ---
 
 ## 测试
 
 ```bash
-npm test          # Node 侧：559 项，88 个文件
-npm run test:web  # web 侧：252 项，49 个文件
+npm test          # Node 侧：583 项，94 个文件
+npm run test:web  # web 侧：313 项，57 个文件
 ```
 
 覆盖：HTTP 接口与安全头、**本机访问边界（DNS 重绑定 / 跨站写入）**、项目 CRUD、分区算法（铺满不重叠、入口朝街、面积预算）、体块与 OBJ 坐标、逐层高度与退台、剖面求交、构件与属性集、Level 实体、面积预算、案例抓取、PDF/docx 抽正文、图片归类、成果包 zip、**整库备份与密钥不外泄**、阶段完成口径、SSRF 拦截、启动错误提示、**旧版拒开新库**、Agent 工具表与工具调用解析、风格建议不许存模型结构化输出。
@@ -295,7 +295,8 @@ node tools/ui-walk.mjs
 
 ## 文档
 
-- [docs/deepen-flow.md](docs/deepen-flow.md)：深化链路（体块 → `archai-deepen/1` → SketchUp → 回校）现在走到哪一步，哪一段断了。
+- [docs/deepen-flow.md](docs/deepen-flow.md)：深化链路（体块 → `archai-deepen/1` → SketchUp Pro 2022 → 回校）已打通闭环及当前边界。
+- [docs/deepen-pilot-report.md](docs/deepen-pilot-report.md)：Windows headless Worker 与 SketchUp Pro 2022 GUI 端到端实测报告（耗时、`.skp` 大小、6 项判据、三态恢复与 `:8765` 防火墙说明）。
 - [docs/backcheck-api.md](docs/backcheck-api.md)：`POST /backcheck` 的请求与响应契约，判定全部在 `@archai/core`。
 - [docs/tolerance.md](docs/tolerance.md)：回校容差口径（`±0` 与「取整后为 0」的区分在这里定义）。
 - [docs/db-schema.md](docs/db-schema.md)：12 张表、124 列、6 索引、12 外键，与 `schema.ts` 逐列对齐。

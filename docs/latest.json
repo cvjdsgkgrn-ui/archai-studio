@@ -26,13 +26,13 @@
     "arch": "arm64"
   },
   "hotUpdate": {
-    "version": "1.3.5",
+    "version": "1.3.6",
     "minShellVersion": "1.3.0",
-    "name": "hot-update-1.3.5.zip.gz",
-    "size": 4755725,
-    "sha256": "72f9cd2acdb4fd1d4e76b3e48198514a1e56ee8d25dffce8f7a91a86ccbe085d",
-    "url": "https://archaistudio.cn/downloads/hot-update-1.3.5.zip.gz",
-    "notes": "极简融合工作台重构（悬浮顶栏胶囊、底部五空间模式坞、可收起方案资料抽屉、2D 平面与立面/3D 剖切实时联动小窗）及全十阶段细节与辩论记录兼容性完善",
-    "publishedAt": "2026-12-31T17:26:16.946Z"
+    "name": "hot-update-1.3.6.zip.gz",
+    "size": 4822264,
+    "sha256": "a1dece434d5c1f6a90e8edc5a45e397635d7451d2377d1ba27d3fe1e62852313",
+    "url": "https://archaistudio.cn/downloads/hot-update-1.3.6.zip.gz",
+    "notes": "应用流畅性与协同升级（十阶段按需分片减重81%+悬停预热、空间双向联动总线与Agent焦点感知、Agent/备忘录零帧互斥、⌘K命令面板与三分组快捷键）、设置页细部全面完善（实时密度/网格预览、常用模型预设、密钥清除、布局重置与Worker测试/启动指引）、全楼层/立面剖面合图DXF及SketchUp 2022插件加固",
+    "publishedAt": "2027-01-01T15:39:39.590Z"
   }
 }
